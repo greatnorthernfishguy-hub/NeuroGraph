@@ -6,6 +6,7 @@
 #       propagation and the native pass) on an adopted graph ends in the same checkpoint bytes as on a plain one;
 #       cc_reground_synapse_delays reports the same; the backfill stamps nothing on adopted nodes; a re-stamp
 #       through the dict is what readers see at once and what cc_pdir_sweep moves; the file restores to a plain graph.
+#       The key stays in the dict with None (the dict keeps its place); only the bytes live in the store.
 # Why:  the direction leaves the Python dict and becomes the node store's own payload; nothing may read differently.
 # How:  twin graphs built the same way from a seed; one adopted. Skipped on a wheel without NodeStore.pdir_adopt.
 # -------------------
@@ -122,7 +123,7 @@ def test_enabler(monkeypatch):
     with pytest.raises(RuntimeError):
         org.cc_enable_pdir_store(G())
     assert org.cc_enable_pdir_store(g) == 25 and g.nodes.pdir_count() == 25 and g.nodes.pdir_on is True
-    assert "poincare_dir" not in g.nodes["n00"].metadata
+    assert g.nodes["n00"].metadata["poincare_dir"] is None                     # the key stays, the bytes left
 
 
 def test_the_file_and_every_reader_are_unchanged(tmp_path):
@@ -170,7 +171,7 @@ def test_the_backfill_stamps_nothing_on_adopted_nodes(tmp_path):
     assert stamped <= 5 and g.nodes.pdir_count() == 25
     for nid in g.nodes.keys():
         if g.nodes.pdir_has(nid):
-            assert "poincare_dir" not in g.nodes[nid].metadata
+            assert g.nodes[nid].metadata["poincare_dir"] is None
     if stamped == 0:
         assert _file(g, tmp_path, "b") == before
 
@@ -183,11 +184,18 @@ def test_a_restamp_through_the_dict_is_read_at_once_and_swept(tmp_path):
         x.nodes["n01"].metadata["poincare_dir"] = new                          # what the deposit does on a repeat
     assert nf.node_poincare_dir(g.nodes["n01"]).tobytes() == new
     assert _file(g, tmp_path, "g1") == _file(h, tmp_path, "h1")
-    assert org.cc_pdir_sweep(g) == 1 and "poincare_dir" not in g.nodes["n01"].metadata
+    assert org.cc_pdir_sweep(g) == 1 and g.nodes["n01"].metadata["poincare_dir"] is None
     assert nf.node_poincare_dir(g.nodes["n01"]).tobytes() == new
     assert _file(g, tmp_path, "g2") == _file(h, tmp_path, "h1")
-    # a rollback that pops the dict's key (the deposit's journal restoring "absent") leaves the store's value
-    g.nodes["n02"].metadata["poincare_dir"] = new
+    # a rollback that puts back what the dict held before a repeat deposit (None) restores the store's direction
     old = h.nodes["n02"].metadata["poincare_dir"]
-    g.nodes["n02"].metadata.pop("poincare_dir")
+    before = g.nodes["n02"].metadata["poincare_dir"]
+    assert before is None
+    g.nodes["n02"].metadata["poincare_dir"] = new
+    g.nodes["n02"].metadata["poincare_dir"] = before
     assert nf.node_poincare_dir(g.nodes["n02"]).tobytes() == old
+    # a key removed BEFORE the direction after one was added behind it: still the same file (review, Grok 4.7)
+    for x in (g, h):
+        x.nodes["n03"].metadata["later"] = 1
+        x.nodes["n03"].metadata.pop("creation_mode")
+    assert _file(g, tmp_path, "g3") == _file(h, tmp_path, "h3")

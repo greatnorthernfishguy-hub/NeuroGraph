@@ -4,8 +4,9 @@
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
 # [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1216 S2) -- CC_NG_PDIR_STORE
-# What: cc_enable_pdir_store(graph): with the env 1 and a node store that has pdir_adopt, every node's
-#       metadata["poincare_dir"] (float32 bytes) moves into the native node store (RAISES when the env is on and the
+# What: cc_enable_pdir_store(graph): with the env 1 and a node store that has pdir_adopt, the bytes of every node's
+#       metadata["poincare_dir"] move into the native node store and the dict keeps the key with None, so the key's
+#       place in the map is the dict's own business (RAISES when the env is on and the
 #       store or the engine helper is missing); cc_pdir_sweep(graph) moves the ones stamped since (the deposit and
 #       the backfill keep writing through the dict, unchanged); the three readers here (geometry delays, the Pith
 #       distance, cc_gsg_rescore) read through neuro_foundation.node_poincare_dir; the backfill skips a node whose

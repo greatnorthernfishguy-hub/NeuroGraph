@@ -2429,7 +2429,8 @@ def node_poincare_dir(node: Any) -> Optional["np.ndarray"]:
     """[2026-11-28] #1216 S2: a node's poincare_dir as a float32 ndarray, or None if absent.
 
     The metadata dict first (poincare_dir_array, unchanged); when it holds none, the
-    native node store's own copy (NodeRef.pdir). A Python Node has no `pdir`."""
+    native node store's own copy (NodeRef.pdir, which is the node's direction only
+    while the dict holds the key with None). A Python Node has no `pdir`."""
     arr = poincare_dir_array(getattr(node, "metadata", None))
     if arr is None:
         arr = getattr(node, "pdir", None)
