@@ -3,6 +3,16 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1216 S2) -- CC_NG_PDIR_STORE
+# What: cc_enable_pdir_store(graph): with the env 1 and a node store that has pdir_adopt, every node's
+#       metadata["poincare_dir"] (float32 bytes) moves into the native node store (RAISES when the env is on and the
+#       store or the engine helper is missing); cc_pdir_sweep(graph) moves the ones stamped since (the deposit and
+#       the backfill keep writing through the dict, unchanged); the three readers here (geometry delays, the Pith
+#       distance, cc_gsg_rescore) read through neuro_foundation.node_poincare_dir; the backfill skips a node whose
+#       direction the store holds.
+# Why:  #1216 S2 (design 2026-11-06): the direction is the node's own geometry and belongs to the node store, not to
+#       a Python dict: 86 k bytes objects less, and a later node snapshot copies handles.
+# How:  the checkpoint file is unchanged byte for byte (the store's packer writes the key back at its place).
 # [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1254c) -- CC_RECALL_FOLD_WINDOWS
 # What: cc_enable_recall_fold_windows(graph) sets graph.nodes.recall_fold_windows when the env is 1 and the node store
 #       has the setting (ng-tract-rs with the #1254c fold); it RAISES when the env is on and the store has not.
@@ -3757,6 +3767,38 @@ def cc_enable_checkpoint_snapshot(graph: Any) -> bool:
     return True
 
 
+# [2026-11-28] #1216 S2: the native node store owns each node's Poincare direction.
+PDIR_STORE = os.environ.get("CC_NG_PDIR_STORE", "0") == "1"
+
+
+def cc_enable_pdir_store(graph: Any) -> int:
+    """With CC_NG_PDIR_STORE=1, move every node's metadata["poincare_dir"] into the native node store
+    (NodeStore.pdir_adopt, under the step lock). Returns the number of nodes moved; 0 when off or no graph.
+
+    RAISES RuntimeError when the env is on but the node store has no pdir_adopt (a Python node store, an older
+    wheel) or the engine has no node_poincare_dir (its readers would not find the directions)."""
+    if not PDIR_STORE or graph is None:
+        return 0
+    import neuro_foundation as _nf
+    nodes = getattr(graph, "nodes", None)
+    if not hasattr(type(nodes), "pdir_adopt"):
+        raise RuntimeError("CC_NG_PDIR_STORE=1 but the node store has no pdir_adopt (older ng_tract)")
+    if not hasattr(_nf, "node_poincare_dir"):
+        raise RuntimeError("CC_NG_PDIR_STORE=1 but the engine has no node_poincare_dir")
+    with graph._step_lock:
+        return int(nodes.pdir_adopt())
+
+
+def cc_pdir_sweep(graph: Any) -> int:
+    """Move the directions stamped through a node's dict since the last sweep into the node store. Only when the
+    store was adopted (cc_enable_pdir_store); otherwise 0 and nothing touched. Under the step lock."""
+    nodes = getattr(graph, "nodes", None) if graph is not None else None
+    if not getattr(nodes, "pdir_on", False):
+        return 0
+    with graph._step_lock:
+        return int(nodes.pdir_adopt())
+
+
 # [2026-11-28] #1254c: recall's sweep returns a fired window node as its turn (the fold is in ng_tract.recall_sweep).
 RECALL_FOLD_WINDOWS = os.environ.get("CC_RECALL_FOLD_WINDOWS", "0") == "1"
 
@@ -7312,7 +7354,7 @@ def cc_reground_synapse_delays(graph, only_nodes=None, dry_run=True) -> dict:
     """
     with _cc_mutation_lock(graph):
         import math
-        from neuro_foundation import poincare_dir_array
+        from neuro_foundation import node_poincare_dir
         stats = {"examined": 0, "eligible": 0, "changed": 0, "skipped_no_geometry": 0,
                  "skipped_cross_manifold": 0, "unchanged": 0, "delta_histogram": {}}
         try:
@@ -7327,8 +7369,8 @@ def cc_reground_synapse_delays(graph, only_nodes=None, dry_run=True) -> dict:
                 pre, post = graph.nodes.get(pre_id), graph.nodes.get(post_id)
                 if pre is None or post is None:
                     continue
-                a = poincare_dir_array(getattr(pre, "metadata", None))
-                b = poincare_dir_array(getattr(post, "metadata", None))
+                a = node_poincare_dir(pre)      # #1216 S2: the dict, else the store's copy
+                b = node_poincare_dir(post)
                 if a is None or b is None:
                     stats["skipped_no_geometry"] += 1
                     continue
@@ -7381,8 +7423,8 @@ def _cc_node_query_distance(node, query_dir) -> Optional[float]:
     try:
         # #400: metadata holds packed float32 bytes now, or a legacy list on an
         # un-backfilled checkpoint; poincare_dir_array() normalises both.
-        from neuro_foundation import poincare_dir_array as _pda
-        pdir = _pda(node.metadata) if hasattr(node, "metadata") else None
+        from neuro_foundation import node_poincare_dir as _npd   # #1216 S2: the dict, else the store's copy
+        pdir = _npd(node) if hasattr(node, "metadata") else None
         if pdir is None:
             return None
         import numpy as _np
@@ -7609,8 +7651,8 @@ def cc_gsg_rescore(surfaced, query_text: str, graph, query_emb=None):
             node = graph.nodes.get(nid)
             if node is None:
                 continue
-            from neuro_foundation import poincare_dir_array as _pda  # #400 bytes-or-list
-            pdir = _pda(node.metadata) if hasattr(node, "metadata") else None
+            from neuro_foundation import node_poincare_dir as _npd  # #400 bytes-or-list; #1216 S2: or the store's copy
+            pdir = _npd(node) if hasattr(node, "metadata") else None
             if pdir is None:
                 continue
             layer = max(0, min(2, getattr(node, "diffpc_layer", 0)))
@@ -7663,8 +7705,11 @@ def cc_stamp_missing_geometry(graph, vector_db=None) -> int:
         with _cc_mutation_lock(graph):
             geometry_nodes = [(nid, node, dict(node.metadata or {}))
                               for nid, node in graph.nodes.items()]
+        _has_stored = getattr(graph.nodes, "pdir_has", None)   # #1216 S2: the native node store's own copy
         for node_id, node, captured_metadata in geometry_nodes:
             _existing = captured_metadata.get("poincare_dir")
+            if _existing is None and _has_stored is not None and _has_stored(node_id):
+                continue   # the store holds this node's direction: nothing to stamp, nothing to migrate
             if _existing is not None:
                 # #400 one-time migration, mirroring canonical
                 # neurograph_rpc._gsg_backfill_existing_nodes: a legacy boxed list
@@ -7715,6 +7760,7 @@ def cc_stamp_missing_geometry(graph, vector_db=None) -> int:
                 live_metadata = node.metadata or {}
                 if (graph.nodes.get(node_id) is not node
                         or live_metadata.get("poincare_dir") is not None
+                        or (_has_stored is not None and _has_stored(node_id))
                         or any(live_metadata.get(key) != captured_metadata.get(key)
                                for key in ("_tree_concept", "_concept", "_forest_content", "want_text", "core_text"))):
                     continue
