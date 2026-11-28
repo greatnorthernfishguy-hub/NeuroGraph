@@ -149,6 +149,14 @@ Design principles (PRD §2.1):
     - Persistence-native: all state is serializable
 
 # ---- Changelog ----
+# [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1216 S2; Josh 2026-11-28 "\"Proceed\" for 2")
+# What: node_poincare_dir(node): a node's Poincare direction from its metadata dict as before, and when the dict has
+#       none, from the native node store's own copy (NodeRef.pdir; a Python Node has no such attribute). The three
+#       readers that called poincare_dir_array(node.metadata) call it: step 5's _gsg_resolve and _sprout_delay (twice).
+# Why:  with the host switch on, the native node store owns each node's direction and the metadata dict no longer
+#       holds it (86 k bytes objects less; a later node snapshot copies handles). Without the switch, on a Python node
+#       store, or on a wheel without NodeRef.pdir: exactly the old read.
+# How:  the dict is asked first, so a direction re-stamped through the dict is the one read.
 # [2026-11-27] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1201; Josh 2026-11-27 "Yes, you may for step 1.")
 # (PROTECTED CHANGE on branch cc-laptop-ckpt-snapshot-20261127; its own commit)
 #   What: Graph.checkpoint_snapshot_stores (class attribute, default False). When a host sets it True and the native
@@ -2417,6 +2425,17 @@ def poincare_dir_array(metadata: Optional[Dict[str, Any]]) -> Optional["np.ndarr
     return np.asarray(pd, dtype=np.float32)
 
 
+def node_poincare_dir(node: Any) -> Optional["np.ndarray"]:
+    """[2026-11-28] #1216 S2: a node's poincare_dir as a float32 ndarray, or None if absent.
+
+    The metadata dict first (poincare_dir_array, unchanged); when it holds none, the
+    native node store's own copy (NodeRef.pdir). A Python Node has no `pdir`."""
+    arr = poincare_dir_array(getattr(node, "metadata", None))
+    if arr is None:
+        arr = getattr(node, "pdir", None)
+    return arr
+
+
 # ---------------------------------------------------------------------------
 # [2026-10-08] #1050 co-firing tally (spec superpowers/specs/2026-10-06-sleep-phase-design.md §7). The Python
 # fallback of SynapseStore.cofire_tally_update (ng-tract-rs cc-laptop-sprout-1050-rs-20261008), bit-identical by
@@ -4535,7 +4554,7 @@ class Graph:
             def _gsg_resolve(nid_: str, nd_: Any) -> None:
                 if nid_ in _gsg_cache:
                     return
-                _arr = poincare_dir_array(nd_.metadata)  # #119: compact bytes-aware read
+                _arr = node_poincare_dir(nd_)  # #119: compact bytes-aware read; #1216 S2: or the store's copy
                 if _arr is None:
                     _gsg_cache[nid_] = None
                     return
@@ -8559,8 +8578,8 @@ class Graph:
         _pn = self.nodes.get(nid)
         _on = self.nodes.get(other_id)
         if _pn and _on:
-            _a = poincare_dir_array(_pn.metadata)  # #119: compact bytes-aware read
-            _b = poincare_dir_array(_on.metadata)
+            _a = node_poincare_dir(_pn)  # #119: compact bytes-aware read; #1216 S2: or the store's copy
+            _b = node_poincare_dir(_on)
             if _a is not None and _b is not None:
                 _mt1 = getattr(_pn, "manifold_type", "hyperbolic")
                 _mt2 = getattr(_on, "manifold_type", "hyperbolic")
