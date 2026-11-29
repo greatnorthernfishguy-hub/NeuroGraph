@@ -23,6 +23,21 @@ Dual-pass (Punchlist #81 — Josh's invention):
   tree links form naturally through similarity association.
 
 # ---- Changelog ----
+# [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-11-29 "you have my go for the rewording").
+#   LAPTOP-LINE TRIAL, NOT RE-VENDORED (as the 2026-10-23 entry below): canonical main and every vendored copy keep the
+#   old text until Josh rules on propagation.
+#   What: _EXTRACTION_PROMPT reworded: asks for the ideas, claims, decisions and questions of the text as well as its
+#         terms, named entities and relationships; each item must make sense on its own; bare numbers, ids and generic
+#         single words are left out; each idea once, at most 30 items a window. tid_max_tokens 500 -> 1000.
+#   Why:  measured on 14 texts / 23 windows with the real TID (docs: 2026-11-20 recall design s22-s23): the old
+#         wording returned 588 items of which 184 were single words ("red", "ideas", "database") and 54 bare numbers;
+#         recognition and the stream parser then matched by shared word. This wording returned 469 items, 10 single
+#         words, 386 of four words or more, no cut-off answer; its answers ran to 674 tokens, over the old limit.
+#         A first draft without the "once, at most 30" line made the model restate every sentence (two windows ran
+#         to a 2,000-token limit and parsed as nothing).
+#   How:  the instruction text and one config value. The system line with the recursion sentinel ("You extract
+#         concepts from text") is unchanged. NOT changed here: max_concepts (20 a turn), and a cut-off answer still
+#         parses as [] (punch #1265).
 # [2026-10-23] Claude Code (Opus 5.5, laptop; #920 / #922, Josh "go ahead" 2026-10-23; P503: trying is allowed, NO re-vendor)
 #   What: (1) NEW NGEmbed.prepare_dual_record(content): the pure COMPUTE half of dual_record_outcome (TID concept
 #         extraction + the tree embeddings), writes nothing, takes no lock. (2) dual_record_outcome(..., prepared=)
@@ -276,7 +291,7 @@ _DEFAULT_CONFIG = {
     "tid_timeout": 30,                      # Seconds
     "tid_model": "auto",                    # TID routes to appropriate model
     "tid_temperature": 0.2,
-    "tid_max_tokens": 500,
+    "tid_max_tokens": 1000,                 # [2026-11-29] 500 cut the reworded answers (up to 674 tokens measured)
 }
 
 # The active embedding model and its output dimension — the single source of truth for every consumer that stores
@@ -357,16 +372,25 @@ def embedding_centre() -> np.ndarray:
 # The LLM reads content and identifies distinct concepts within it.
 # This is extraction at the ingestion boundary — the LLM is a tool
 # that helps the substrate receive richer raw experience (Law 7).
-_EXTRACTION_PROMPT = """Extract the key concepts, terms, and specific references from this text. Return them as a JSON array of short strings, each one a distinct concept or term mentioned in the text.
+_EXTRACTION_PROMPT = """Extract what this text is about. Return a JSON array of short strings.
 
-Focus on:
-- Specific technical terms
-- Named entities (people, tools, systems)
-- Domain-specific concepts
-- Action descriptions
-- Relationships between things
+Include:
+- the ideas, claims and decisions it makes, each as a short phrase
+- the questions it asks, each as a short question
+- specific technical terms and domain concepts
+- named entities (people, tools, systems, files)
+- relationships between things, and actions taken
 
-Return ONLY a JSON array of strings. No explanation. Example: ["concept one", "concept two", "specific term"]
+Each string must make sense on its own to someone who has not seen the text: prefer "recall embeds the whole prompt as one vector" to "recall" or "vector".
+
+Leave out:
+- bare numbers, measurements, durations and counts on their own
+- process ids, hashes and ticket numbers on their own
+- generic single words such as "design", "change" or "plan"
+
+Give each idea once: do not repeat an item or restate it in other words, and do not rewrite every sentence. Pick what the text is mainly about. At most 30 items.
+
+Return ONLY a JSON array of strings. No explanation. Example: ["an idea stated briefly", "a question asked?", "specific term"]
 
 Text:
 {content}"""
