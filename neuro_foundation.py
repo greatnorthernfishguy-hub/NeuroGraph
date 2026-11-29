@@ -149,6 +149,14 @@ Design principles (PRD §2.1):
     - Persistence-native: all state is serializable
 
 # ---- Changelog ----
+# [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1201; Josh 2026-11-28 "you ... have my \"proceed\"")
+# What: with checkpoint_snapshot_stores on and a node store that has checkpoint_snapshot(), _serialize_full captures
+#       the node store as a snapshot (small values packed, the long texts and the directions held by handle) and
+#       write_checkpoint packs it during the write, as it already does for the synapse store. Off, or an older
+#       wheel: the packed bytes at capture, exactly as before. The file is the same bytes.
+# Why:  the node pack was the largest part left of a save's capture (2.5 s of about 4 at the live size), all of it
+#       inside the step lock recall waits on.
+# How:  two expressions; the switch is the existing Graph.checkpoint_snapshot_stores (host: CC_NG_CKPT_SNAPSHOT).
 # [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1216 S2; Josh 2026-11-28 "\"Proceed\" for 2")
 # What: node_poincare_dir(node): a node's Poincare direction from its metadata dict as before, and when the dict has
 #       none, from the native node store's own copy (NodeRef.pdir; a Python Node has no such attribute). The three
@@ -10232,8 +10240,8 @@ class Graph:
                            "he_output_candidates", "interneurons",
                            "synapse_confirmation_history", "recent_spikes") and isinstance(value, (bytes, bytearray)):
                     f.write(value)  # verbatim pre-packed {sid: {15-key}} / {nid: {19-key}} map
-                elif key == "synapses" and hasattr(value, "to_msgpack"):
-                    f.write(value.to_msgpack())  # [2026-11-27] #1201: a store snapshot, packed here, after the lock
+                elif key in ("synapses", "nodes") and hasattr(value, "to_msgpack"):
+                    f.write(value.to_msgpack())  # [2026-11-27] #1201: a store snapshot, packed here, after the lock ([2026-11-28] nodes too)
                 else:
                     f.write(packer.pack(value))
 
@@ -10449,7 +10457,10 @@ class Graph:
             "version": "0.4.2",
             "timestep": self.timestep,
             "config": copy.deepcopy(self.config, _memo) if _memo is not None else self.config,
-            "nodes": (self.nodes.to_checkpoint_msgpack() if _nodes is None
+            # [2026-11-28] #1201: a store snapshot when the host asked for it (packed in write_checkpoint, after the lock)
+            "nodes": ((self.nodes.checkpoint_snapshot()
+                       if getattr(self, "checkpoint_snapshot_stores", False) and hasattr(self.nodes, "checkpoint_snapshot")
+                       else self.nodes.to_checkpoint_msgpack()) if _nodes is None
                       else {nid: self._serialize_node(n, _memo=_memo) for nid, n in _nodes}),
             # Native pre-packed synapses map (#RAM footprint): to_checkpoint_msgpack
             # emits the {synapse_id: {15-key}} MessagePack bytes directly from the Rust
