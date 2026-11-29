@@ -687,12 +687,14 @@ class _TidRespFinish(_TidResp):
     ('["a complete list", "that still hit the limit"]', "length", "ExtractionCutOffError"),
     ("I could not find any concepts in this text.", "stop", "ExtractionUnreadableError"),
     ("", "stop", "ExtractionUnreadableError"),
+    ('["one complete idea"]["cut off he', "stop", "ExtractionUnreadableError"),      # review: a cut prefix that parses
+    ('["one complete idea"]["cut off he', None, "ExtractionUnreadableError"),
 ])
 def test_a_cut_off_or_unreadable_answer_is_a_failed_window(monkeypatch, payload, finish, cls):
     import requests
     emb = _extract_instance()
     monkeypatch.setattr(requests, "post", lambda *a, **k: _TidRespFinish(payload, finish))
-    assert emb._tid_extract_window("some text") is None
+    assert emb._tid_extract_window_once("some text") is None
     assert emb._failures == 1 and emb._last_failure_class == cls
     assert emb._extract_concepts("some text") is None            # the whole extraction fails: no deposit, a retry
 
@@ -713,4 +715,38 @@ def test_a_complete_answer_is_returned_and_the_default_cap_is_ninety(monkeypatch
     assert emb._tid_extract_window("some text") == ["an idea", "a question?"]
     monkeypatch.setattr(requests, "post", lambda *a, **k: _TidResp('["no finish reason given"]'))   # older TID answers
     assert emb._tid_extract_window("some text") == ["no finish reason given"]
-    assert ng_embed_mod._DEFAULT_CONFIG["max_concepts"] == 90
+    assert ng_embed_mod._DEFAULT_CONFIG["max_concepts"] == 40     # with the turn and its windows: under he_max_members 50
+
+
+def test_a_cut_off_answer_is_asked_again_and_a_transport_failure_is_not(monkeypatch):
+    import requests
+    emb = _extract_instance()
+    answers = [_TidRespFinish('["cut', "length"), _TidRespFinish('["the second ask is whole"]', "stop")]
+    calls = {"n": 0}
+
+    def post(*a, **k):
+        calls["n"] += 1
+        return answers[min(calls["n"] - 1, len(answers) - 1)]
+    monkeypatch.setattr(requests, "post", post)
+    assert emb._tid_extract_window("some text") == ["the second ask is whole"]
+    assert calls["n"] == 2
+    # always cut: tid_extract_attempts calls in all, then the window fails
+    calls["n"] = 0
+    monkeypatch.setattr(requests, "post", lambda *a, **k: (calls.__setitem__("n", calls["n"] + 1), _TidRespFinish('["cut', "length"))[1])
+    assert emb._tid_extract_window("some text") is None
+    assert calls["n"] == ng_embed_mod._DEFAULT_CONFIG["tid_extract_attempts"] == 3
+    # TID down: one call, no re-ask
+    calls["n"] = 0
+
+    def down(*a, **k):
+        calls["n"] += 1
+        raise requests.ConnectionError("refused")
+    monkeypatch.setattr(requests, "post", down)
+    assert emb._tid_extract_window("some text") is None and calls["n"] == 1
+
+
+def test_a_fenced_whole_answer_still_parses(monkeypatch):
+    import requests
+    emb = _extract_instance()
+    monkeypatch.setattr(requests, "post", lambda *a, **k: _TidRespFinish('```json\n["an idea", "another"]\n```', "stop"))
+    assert emb._tid_extract_window("some text") == ["an idea", "another"]

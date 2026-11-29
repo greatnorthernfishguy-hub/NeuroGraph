@@ -28,13 +28,20 @@ Dual-pass (Punchlist #81 — Josh's invention):
 #   What: (1) _tid_extract_window: an answer with finish_reason "length" (cut at tid_max_tokens), or a non-empty
 #         answer that parses to no items and is not itself an empty JSON array, is a FAILED window (None), counted
 #         in _failures with class ExtractionCutOffError / ExtractionUnreadableError. Only "[]" means "found nothing".
-#         (2) max_concepts 20 -> 90 (three full windows of the instruction's 30).
+#         (2) max_concepts 20 -> 40 (first written as 90; see the review note below).
 #   Why:  a cut-off answer has no closing bracket, parsed as [], and the turn was deposited with no trees for that
 #         window: no retry, no log line (seen 1 in 23 windows with the old wording at 500 tokens, #1265). The cap of
 #         20 dropped most of what a long turn's windows returned (Josh: "I do like the idea of keeping all of it").
 #   How:  None already makes _extract_concepts return None, which raises DualPassIncompleteError (R3, no write) and
-#         the conversational path queues its retry (#297). Known cost: a window whose answer is cut every time is
-#         retried until that path gives up, and that turn is not deposited.
+#         the turn is not written.
+#   Review 2026-11-29 (Grok 4.7; no blocker, three points taken): (a) I had written that the caller retries and then
+#         gives up. Not so everywhere: Syl's retry queue keeps a failing turn for good, the laptop hook's deposit
+#         does not retry at all, wire absorption does not retry. So the bounded retry is HERE: a cut-off or
+#         unreadable answer is asked again, tid_extract_attempts (3) calls in all, then the window fails.
+#         (b) a turn's ONE binding hyperedge holds the turn, every tree and every window node, and creation does not
+#         enforce he_max_members (50): a cap of 90 would have made edges past that line. The cap is 40.
+#         (c) an answer whose first bracket pair parses but which does not END as an array ('["a"]["cut') was
+#         still a success when finish_reason was not "length": now unreadable (_ends_as_array).
 # [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-11-29 "you have my go for the rewording").
 #   LAPTOP-LINE TRIAL, NOT RE-VENDORED (as the 2026-10-23 entry below): canonical main and every vendored copy keep the
 #   old text until Josh rules on propagation.
@@ -305,7 +312,9 @@ _DEFAULT_CONFIG = {
     "tid_endpoint": "http://127.0.0.1:7437/v1/chat/completions",
     "max_content_for_extraction": 2000,     # Chars per TID extraction window
     "extract_window_overlap": 256,          # Char overlap between TID windows
-    "max_concepts": 90,                     # Cap per turn. [2026-11-29] was 20; the instruction asks at most 30 a window
+    "max_concepts": 40,                     # Cap per turn. [2026-11-29] was 20. 40 keeps a turn's one binding hyperedge
+                                            # (turn + trees + windows) under he_max_members 50 (review)
+    "tid_extract_attempts": 3,              # [2026-11-29] calls per window when the answer is cut off or unreadable
     "forest_to_tree_weight": 0.4,           # Bootstrap synapse weight
     "tree_to_forest_ratio": 0.7,            # tree→forest = forest_weight * ratio
     "tid_timeout": 30,                      # Seconds
@@ -1349,6 +1358,20 @@ class NGEmbed:
         return windows
 
     def _tid_extract_window(self, content: str) -> Optional[List[str]]:
+        """One extraction window. None = it failed.
+
+        [2026-11-29, review] A cut-off or unreadable answer is asked again, up to `tid_extract_attempts` calls
+        in all (the same window asked twice gave 0 and 69 items, #1265): callers do not all retry a failed
+        turn, so the bounded retry lives here. A transport failure (TID down, timeout) is not re-asked.
+        """
+        attempts = max(1, int(self._config.get("tid_extract_attempts", 1)))
+        for attempt in range(attempts):
+            out = self._tid_extract_window_once(content)
+            if out is not None or self._last_failure_class not in ("ExtractionCutOffError", "ExtractionUnreadableError"):
+                return out
+        return None
+
+    def _tid_extract_window_once(self, content: str) -> Optional[List[str]]:
         """One TID call for one extraction window. None = this call failed."""
         import requests
 
@@ -1382,6 +1405,9 @@ class NGEmbed:
                 raise ExtractionCutOffError("answer cut at tid_max_tokens")
             if not concepts and not self._is_empty_array(response_text):
                 raise ExtractionUnreadableError("answer is not a JSON array")
+            if not self._ends_as_array(response_text):
+                # [2026-11-29, review] '["one idea"]["cut off he' parses by its first bracket pair: not complete
+                raise ExtractionUnreadableError("answer does not end as a JSON array")
             return concepts
         except Exception as exc:
             # Count every failure (self._failures is the cumulative truth, surfaced
@@ -1442,6 +1468,14 @@ class NGEmbed:
             self._failures_at_last_warn = self._failures
             return max(1, since)
         return 0
+
+    @staticmethod
+    def _ends_as_array(text: str) -> bool:
+        """True when the answer (markdown fences removed) ends with the array's closing bracket."""
+        text = (text or "").strip()
+        if text.startswith("```") or text.endswith("```"):
+            text = "\n".join(l for l in text.split("\n") if not l.strip().startswith("```")).strip()
+        return text.endswith("]")
 
     @staticmethod
     def _is_empty_array(text: str) -> bool:
