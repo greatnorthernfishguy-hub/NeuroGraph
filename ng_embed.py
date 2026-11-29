@@ -23,6 +23,18 @@ Dual-pass (Punchlist #81 — Josh's invention):
   tree links form naturally through similarity association.
 
 # ---- Changelog ----
+# [2026-11-29, later] DudeMan CC (Claude Fable 5.2, laptop; SQ11; punch #1265; Josh 2026-11-29 "yes to all 5").
+#   LAPTOP-LINE TRIAL, NOT RE-VENDORED.
+#   What: (1) _tid_extract_window: an answer with finish_reason "length" (cut at tid_max_tokens), or a non-empty
+#         answer that parses to no items and is not itself an empty JSON array, is a FAILED window (None), counted
+#         in _failures with class ExtractionCutOffError / ExtractionUnreadableError. Only "[]" means "found nothing".
+#         (2) max_concepts 20 -> 90 (three full windows of the instruction's 30).
+#   Why:  a cut-off answer has no closing bracket, parsed as [], and the turn was deposited with no trees for that
+#         window: no retry, no log line (seen 1 in 23 windows with the old wording at 500 tokens, #1265). The cap of
+#         20 dropped most of what a long turn's windows returned (Josh: "I do like the idea of keeping all of it").
+#   How:  None already makes _extract_concepts return None, which raises DualPassIncompleteError (R3, no write) and
+#         the conversational path queues its retry (#297). Known cost: a window whose answer is cut every time is
+#         retried until that path gives up, and that turn is not deposited.
 # [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-11-29 "you have my go for the rewording").
 #   LAPTOP-LINE TRIAL, NOT RE-VENDORED (as the 2026-10-23 entry below): canonical main and every vendored copy keep the
 #   old text until Josh rules on propagation.
@@ -240,6 +252,14 @@ class EmbeddingUnavailableError(Exception):
     """
 
 
+class ExtractionCutOffError(Exception):
+    """[2026-11-29] #1265: TID's extraction answer stopped at the token limit (finish_reason "length")."""
+
+
+class ExtractionUnreadableError(Exception):
+    """[2026-11-29] #1265: TID's extraction answer was neither a JSON array of items nor an empty array."""
+
+
 class DualPassIncompleteError(Exception):
     """Raised when dual-pass cannot complete both forest and trees.
 
@@ -285,7 +305,7 @@ _DEFAULT_CONFIG = {
     "tid_endpoint": "http://127.0.0.1:7437/v1/chat/completions",
     "max_content_for_extraction": 2000,     # Chars per TID extraction window
     "extract_window_overlap": 256,          # Char overlap between TID windows
-    "max_concepts": 20,                     # Cap extracted concepts
+    "max_concepts": 90,                     # Cap per turn. [2026-11-29] was 20; the instruction asks at most 30 a window
     "forest_to_tree_weight": 0.4,           # Bootstrap synapse weight
     "tree_to_forest_ratio": 0.7,            # tree→forest = forest_weight * ratio
     "tid_timeout": 30,                      # Seconds
@@ -1352,10 +1372,17 @@ class NGEmbed:
                 timeout=self._config["tid_timeout"],
             )
             resp.raise_for_status()
-            response_text = (
-                resp.json()["choices"][0]["message"]["content"].strip()
-            )
-            return self._parse_concepts(response_text)
+            choice = resp.json()["choices"][0]
+            response_text = (choice["message"]["content"] or "").strip()
+            concepts = self._parse_concepts(response_text)
+            # [2026-11-29] #1265: an answer cut at tid_max_tokens, or one that is not a readable JSON array, is a
+            # FAILED window (None below: no deposit, the caller's retry), never "TID found nothing". Only an
+            # answer that IS an empty array means nothing was found.
+            if choice.get("finish_reason") == "length":
+                raise ExtractionCutOffError("answer cut at tid_max_tokens")
+            if not concepts and not self._is_empty_array(response_text):
+                raise ExtractionUnreadableError("answer is not a JSON array")
+            return concepts
         except Exception as exc:
             # Count every failure (self._failures is the cumulative truth, surfaced
             # in status). The user-facing WARNING is emitted rate-limited by the
@@ -1415,6 +1442,17 @@ class NGEmbed:
             self._failures_at_last_warn = self._failures
             return max(1, since)
         return 0
+
+    @staticmethod
+    def _is_empty_array(text: str) -> bool:
+        """True only when the answer is a JSON empty array (markdown fences allowed): TID found nothing."""
+        text = (text or "").strip()
+        if text.startswith("```"):
+            text = "\n".join(l for l in text.split("\n") if not l.strip().startswith("```")).strip()
+        try:
+            return json.loads(text) == []
+        except (json.JSONDecodeError, TypeError):
+            return False
 
     @staticmethod
     def _parse_concepts(text: str) -> List[str]:
