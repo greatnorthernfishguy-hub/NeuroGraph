@@ -42,6 +42,9 @@ Dual-pass (Punchlist #81 — Josh's invention):
 #         enforce he_max_members (50): a cap of 90 would have made edges past that line. The cap is 40.
 #         (c) an answer whose first bracket pair parses but which does not END as an array ('["a"]["cut') was
 #         still a success when finish_reason was not "length": now unreadable (_ends_as_array).
+#   Before go-live, same day: tid_timeout 30 -> 60. Of 285 windows re-extracted with the new wording, 5 failed with
+#         the network up; re-asked, two were ReadTimeout at exactly 30 s (one then answered in 33 s, the other ran to
+#         the token limit after 53 s and is the re-ask's case), three simply succeeded (15-18 s).
 # [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-11-29 "you have my go for the rewording").
 #   LAPTOP-LINE TRIAL, NOT RE-VENDORED (as the 2026-10-23 entry below): canonical main and every vendored copy keep the
 #   old text until Josh rules on propagation.
@@ -317,7 +320,7 @@ _DEFAULT_CONFIG = {
     "tid_extract_attempts": 3,              # [2026-11-29] calls per window when the answer is cut off or unreadable
     "forest_to_tree_weight": 0.4,           # Bootstrap synapse weight
     "tree_to_forest_ratio": 0.7,            # tree→forest = forest_weight * ratio
-    "tid_timeout": 30,                      # Seconds
+    "tid_timeout": 60,                      # Seconds. [2026-11-29] was 30; the reworded answers take 15-35 s
     "tid_model": "auto",                    # TID routes to appropriate model
     "tid_temperature": 0.2,
     "tid_max_tokens": 1000,                 # [2026-11-29] 500 cut the reworded answers (up to 674 tokens measured)
