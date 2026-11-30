@@ -13,6 +13,12 @@
 #       prompt of 2,000+ chars paid the same 6 to 70 s of model time three times (cue, turn vector, windows): #1263.
 # How:  a dict under a lock and one Event per text in flight. ng_embed.py (vendored) is not touched. The StreamParser's
 #       own 50-word pieces are other texts and are not covered.
+# Review 2026-11-29 (Grok 4.7, no blocker; taken): deposit_cc_experience (the Commons deposit of the same prompt, run
+#       after the dual pass) goes through it too; a waiter waits 240 s, not 600 (an unprepared caller holds a graph
+#       lock while it waits); a text of more than 64 windows is not kept. Left as they are, declared: the daemon's
+#       non-prepared deposit branch and the gateway conduit drain still call ng_embed.embed for the turn vector (not
+#       the default path); a model swap inside one process would leave kept vectors from the old model (the backend
+#       is latched at first use, so this needs a reset that only tests do).
 # [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1216 S2) -- CC_NG_PDIR_STORE
 # What: cc_enable_pdir_store(graph): with the env 1 and a node store that has pdir_adopt, the bytes of every node's
 #       metadata["poincare_dir"] move into the native node store and the dict keeps the key with None, so the key's
@@ -2048,9 +2054,8 @@ def deposit_cc_experience(text: str, target_id: str, workspace_dir: str,
     deposit must never break a hook.
     """
     try:
-        from ng_embed import embed as ng_embed_fn
         commons = get_cc_commons(workspace_dir)
-        embedding = ng_embed_fn(text)
+        embedding = cc_embed_once(text)   # [2026-11-29] CC_NG_EMBED_ONCE (review): the prompt's one model run; off = ng_embed.embed
         return commons.deposit(embedding, target_id, metadata={"text": text[:2000]}, **kwargs)
     except Exception as exc:
         logger.debug("CC Commons deposit failed (non-fatal): %s", exc)
@@ -7539,6 +7544,8 @@ RECALL_CUE_NG_EMBED = os.environ.get("CC_RECALL_CUE_NG_EMBED", "0") == "1"
 # texts' embed_windows results are kept, and an asker that arrives while the same text is being embedded WAITS for
 # that result (the recall and the deposit of one prompt start together on different threads).
 _CC_EMBED_ONCE_KEEP = 8
+_CC_EMBED_ONCE_WAIT_S = 240.0      # review: a waiter may hold a graph lock; it then makes its own try
+_CC_EMBED_ONCE_MAX_WINDOWS = 64    # review: a text of more windows than this is not kept (memory)
 _CC_EMBED_ONCE = {"lock": threading.Lock(), "done": OrderedDict(), "flying": {},
                   "computed": 0, "reused": 0, "waited": 0}
 
@@ -7577,7 +7584,7 @@ def cc_embed_windows_once(text: str) -> Any:
         if mine:
             ev = st["flying"][key] = threading.Event()
     if not mine:
-        ev.wait(timeout=600.0)
+        ev.wait(timeout=_CC_EMBED_ONCE_WAIT_S)
         with st["lock"]:
             hit = st["done"].get(key)
             if hit is not None:
@@ -7587,8 +7594,9 @@ def cc_embed_windows_once(text: str) -> Any:
     try:
         res = NGEmbed.get_instance().embed_windows(text)
         with st["lock"]:
-            st["done"][key] = res
             st["computed"] += 1
+            if len(getattr(res, "windows", ()) or ()) <= _CC_EMBED_ONCE_MAX_WINDOWS:
+                st["done"][key] = res
             while len(st["done"]) > _CC_EMBED_ONCE_KEEP:
                 st["done"].popitem(last=False)
         return res

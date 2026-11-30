@@ -125,3 +125,45 @@ def test_prepare_uses_one_run_for_the_turn_vector_and_its_windows(fake, monkeypa
     out = org.prepare_conversational_dual_pass(text)
     assert fake.calls == [text]
     assert out["embedding"] is not None and len(out["windows"]) == 1
+
+
+def test_a_waiter_blocked_on_a_failing_first_asker_makes_its_own_try(fake, monkeypatch):
+    """Review 2026-11-29: the failure with a second asker actually waiting."""
+    monkeypatch.setenv("CC_NG_EMBED_ONCE", "1")
+    fake.delay = 0.3
+    fake.fail_first = True
+    out, errs = [], []
+
+    def ask():
+        try:
+            out.append(org.cc_embed_once("the same prompt"))
+        except Exception as exc:  # noqa: BLE001
+            errs.append(type(exc).__name__)
+    a = threading.Thread(target=ask); a.start()
+    time.sleep(0.1)                                   # the first asker is inside the model
+    b = threading.Thread(target=ask); b.start()
+    a.join(5); b.join(5)
+    assert errs == ["EmbeddingUnavailableError"] and len(out) == 1      # the first failed; the waiter computed its own
+    assert fake.calls == ["the same prompt", "the same prompt"]
+    assert not org._CC_EMBED_ONCE["flying"]
+
+
+def test_the_commons_deposit_of_the_same_prompt_reuses_the_run(fake, monkeypatch):
+    monkeypatch.setenv("CC_NG_EMBED_ONCE", "1")
+    seen = []
+
+    class _Commons:
+        def deposit(self, embedding, target_id, metadata=None, **k):
+            seen.append(np.array(embedding)); return target_id
+    monkeypatch.setattr(org, "get_cc_commons", lambda ws=None: _Commons())
+    text = "a prompt long enough to have a window of its own"
+    org._cc_cue_vec(text)
+    assert org.deposit_cc_experience(text, "cc:experience:x", "/nonexistent-workspace") == "cc:experience:x"
+    assert fake.calls == [text] and len(seen) == 1
+
+
+def test_a_text_of_very_many_windows_is_not_kept(fake, monkeypatch):
+    monkeypatch.setenv("CC_NG_EMBED_ONCE", "1")
+    monkeypatch.setattr(org, "_CC_EMBED_ONCE_MAX_WINDOWS", 0)
+    org.cc_embed_windows_once("a prompt long enough to have a window of its own")
+    assert org.cc_embed_once_stats()["kept"] == 0 and org.cc_embed_once_stats()["computed"] == 1
