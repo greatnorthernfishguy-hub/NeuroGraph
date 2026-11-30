@@ -3,6 +3,16 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1263) -- CC_NG_EMBED_ONCE: one model run a text
+# What: cc_embed_windows_once(text) / cc_embed_once(text): ng_embed's embed_windows result for a text is kept for the
+#       last 8 texts and an asker arriving while the same text is being embedded waits for that result. The recall's
+#       cue (_cc_cue_vec), the GSG re-score's query vector, the deposit's turn vector and the deposit's window nodes
+#       (prepare_conversational_dual_pass, run_conversational_dual_pass) all go through it. Switch off (default): the
+#       same ng_embed calls as before. cc_embed_once_stats() counts computed / reused / waited.
+# Why:  Josh 2026-11-29: "It should only need embedding once". ng_embed.embed(text) is embed_windows(text).pooled, so a
+#       prompt of 2,000+ chars paid the same 6 to 70 s of model time three times (cue, turn vector, windows): #1263.
+# How:  a dict under a lock and one Event per text in flight. ng_embed.py (vendored) is not touched. The StreamParser's
+#       own 50-word pieces are other texts and are not covered.
 # [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1216 S2) -- CC_NG_PDIR_STORE
 # What: cc_enable_pdir_store(graph): with the env 1 and a node store that has pdir_adopt, the bytes of every node's
 #       metadata["poincare_dir"] move into the native node store and the dict keeps the key with None, so the key's
@@ -5321,7 +5331,7 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
             windows = tuple(prepared.get("windows") or ())
         else:
             try:
-                windows = embedder.embed_windows(text).windows  # () on short turns
+                windows = cc_embed_windows_once(text).windows  # () on short turns; [2026-11-29] one model run a text
             except Exception as win_exc:  # noqa: BLE001 — windows are extra topology
                 logger.debug("CC embed_windows failed (non-fatal, no window nodes): %s", win_exc)
         meta = {"source": "cc_gateway", "creation_mode": "conversational",
@@ -5591,9 +5601,11 @@ def prepare_conversational_dual_pass(text: str) -> dict:
     try:
         from ng_embed import NGEmbed, embed as _ng_embed_fn
         embedder = NGEmbed.get_instance()
-        out["embedding"] = _ng_embed_fn(text)
+        # [2026-11-29] CC_NG_EMBED_ONCE: the turn vector and its windows are ONE embed_windows result, shared with
+        # the recall's cue for the same text. Off: the two calls below are ng_embed.embed and embed_windows as before.
+        out["embedding"] = cc_embed_once(text)
         try:
-            out["windows"] = tuple(embedder.embed_windows(text).windows)
+            out["windows"] = tuple(cc_embed_windows_once(text).windows)
         except Exception as win_exc:  # noqa: BLE001 -- windows are extra topology (as in the in-lock path)
             logger.debug("CC embed_windows failed (non-fatal, no window nodes): %s", type(win_exc).__name__)
         ndr = embedder.prepare_dual_record(text)
@@ -7520,12 +7532,86 @@ def _cc_harvest_embedder(ng: Any) -> Any:
 RECALL_CUE_NG_EMBED = os.environ.get("CC_RECALL_CUE_NG_EMBED", "0") == "1"
 
 
+# ---------------------------------------------------------------- [2026-11-29] one embedding per text (CC_NG_EMBED_ONCE)
+# Josh 2026-11-29: "It should only need embedding once, though, right? Once it's embedded, it's embedded."
+# ng_embed.embed(text) IS embed_windows(text).pooled, yet one prompt ran the model over the same windows for the recall
+# cue, again for the deposit's turn vector and again for the deposit's window nodes. With the switch on, the last few
+# texts' embed_windows results are kept, and an asker that arrives while the same text is being embedded WAITS for
+# that result (the recall and the deposit of one prompt start together on different threads).
+_CC_EMBED_ONCE_KEEP = 8
+_CC_EMBED_ONCE = {"lock": threading.Lock(), "done": OrderedDict(), "flying": {},
+                  "computed": 0, "reused": 0, "waited": 0}
+
+
+def cc_embed_once_enabled() -> bool:
+    """CC_NG_EMBED_ONCE (LAW 5; read per call). Default off."""
+    return os.environ.get("CC_NG_EMBED_ONCE", "0").strip() not in ("0", "", "false", "False", "no")
+
+
+def cc_embed_once_stats() -> dict:
+    """How many texts were embedded, served from a kept result, or served after waiting for another asker."""
+    st = _CC_EMBED_ONCE
+    with st["lock"]:
+        return {"on": cc_embed_once_enabled(), "computed": st["computed"], "reused": st["reused"],
+                "waited": st["waited"], "kept": len(st["done"])}
+
+
+def cc_embed_windows_once(text: str) -> Any:
+    """ng_embed's WindowedEmbedding for `text` (pooled vector + window vectors), computed once while the text is
+    among the last few asked for. Switch off: a plain embed_windows call. RAISES when ng_embed does; a failure is
+    never kept. The arrays are shared: callers must not write into them (use cc_embed_once for a private pooled copy)."""
+    from ng_embed import NGEmbed
+    if not cc_embed_once_enabled():
+        return NGEmbed.get_instance().embed_windows(text)
+    import hashlib
+    key = hashlib.sha1(text.encode("utf-8", "surrogatepass")).digest()
+    st = _CC_EMBED_ONCE
+    with st["lock"]:
+        hit = st["done"].get(key)
+        if hit is not None:
+            st["done"].move_to_end(key)
+            st["reused"] += 1
+            return hit
+        ev = st["flying"].get(key)
+        mine = ev is None
+        if mine:
+            ev = st["flying"][key] = threading.Event()
+    if not mine:
+        ev.wait(timeout=600.0)
+        with st["lock"]:
+            hit = st["done"].get(key)
+            if hit is not None:
+                st["waited"] += 1
+                return hit
+        return NGEmbed.get_instance().embed_windows(text)   # the first asker failed or timed out: this one's own try
+    try:
+        res = NGEmbed.get_instance().embed_windows(text)
+        with st["lock"]:
+            st["done"][key] = res
+            st["computed"] += 1
+            while len(st["done"]) > _CC_EMBED_ONCE_KEEP:
+                st["done"].popitem(last=False)
+        return res
+    finally:
+        with st["lock"]:
+            st["flying"].pop(key, None)
+        ev.set()
+
+
+def cc_embed_once(text: str) -> Any:
+    """The text's pooled vector (what ng_embed.embed(text) returns), a private copy. Switch off: ng_embed.embed."""
+    if not cc_embed_once_enabled():
+        from ng_embed import embed as _embed
+        return _embed(text)
+    import numpy as _np
+    return _np.array(cc_embed_windows_once(text).pooled, copy=True)
+
+
 def _cc_cue_vec(query: str) -> Any:
     """The cue's unit vector from ng_embed alone: ng_embed.embed(query), L2-normalised once (what the Ingestor's
     embed_text returns for the same text: it runs ng_embed.embed_batch and normalises). RAISES when ng_embed does."""
     import numpy as _np
-    from ng_embed import embed as _embed
-    vec = _np.asarray(_embed(query), dtype=_np.float32)
+    vec = _np.asarray(cc_embed_once(query), dtype=_np.float32)   # [2026-11-29] shared with the deposit (CC_NG_EMBED_ONCE)
     norm = float(_np.linalg.norm(vec))
     return vec / _np.float32(norm) if norm > 0 else vec
 
@@ -7587,8 +7673,7 @@ def cc_recall_prepare(ng: Any, query: str) -> Optional[CCRecallEmbeddings]:
             gsg_emb = harvest_vec
         else:
             try:
-                from ng_embed import embed as _embed
-                gsg_emb = _embed(query)
+                gsg_emb = cc_embed_once(query)   # [2026-11-29] CC_NG_EMBED_ONCE; off = ng_embed.embed
             except Exception as exc:
                 logger.debug("cc_recall_prepare: GSG embed failed (non-fatal): %s", exc)
                 gsg_failed = True
@@ -7640,8 +7725,7 @@ def cc_gsg_rescore(surfaced, query_text: str, graph, query_emb=None):
         import numpy as _np
         import math as _math
         if query_emb is None:
-            from ng_embed import embed as _embed
-            query_emb = _embed(query_text)
+            query_emb = cc_embed_once(query_text)   # [2026-11-29] CC_NG_EMBED_ONCE; off = ng_embed.embed
         query_dir = _cc_embed_to_poincare_dir(query_emb)
         query_pt = query_dir * _CC_GSG_LAYER_NORMS[0]      # fresh query = Layer 0
         applied = 0
