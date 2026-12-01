@@ -725,3 +725,36 @@ def test_fire_tree_off_leaves_tree_voltage_alone_and_on_brings_it_to_threshold(m
     t2 = _tree("back to lenia later", "lenia2")
     assert float(g.nodes[t2].voltage) >= float(g.nodes[t2].threshold)       # damped or not: the stimulus is sized to its own threshold
     assert float(g.nodes[t1].voltage) < float(g.nodes[t1].threshold)        # the older tree is not stimulated
+
+def test_match_exempt_holds_when_the_same_text_is_deposited_again(monkeypatch, concepts_on):
+    """Grok review 2026-11-30: an exact repeat re-stamps the damping at deposit; the tree's concept exists, so it is lifted again."""
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH_EXEMPT", "1")
+    _fake_embedder(monkeypatch, {"proto hits lenia": ["lenia"], "back to lenia later": ["lenia2"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "proto hits lenia") and _turn(g, vdb, st, "back to lenia later")
+    t2 = _tree("back to lenia later", "lenia2")
+    lifted = (0, 1.0, round(float(g.config.get("default_threshold", 1.0)), 6))
+    assert _damped(g, t2) == lifted
+    assert _turn(g, vdb, st, "back to lenia later")          # the same text again
+    assert _damped(g, t2) == lifted
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH_EXEMPT", "off")  # reads as off: the repeat damps it as before the switch existed
+    assert cc_ng_organism.cc_concept_params()["match_exempt"] is False
+    assert _turn(g, vdb, st, "back to lenia later")
+    assert g.nodes[t2].metadata["probation_remaining"] > 0 and float(g.nodes[t2].intrinsic_excitability) < 1.0
+
+
+def test_match_exempt_whole_turn_rolls_back(monkeypatch, concepts_on):
+    """The lift inside a real recognition journal (detach, links, volt) is undone with it."""
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH_EXEMPT", "1")
+    _fake_embedder(monkeypatch, {"proto hits lenia": ["lenia"], "back to lenia later": ["lenia2"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "proto hits lenia") and _turn(g, vdb, st, "back to lenia later")
+    t1 = _tree("proto hits lenia", "lenia")
+    cc_ng_organism.cc_update_probation(g)
+    was, meta_was = _damped(g, t1), copy.deepcopy(dict(g.nodes[t1].metadata))
+    assert was[0] > 0
+    journal = []
+    assert cc_ng_organism._cc_concept_recognize_tree(g, vdb, t1, cc_ng_organism.cc_concept_params(), journal, encoding=True) == "recurred"
+    assert _damped(g, t1)[0] == 0
+    assert cc_ng_organism._cc_concept_undo(g, vdb, journal) is True
+    assert _damped(g, t1) == was and dict(g.nodes[t1].metadata) == meta_was

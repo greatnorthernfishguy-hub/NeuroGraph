@@ -16,6 +16,8 @@
 #   sets the tree's excitability to 1.0, its threshold to the default and `probation_remaining` to 0, and stamps
 #   `_cc_damping_lifted_by_match`; "graduated" still waits for a firing exactly as on the timer. New journal kind "damp" (threshold and
 #   excitability) so a rolled-back deposit restores them. A tree that founded a NEW concept stays damped as before.
+#   Review fix (Grok 4.7, same day): the exemption also runs on "recurred" (an exact repeat re-stamps the damping at deposit, and its
+#   concept exists by then, founder included); the switch reads off / no / false in any case as off.
 # Why:  Josh 2026-11-30 (surfacing restoration design s4b, ruling 1): "exemption seems the smarter choice". A new tree has
 #   threshold +0.2 and excitability 0.3 for 10 pulses, so the concept that just recognised it delivers 0.15 x 0.3 against 1.05.
 # How:  the same writes cc_update_probation makes when the count reaches 0, made at the match. Off = byte-identical.
@@ -4384,7 +4386,7 @@ def cc_concept_params() -> dict:
         "birth_up": _cc_env_float("CC_NG_CONCEPT_BIRTH_UP", 0.2, 0.01, 1.0),
         "birth_down": _cc_env_float("CC_NG_CONCEPT_BIRTH_DOWN", 0.15, 0.01, 1.0),
         "reactivate": _cc_env_float("CC_NG_CONCEPT_REACTIVATE", 1.1, 0.0, 5.0),
-        "match_exempt": os.environ.get("CC_NG_CONCEPT_MATCH_EXEMPT", "0").strip() not in ("0", "", "false", "False", "no"),
+        "match_exempt": os.environ.get("CC_NG_CONCEPT_MATCH_EXEMPT", "0").strip().lower() not in ("0", "", "false", "no", "off"),
         "fire_tree": _cc_env_float("CC_NG_CONCEPT_FIRE_TREE", 0.0, 0.0, 5.0),
         "backlog": _cc_env_int("CC_NG_CONCEPT_BACKLOG_PER_SLEEP", 200, 0, 100000),
         "batch": _cc_env_int("CC_NG_CONCEPT_BACKLOG_BATCH", 10, 1, 1000),
@@ -4678,6 +4680,10 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         _cc_concept_set_meta(cnode, cid, "_cc_recognitions", int(cnode.metadata.get("_cc_recognitions", 0)) + 1, journal)
         _cc_concept_link(graph, tree_id, cid, params["birth_up"], params, journal)
         _cc_concept_link(graph, cid, tree_id, params["birth_down"], params, journal)
+        if params.get("match_exempt"):
+            # the deposit of an exact repeat has just re-stamped this tree's damping (_cc_deposit_memory_node); its concept exists, so
+            # the exemption applies again (Grok review 2026-11-30: without this a repeated matched tree was damped anew)
+            _cc_concept_lift_damping(graph, tree_id, node, journal)
         _cc_concept_reactivate(graph, cid, params, journal)
         return "recurred"
     if mark and mark in graph.nodes:
