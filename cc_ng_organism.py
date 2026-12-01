@@ -3,6 +3,14 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-11-30] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- TRIAL switch: at encoding, the experience fires its own trees
+# What: `CC_NG_CONCEPT_FIRE_TREE` (default 0 = off, byte-identical). In `_cc_concept_recognize_tree`, encoding only, outcomes "matched" and
+#   "created": the tree gets the stimulus the concept gets from `_cc_concept_reactivate` (this factor x what brings it to its own threshold;
+#   journalled as "volt").
+# Why:  measured 2026-11-30 (11-20 design s28): none of 351 newly deposited trees fired. The 2026-03-23 tuning sized the threshold so a
+#   strong experience fires what it matches; Josh on experience firing outright versus pre-warming: "Unknown, but we should try it and see".
+#   For a copy run only; not proposed for live until measured.
+# How:  reuses `_cc_concept_reactivate` with the tree's id.
 # [2026-11-30] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a tree that matched an existing concept is exempt from new-node damping
 # What: `CC_NG_CONCEPT_MATCH_EXEMPT` (default off). In `_cc_concept_recognize_tree`, on the outcome "matched", `_cc_concept_lift_damping`
 #   sets the tree's excitability to 1.0, its threshold to the default and `probation_remaining` to 0, and stamps
@@ -4321,6 +4329,7 @@ def cc_bind_reinforce_params(graph=None) -> dict:
 #   CC_NG_CONCEPT_MATCH             centred cosine for "the same concept", default 0.60 (NG-Lite's novelty rule)
 #   CC_NG_CONCEPT_DRIFT             prototype step toward a recognised member, default 0.05
 #   CC_NG_CONCEPT_ETA / _CEILING    soft bound for tree<->concept links, defaults 0.2 / 1.0
+#   CC_NG_CONCEPT_FIRE_TREE         default 0 (off); TRIAL: at encoding the new tree itself is stimulated to this x its threshold (2026-11-30)
 #   CC_NG_CONCEPT_MATCH_EXEMPT      default off; a tree that MATCHED an existing concept leaves new-node damping at once (2026-11-30)
 #   CC_NG_CONCEPT_BIRTH_UP / _DOWN  link weights at birth, tree->concept 0.2, concept->tree 0.15 (the bind's forest<->tree)
 #   CC_NG_CONCEPT_REACTIVATE        reactivation of a recognised concept, as a multiple of what brings it from its
@@ -4376,6 +4385,7 @@ def cc_concept_params() -> dict:
         "birth_down": _cc_env_float("CC_NG_CONCEPT_BIRTH_DOWN", 0.15, 0.01, 1.0),
         "reactivate": _cc_env_float("CC_NG_CONCEPT_REACTIVATE", 1.1, 0.0, 5.0),
         "match_exempt": os.environ.get("CC_NG_CONCEPT_MATCH_EXEMPT", "0").strip() not in ("0", "", "false", "False", "no"),
+        "fire_tree": _cc_env_float("CC_NG_CONCEPT_FIRE_TREE", 0.0, 0.0, 5.0),
         "backlog": _cc_env_int("CC_NG_CONCEPT_BACKLOG_PER_SLEEP", 200, 0, 100000),
         "batch": _cc_env_int("CC_NG_CONCEPT_BACKLOG_BATCH", 10, 1, 1000),
     }
@@ -4721,6 +4731,9 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         _cc_concept_lift_damping(graph, tree_id, node, journal)
     if outcome != "repaired":
         _cc_concept_reactivate(graph, cid, params, journal)
+    if encoding and outcome in ("matched", "created") and params.get("fire_tree", 0.0) > 0.0:
+        # the experience fires its own idea (TRIAL, default off): the same stimulus the concept gets, on the tree itself
+        _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"]}, journal)
     return outcome
 
 
