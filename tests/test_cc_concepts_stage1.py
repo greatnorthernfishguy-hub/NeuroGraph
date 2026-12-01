@@ -42,7 +42,7 @@ def test_concepts_on(monkeypatch):
 def test_params_defaults():
     p = cc_ng_organism.cc_concept_params()
     assert p == {"match": 0.60, "drift": 0.05, "eta": 0.2, "ceiling": 1.0, "birth_up": 0.2, "birth_down": 0.15,
-                 "reactivate": 1.1, "backlog": 200, "batch": 10}
+                 "reactivate": 1.1, "backlog": 200, "batch": 10, "match_exempt": False}
     assert isinstance(p["backlog"], int) and isinstance(p["batch"], int)
 
 
@@ -653,3 +653,60 @@ def test_turn_path_hold_recorded(monkeypatch, concepts_on):
     _turn(g, vdb, st, "one")
     last, mx = g.__dict__["_cc_concept_hold"]
     assert 0.0 <= last <= mx
+
+
+# ---- [2026-11-30] CC_NG_CONCEPT_MATCH_EXEMPT: a tree that matched an existing concept leaves new-node damping ----
+# What: three tests of `_cc_concept_lift_damping`. Why: Josh 2026-11-30, surfacing restoration design s4b ruling 1.
+# How: the same two-turn fixture as test_same_concept_two_turns_one_node.
+
+def _damped(g, t):
+    n = g.nodes[t]
+    return (n.metadata.get("probation_remaining"), round(float(n.intrinsic_excitability), 6), round(float(n.threshold), 6))
+
+
+def test_match_exempt_off_leaves_the_matched_tree_damped(monkeypatch, concepts_on):
+    _fake_embedder(monkeypatch, {"proto hits lenia": ["lenia"], "back to lenia later": ["lenia2"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "proto hits lenia") and _turn(g, vdb, st, "back to lenia later")
+    t1, t2 = _tree("proto hits lenia", "lenia"), _tree("back to lenia later", "lenia2")
+    assert _damped(g, t1) == _damped(g, t2)
+    assert g.nodes[t2].metadata["probation_remaining"] > 0
+    assert "_cc_damping_lifted_by_match" not in g.nodes[t2].metadata
+
+
+def test_match_exempt_lifts_the_matched_tree_only(monkeypatch, concepts_on):
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH_EXEMPT", "1")
+    _fake_embedder(monkeypatch, {"proto hits lenia": ["lenia"], "back to lenia later": ["lenia2"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "proto hits lenia") and _turn(g, vdb, st, "back to lenia later")
+    t1, t2 = _tree("proto hits lenia", "lenia"), _tree("back to lenia later", "lenia2")
+    assert st["concepts_matched_total"] == 1
+    founder, matched = g.nodes[t1], g.nodes[t2]
+    assert founder.metadata["probation_remaining"] > 0 and float(founder.intrinsic_excitability) < 1.0   # founded a NEW concept: unchanged
+    assert matched.metadata["probation_remaining"] == 0
+    assert float(matched.intrinsic_excitability) == 1.0
+    assert float(matched.threshold) == g.config.get("default_threshold", 1.0)
+    assert matched.metadata["_cc_damping_lifted_by_match"] is True
+    assert matched.metadata.get("graduated") in (True, False)
+    if matched.metadata["graduated"] is False:
+        assert matched.metadata["probation_expired_unfired"] is True
+    before = _damped(g, t2)
+    cc_ng_organism.cc_update_probation(g)           # the timer leaves a lifted tree as it is
+    assert _damped(g, t2) == before
+
+
+def test_match_exempt_is_undone_with_the_journal(monkeypatch, concepts_on):
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH_EXEMPT", "1")
+    _fake_embedder(monkeypatch, {"proto hits lenia": ["lenia"], "back to lenia later": ["lenia2"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "proto hits lenia")
+    t1 = _tree("proto hits lenia", "lenia")
+    node = g.nodes[t1]
+    was = _damped(g, t1)
+    meta_was = copy.deepcopy(dict(node.metadata))
+    journal = []
+    assert cc_ng_organism._cc_concept_lift_damping(g, t1, node, journal) is True
+    assert _damped(g, t1) != was
+    assert cc_ng_organism._cc_concept_lift_damping(g, t1, node, journal) is False     # nothing left to lift
+    assert cc_ng_organism._cc_concept_undo(g, vdb, journal) is True
+    assert _damped(g, t1) == was and dict(node.metadata) == meta_was

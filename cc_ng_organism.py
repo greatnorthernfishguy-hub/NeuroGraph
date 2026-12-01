@@ -3,6 +3,14 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-11-30] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a tree that matched an existing concept is exempt from new-node damping
+# What: `CC_NG_CONCEPT_MATCH_EXEMPT` (default off). In `_cc_concept_recognize_tree`, on the outcome "matched", `_cc_concept_lift_damping`
+#   sets the tree's excitability to 1.0, its threshold to the default and `probation_remaining` to 0, and stamps
+#   `_cc_damping_lifted_by_match`; "graduated" still waits for a firing exactly as on the timer. New journal kind "damp" (threshold and
+#   excitability) so a rolled-back deposit restores them. A tree that founded a NEW concept stays damped as before.
+# Why:  Josh 2026-11-30 (surfacing restoration design s4b, ruling 1): "exemption seems the smarter choice". A new tree has
+#   threshold +0.2 and excitability 0.3 for 10 pulses, so the concept that just recognised it delivers 0.15 x 0.3 against 1.05.
+# How:  the same writes cc_update_probation makes when the count reaches 0, made at the match. Off = byte-identical.
 # [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1263) -- CC_NG_EMBED_ONCE: one model run a text
 # What: cc_embed_windows_once(text) / cc_embed_once(text): ng_embed's embed_windows result for a text is kept for the
 #       last 8 texts and an asker arriving while the same text is being embedded waits for that result. The recall's
@@ -4313,6 +4321,7 @@ def cc_bind_reinforce_params(graph=None) -> dict:
 #   CC_NG_CONCEPT_MATCH             centred cosine for "the same concept", default 0.60 (NG-Lite's novelty rule)
 #   CC_NG_CONCEPT_DRIFT             prototype step toward a recognised member, default 0.05
 #   CC_NG_CONCEPT_ETA / _CEILING    soft bound for tree<->concept links, defaults 0.2 / 1.0
+#   CC_NG_CONCEPT_MATCH_EXEMPT      default off; a tree that MATCHED an existing concept leaves new-node damping at once (2026-11-30)
 #   CC_NG_CONCEPT_BIRTH_UP / _DOWN  link weights at birth, tree->concept 0.2, concept->tree 0.15 (the bind's forest<->tree)
 #   CC_NG_CONCEPT_REACTIVATE        reactivation of a recognised concept, as a multiple of what brings it from its
 #                                   current voltage to its own firing threshold, default 1.1 (it fires with the turn)
@@ -4366,6 +4375,7 @@ def cc_concept_params() -> dict:
         "birth_up": _cc_env_float("CC_NG_CONCEPT_BIRTH_UP", 0.2, 0.01, 1.0),
         "birth_down": _cc_env_float("CC_NG_CONCEPT_BIRTH_DOWN", 0.15, 0.01, 1.0),
         "reactivate": _cc_env_float("CC_NG_CONCEPT_REACTIVATE", 1.1, 0.0, 5.0),
+        "match_exempt": os.environ.get("CC_NG_CONCEPT_MATCH_EXEMPT", "0").strip() not in ("0", "", "false", "False", "no"),
         "backlog": _cc_env_int("CC_NG_CONCEPT_BACKLOG_PER_SLEEP", 200, 0, 100000),
         "batch": _cc_env_int("CC_NG_CONCEPT_BACKLOG_BATCH", 10, 1, 1000),
     }
@@ -4551,6 +4561,11 @@ def _cc_concept_undo(graph, vector_db, entries) -> bool:
                         node.metadata.pop(key, None)
                     else:
                         node.metadata[key] = old
+            elif kind == "damp":       # a matched tree's threshold and excitability before its damping was lifted
+                node = graph.nodes.get(e[1])
+                if node is not None:
+                    node.threshold = e[2]
+                    node.intrinsic_excitability = e[3]
             elif kind == "volt":
                 node = graph.nodes.get(e[1])
                 if node is not None:
@@ -4702,9 +4717,35 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
     if node.metadata.get("_cc_concept_id") != cid:
         _cc_concept_detach_row_meta(graph, vector_db, tree_id, node, journal)
         _cc_concept_set_meta(node, tree_id, "_cc_concept_id", cid, journal)
+    if outcome == "matched" and params.get("match_exempt"):
+        _cc_concept_lift_damping(graph, tree_id, node, journal)
     if outcome != "repaired":
         _cc_concept_reactivate(graph, cid, params, journal)
     return outcome
+
+
+def _cc_concept_lift_damping(graph, tree_id, node, journal) -> bool:
+    """A tree that matched an existing concept leaves new-node damping now (Josh 2026-11-30: "exemption seems the
+    smarter choice"): the match is the confirmation the damping waits for, and a damped tree cannot answer the concept
+    that just recognised it. Does exactly what cc_update_probation does when the count reaches 0, at the moment of the
+    match. Returns True when it lifted anything. Journalled; caller holds the step lock."""
+    try:
+        prob = int(node.metadata.get("probation_remaining") or 0)
+    except (TypeError, ValueError):
+        return False
+    if prob <= 0 or not probation_population(node):
+        return False
+    _cc_concept_journal_add(journal, ("damp", tree_id, float(node.threshold), float(node.intrinsic_excitability)))
+    node.intrinsic_excitability = 1.0
+    node.threshold = graph.config.get("default_threshold", 1.0)
+    _cc_concept_set_meta(node, tree_id, "probation_remaining", 0, journal)
+    _cc_concept_set_meta(node, tree_id, "_cc_damping_lifted_by_match", True, journal)
+    if not _CC_CONV_PROBATION_REQUIRE_SPIKE or _cc_has_ever_fired(node):
+        _cc_concept_set_meta(node, tree_id, "graduated", True, journal)
+    else:   # the "graduated" stamp still waits for a firing, as on the timer
+        _cc_concept_set_meta(node, tree_id, "graduated", False, journal)
+        _cc_concept_set_meta(node, tree_id, "probation_expired_unfired", True, journal)
+    return True
 
 
 def _cc_concept_reactivate(graph, cid, params, journal):
