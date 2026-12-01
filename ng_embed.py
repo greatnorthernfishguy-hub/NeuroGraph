@@ -23,6 +23,43 @@ Dual-pass (Punchlist #81 — Josh's invention):
   tree links form naturally through similarity association.
 
 # ---- Changelog ----
+# [2026-11-29, later] DudeMan CC (Claude Fable 5.2, laptop; SQ11; punch #1265; Josh 2026-11-29 "yes to all 5").
+#   LAPTOP-LINE TRIAL, NOT RE-VENDORED.
+#   What: (1) _tid_extract_window: an answer with finish_reason "length" (cut at tid_max_tokens), or a non-empty
+#         answer that parses to no items and is not itself an empty JSON array, is a FAILED window (None), counted
+#         in _failures with class ExtractionCutOffError / ExtractionUnreadableError. Only "[]" means "found nothing".
+#         (2) max_concepts 20 -> 40 (first written as 90; see the review note below).
+#   Why:  a cut-off answer has no closing bracket, parsed as [], and the turn was deposited with no trees for that
+#         window: no retry, no log line (seen 1 in 23 windows with the old wording at 500 tokens, #1265). The cap of
+#         20 dropped most of what a long turn's windows returned (Josh: "I do like the idea of keeping all of it").
+#   How:  None already makes _extract_concepts return None, which raises DualPassIncompleteError (R3, no write) and
+#         the turn is not written.
+#   Review 2026-11-29 (Grok 4.7; no blocker, three points taken): (a) I had written that the caller retries and then
+#         gives up. Not so everywhere: Syl's retry queue keeps a failing turn for good, the laptop hook's deposit
+#         does not retry at all, wire absorption does not retry. So the bounded retry is HERE: a cut-off or
+#         unreadable answer is asked again, tid_extract_attempts (3) calls in all, then the window fails.
+#         (b) a turn's ONE binding hyperedge holds the turn, every tree and every window node, and creation does not
+#         enforce he_max_members (50): a cap of 90 would have made edges past that line. The cap is 40.
+#         (c) an answer whose first bracket pair parses but which does not END as an array ('["a"]["cut') was
+#         still a success when finish_reason was not "length": now unreadable (_ends_as_array).
+#   Before go-live, same day: tid_timeout 30 -> 60. Of 285 windows re-extracted with the new wording, 5 failed with
+#         the network up; re-asked, two were ReadTimeout at exactly 30 s (one then answered in 33 s, the other ran to
+#         the token limit after 53 s and is the re-ask's case), three simply succeeded (15-18 s).
+# [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-11-29 "you have my go for the rewording").
+#   LAPTOP-LINE TRIAL, NOT RE-VENDORED (as the 2026-10-23 entry below): canonical main and every vendored copy keep the
+#   old text until Josh rules on propagation.
+#   What: _EXTRACTION_PROMPT reworded: asks for the ideas, claims, decisions and questions of the text as well as its
+#         terms, named entities and relationships; each item must make sense on its own; bare numbers, ids and generic
+#         single words are left out; each idea once, at most 30 items a window. tid_max_tokens 500 -> 1000.
+#   Why:  measured on 14 texts / 23 windows with the real TID (docs: 2026-11-20 recall design s22-s23): the old
+#         wording returned 588 items of which 184 were single words ("red", "ideas", "database") and 54 bare numbers;
+#         recognition and the stream parser then matched by shared word. This wording returned 469 items, 10 single
+#         words, 386 of four words or more, no cut-off answer; its answers ran to 674 tokens, over the old limit.
+#         A first draft without the "once, at most 30" line made the model restate every sentence (two windows ran
+#         to a 2,000-token limit and parsed as nothing).
+#   How:  the instruction text and one config value. The system line with the recursion sentinel ("You extract
+#         concepts from text") is unchanged. NOT changed here: max_concepts (20 a turn), and a cut-off answer still
+#         parses as [] (punch #1265).
 # [2026-10-23] Claude Code (Opus 5.5, laptop; #920 / #922, Josh "go ahead" 2026-10-23; P503: trying is allowed, NO re-vendor)
 #   What: (1) NEW NGEmbed.prepare_dual_record(content): the pure COMPUTE half of dual_record_outcome (TID concept
 #         extraction + the tree embeddings), writes nothing, takes no lock. (2) dual_record_outcome(..., prepared=)
@@ -225,6 +262,14 @@ class EmbeddingUnavailableError(Exception):
     """
 
 
+class ExtractionCutOffError(Exception):
+    """[2026-11-29] #1265: TID's extraction answer stopped at the token limit (finish_reason "length")."""
+
+
+class ExtractionUnreadableError(Exception):
+    """[2026-11-29] #1265: TID's extraction answer was neither a JSON array of items nor an empty array."""
+
+
 class DualPassIncompleteError(Exception):
     """Raised when dual-pass cannot complete both forest and trees.
 
@@ -270,13 +315,15 @@ _DEFAULT_CONFIG = {
     "tid_endpoint": "http://127.0.0.1:7437/v1/chat/completions",
     "max_content_for_extraction": 2000,     # Chars per TID extraction window
     "extract_window_overlap": 256,          # Char overlap between TID windows
-    "max_concepts": 20,                     # Cap extracted concepts
+    "max_concepts": 40,                     # Cap per turn. [2026-11-29] was 20. 40 keeps a turn's one binding hyperedge
+                                            # (turn + trees + windows) under he_max_members 50 (review)
+    "tid_extract_attempts": 3,              # [2026-11-29] calls per window when the answer is cut off or unreadable
     "forest_to_tree_weight": 0.4,           # Bootstrap synapse weight
     "tree_to_forest_ratio": 0.7,            # tree→forest = forest_weight * ratio
-    "tid_timeout": 30,                      # Seconds
+    "tid_timeout": 60,                      # Seconds. [2026-11-29] was 30; the reworded answers take 15-35 s
     "tid_model": "auto",                    # TID routes to appropriate model
     "tid_temperature": 0.2,
-    "tid_max_tokens": 500,
+    "tid_max_tokens": 1000,                 # [2026-11-29] 500 cut the reworded answers (up to 674 tokens measured)
 }
 
 # The active embedding model and its output dimension — the single source of truth for every consumer that stores
@@ -357,16 +404,25 @@ def embedding_centre() -> np.ndarray:
 # The LLM reads content and identifies distinct concepts within it.
 # This is extraction at the ingestion boundary — the LLM is a tool
 # that helps the substrate receive richer raw experience (Law 7).
-_EXTRACTION_PROMPT = """Extract the key concepts, terms, and specific references from this text. Return them as a JSON array of short strings, each one a distinct concept or term mentioned in the text.
+_EXTRACTION_PROMPT = """Extract what this text is about. Return a JSON array of short strings.
 
-Focus on:
-- Specific technical terms
-- Named entities (people, tools, systems)
-- Domain-specific concepts
-- Action descriptions
-- Relationships between things
+Include:
+- the ideas, claims and decisions it makes, each as a short phrase
+- the questions it asks, each as a short question
+- specific technical terms and domain concepts
+- named entities (people, tools, systems, files)
+- relationships between things, and actions taken
 
-Return ONLY a JSON array of strings. No explanation. Example: ["concept one", "concept two", "specific term"]
+Each string must make sense on its own to someone who has not seen the text: prefer "recall embeds the whole prompt as one vector" to "recall" or "vector".
+
+Leave out:
+- bare numbers, measurements, durations and counts on their own
+- process ids, hashes and ticket numbers on their own
+- generic single words such as "design", "change" or "plan"
+
+Give each idea once: do not repeat an item or restate it in other words, and do not rewrite every sentence. Pick what the text is mainly about. At most 30 items.
+
+Return ONLY a JSON array of strings. No explanation. Example: ["an idea stated briefly", "a question asked?", "specific term"]
 
 Text:
 {content}"""
@@ -1305,6 +1361,20 @@ class NGEmbed:
         return windows
 
     def _tid_extract_window(self, content: str) -> Optional[List[str]]:
+        """One extraction window. None = it failed.
+
+        [2026-11-29, review] A cut-off or unreadable answer is asked again, up to `tid_extract_attempts` calls
+        in all (the same window asked twice gave 0 and 69 items, #1265): callers do not all retry a failed
+        turn, so the bounded retry lives here. A transport failure (TID down, timeout) is not re-asked.
+        """
+        attempts = max(1, int(self._config.get("tid_extract_attempts", 1)))
+        for attempt in range(attempts):
+            out = self._tid_extract_window_once(content)
+            if out is not None or self._last_failure_class not in ("ExtractionCutOffError", "ExtractionUnreadableError"):
+                return out
+        return None
+
+    def _tid_extract_window_once(self, content: str) -> Optional[List[str]]:
         """One TID call for one extraction window. None = this call failed."""
         import requests
 
@@ -1328,10 +1398,20 @@ class NGEmbed:
                 timeout=self._config["tid_timeout"],
             )
             resp.raise_for_status()
-            response_text = (
-                resp.json()["choices"][0]["message"]["content"].strip()
-            )
-            return self._parse_concepts(response_text)
+            choice = resp.json()["choices"][0]
+            response_text = (choice["message"]["content"] or "").strip()
+            concepts = self._parse_concepts(response_text)
+            # [2026-11-29] #1265: an answer cut at tid_max_tokens, or one that is not a readable JSON array, is a
+            # FAILED window (None below: no deposit, the caller's retry), never "TID found nothing". Only an
+            # answer that IS an empty array means nothing was found.
+            if choice.get("finish_reason") == "length":
+                raise ExtractionCutOffError("answer cut at tid_max_tokens")
+            if not concepts and not self._is_empty_array(response_text):
+                raise ExtractionUnreadableError("answer is not a JSON array")
+            if not self._ends_as_array(response_text):
+                # [2026-11-29, review] '["one idea"]["cut off he' parses by its first bracket pair: not complete
+                raise ExtractionUnreadableError("answer does not end as a JSON array")
+            return concepts
         except Exception as exc:
             # Count every failure (self._failures is the cumulative truth, surfaced
             # in status). The user-facing WARNING is emitted rate-limited by the
@@ -1391,6 +1471,25 @@ class NGEmbed:
             self._failures_at_last_warn = self._failures
             return max(1, since)
         return 0
+
+    @staticmethod
+    def _ends_as_array(text: str) -> bool:
+        """True when the answer (markdown fences removed) ends with the array's closing bracket."""
+        text = (text or "").strip()
+        if text.startswith("```") or text.endswith("```"):
+            text = "\n".join(l for l in text.split("\n") if not l.strip().startswith("```")).strip()
+        return text.endswith("]")
+
+    @staticmethod
+    def _is_empty_array(text: str) -> bool:
+        """True only when the answer is a JSON empty array (markdown fences allowed): TID found nothing."""
+        text = (text or "").strip()
+        if text.startswith("```"):
+            text = "\n".join(l for l in text.split("\n") if not l.strip().startswith("```")).strip()
+        try:
+            return json.loads(text) == []
+        except (json.JSONDecodeError, TypeError):
+            return False
 
     @staticmethod
     def _parse_concepts(text: str) -> List[str]:
