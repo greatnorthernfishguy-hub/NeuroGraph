@@ -96,10 +96,10 @@ def test_nudge_is_a_share_of_the_nodes_own_threshold():
     p._process_text("one two three")
     assert abs(g.nodes["n0"].voltage - 0.15) < 1e-9
     assert abs(g.nodes["n1"].voltage - 0.30) < 1e-9
-    p._process_text("one two three")       # repeated nudges stay under the existing 2 x threshold cap
-    for _ in range(20):
+    for _ in range(20):                     # repeated nudges reach, and stop at, the existing 2 x threshold cap
         p._process_text("x")
-    assert g.nodes["n0"].voltage <= 1.2 + 1e-9
+    assert abs(g.nodes["n0"].voltage - 1.2) < 1e-9
+    assert abs(g.nodes["n1"].voltage - 2.4) < 1e-9
 
 
 def test_completion_switch():
@@ -123,13 +123,24 @@ def test_clause_pieces():
             "The watch held for two cycles and nothing failed; the next step is the typed columns "
             "because the capture is still the slowest part of every save on the laptop and it holds the lock.")
     pieces = p._chunk_clauses(text)
-    assert all(len(x) <= 120 for x in pieces)
-    assert all(len(x) >= 12 for x in pieces)
-    assert " ".join(pieces).split() == [w for w in text.split() if w.lower() not in ("because",)] or len(pieces) >= 4
+    assert all(12 <= len(x) <= 120 for x in pieces)
+    assert " ".join(pieces).split() == text.split()               # no word lost, conjunctions included
     assert pieces[0] == "The save now takes four seconds,"
+    assert any(x.startswith("because ") for x in pieces) and any(x.startswith("and ") for x in pieces)
     assert p._chunk_clauses("") == [] and p._chunk_clauses("hi") == ["hi"]
+    assert " ".join(p._chunk_clauses("cats and dogs and birds")).split() == "cats and dogs and birds".split()
     p._process_text(text)
     assert embeds == pieces
+
+
+def test_clause_pieces_bounds_on_hard_inputs():
+    p, g, v, _ = _parser(IDS, chunk_mode="clauses", clause_min_chars=12, clause_max_chars=20)
+    for text in ("abcdefghij klmnopqrstuvwxyz", "x" * 250, "a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p",
+                 "!!! ... ???", "word " * 60):
+        pieces = p._chunk_clauses(text)
+        assert all(len(x) <= 20 for x in pieces), (text[:20], pieces)
+        assert all(len(x) >= 12 for x in pieces[:-1]), (text[:20], pieces)
+        assert "".join(pieces).replace(" ", "") == text.replace(" ", "")
 
 
 def test_feed_items_nudges_without_embedding_and_skips_the_turns_own_nodes():
@@ -142,6 +153,33 @@ def test_feed_items_nudges_without_embedding_and_skips_the_turns_own_nodes():
     assert nudged == ["n1", "n3", "n4", "n5"]
     assert abs(g.nodes["n1"].voltage - 2 * 0.25 * 0.8) < 1e-9
     assert p._chunks_processed == 2
+
+
+def test_feed_items_takes_one_bare_id_as_exclude():
+    cfg = load_ces_config({"streaming": dict(neighbour_k=3, completion_enabled=False)})
+    g = _Graph(IDS)
+    p = StreamParser(g, _VDB(IDS), cfg, fallback_embedder=None)
+    try:
+        p.feed_items([("idea", np.ones(4))], exclude="n0")
+        import time
+        t0 = time.time()
+        while p._chunks_processed < 1 and time.time() - t0 < 5:
+            time.sleep(0.02)
+    finally:
+        p.stop()
+    assert [i for i in IDS if g.nodes[i].voltage > 0] == ["n1", "n2", "n3"]
+
+
+def test_feed_items_writes_voltage_only_under_the_step_lock():
+    p, g, v, _ = _parser(IDS, neighbour_k=2, completion_enabled=False)
+    held = []
+    orig = p._nudge_nodes
+    def spy(similar):
+        held.append(g._step_lock._is_owned())
+        return orig(similar)
+    p._nudge_nodes = spy
+    p._process_items([("idea", np.ones(4))], frozenset())
+    assert held == [True]
 
 
 def test_feed_items_goes_through_the_queue():
