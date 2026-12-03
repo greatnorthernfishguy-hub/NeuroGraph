@@ -810,6 +810,7 @@ def test_also_links_the_next_nearest_concepts_both_ways_and_reactivates_them(mon
     assert g.nodes[c["commons"]].metadata["_cc_recognitions"] == recog[c["commons"]]
     assert g.nodes[c["lenia"]].metadata["_cc_recognitions"] == recog[c["lenia"]] + 1
     assert np.allclose(vdb.embeddings[c["commons"]], VEC["commons"])
+    assert g.nodes[c["commons"]].metadata["_label"] == "commons"
     assert st["concepts_matched_total"] == 1
 
 
@@ -820,7 +821,8 @@ def test_also_is_bounded_by_its_count(monkeypatch, concepts_on):
     g, vdb, st, c = _two_concepts_then(monkeypatch, "three")     # 0.577 to each of the three concepts
     assert _turn(g, vdb, st, "a turn about both")
     t = _tree("a turn about both", "three")
-    assert len(g.nodes[t].metadata["_cc_concept_also"]) == 1
+    assert g.nodes[t].metadata["_cc_concept_id"] == c["lenia"]
+    assert g.nodes[t].metadata["_cc_concept_also"] == [c["commons"]]   # equal scores: the next in index order, not the last
     assert sum(1 for cid in c.values() if (t, cid) in _pairs(g)) == 2
 
 
@@ -890,4 +892,21 @@ def test_also_without_nearest_k_adds_nothing_and_logs_once(monkeypatch, concepts
     assert "_cc_concept_also" not in g.nodes[t].metadata
     assert sum(1 for cid in c.values() if (t, cid) in _pairs(g)) == 1
     assert sum("nearest_k" in r.getMessage() for r in caplog.records) == 1
+
+
+@needs_nearest_k
+def test_also_skips_an_index_id_without_a_node(monkeypatch, concepts_on):
+    """Review 2026-12-02: a concept row whose node is gone must not use up the phrase's one extra place."""
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH", "0.5")
+    monkeypatch.setenv("CC_NG_CONCEPT_ALSO", "1")
+    g, vdb, st, c = _two_concepts_then(monkeypatch, "three")
+    real = cc_ng_organism._cc_concept_nearest_k
+
+    def _with_ghost(vector_db, vec, match, k):
+        hits = real(vector_db, vec, match, 99)
+        return ([hits[0], ("cc:concept::ghost", hits[0][1])] + list(hits[1:]))[:k]
+    monkeypatch.setattr(cc_ng_organism, "_cc_concept_nearest_k", _with_ghost)
+    assert _turn(g, vdb, st, "a turn about both")
+    t = _tree("a turn about both", "three")
+    assert g.nodes[t].metadata["_cc_concept_also"] == [c["commons"]]
 

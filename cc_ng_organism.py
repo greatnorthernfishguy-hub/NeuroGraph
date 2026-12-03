@@ -9,6 +9,9 @@
 #   match threshold (ng_tract.ConceptIndex.nearest_k, Rust; no Python search) are linked to the tree both ways with the birth weights and
 #   reactivated with it; their ids are kept in the tree's `_cc_concept_also`. An exact repeat strengthens and reactivates them too.
 #   Their prototypes do not drift and their recognition counts do not change. A wheel without nearest_k: ERROR once, nothing added.
+#   Review (Grok 4.7, 2026-12-02, no blocker): an index id with no node no longer uses up a place. Declared, unchanged: the primary
+#   concept alone decides "complete" / "repaired" (a phrase whose primary concept is removed is matched anew at the next sleep and its
+#   also-links stay); the prototypes are scanned twice for a matched phrase (nearest, then nearest_k).
 # Why:  measured 2026-12-02 (11-20 design s34): requiring two marked inputs marked nothing in 14 cues, because a phrase hangs from
 #   exactly one concept. Josh 2026-12-02: "If the brain's coincidence rule cannot be met by today's wiring, then we need to work on the
 #   wiring" and, on linking to several concepts, "Yes, several". For copy runs; not proposed for live until measured.
@@ -4526,8 +4529,13 @@ def _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, jou
     also = int(params.get("also", 0) or 0)
     if also <= 0:
         return []
-    hits = _cc_concept_nearest_k(vector_db, vec, params["match"], also + 1)
-    extra = [c for c, _s in hits if c != cid and c in graph.nodes][:also]
+    k = also + 1
+    while True:   # review 2026-12-02: an index id with no node must not use up a place (ask for more until enough are live)
+        hits = _cc_concept_nearest_k(vector_db, vec, params["match"], k)
+        extra = [c for c, _s in hits if c != cid and c in graph.nodes][:also]
+        if len(extra) >= also or len(hits) < k:
+            break
+        k += also + 1
     if not extra:
         return []
     for c2 in extra:
