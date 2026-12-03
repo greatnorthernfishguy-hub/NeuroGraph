@@ -1,4 +1,7 @@
 # ---- Changelog ----
+# [2026-12-02] DudeMan CC (Claude Fable 5.2, laptop; SQ11, brain-first map row 2) -- CC_NG_CONCEPT_ALSO: a matched phrase is
+#   also linked to its next-nearest concepts (off = one concept as before; links both ways; reactivated; journalled and undone;
+#   an exact repeat strengthens them; a wheel without nearest_k adds nothing and logs once).
 # [2026-11-10] DudeMan CC (Claude Opus 5.5, laptop; Grok review Minor 2) — + concepts on with a wheel lacking ConceptIndex:
 #   ERROR once, recognition off, turns land, no concept founded, backlog idle.
 # [2026-10-31] DudeMan CC (Claude Opus 5.5, laptop; lane concepts-stage1, #1203; Josh 2026-10-31 "You are a go")
@@ -19,7 +22,8 @@ import cc_ng_organism
 
 _CONCEPT_ENV = ("CC_NG_CONCEPTS", "CC_NG_CONCEPT_MATCH", "CC_NG_CONCEPT_DRIFT", "CC_NG_CONCEPT_ETA",
                 "CC_NG_CONCEPT_CEILING", "CC_NG_CONCEPT_BIRTH_UP", "CC_NG_CONCEPT_BIRTH_DOWN",
-                "CC_NG_CONCEPT_REACTIVATE", "CC_NG_CONCEPT_BACKLOG_PER_SLEEP", "CC_NG_CONCEPT_BACKLOG_BATCH")
+                "CC_NG_CONCEPT_REACTIVATE", "CC_NG_CONCEPT_BACKLOG_PER_SLEEP", "CC_NG_CONCEPT_BACKLOG_BATCH",
+                "CC_NG_CONCEPT_ALSO")
 
 
 @pytest.fixture(autouse=True)
@@ -43,7 +47,7 @@ def test_params_defaults():
     p = cc_ng_organism.cc_concept_params()
     assert p == {"match": 0.60, "drift": 0.05, "eta": 0.2, "ceiling": 1.0, "birth_up": 0.2, "birth_down": 0.15,
                  "reactivate": 1.1, "backlog": 200, "batch": 10, "match_exempt": False,
-                 "fire_tree": 0.0}
+                 "fire_tree": 0.0, "also": 0}
     assert isinstance(p["backlog"], int) and isinstance(p["batch"], int)
 
 
@@ -147,7 +151,7 @@ import types
 from neuro_foundation import Graph
 
 VEC = {"lenia": _unit(1, 0, 0, 0), "lenia2": _unit(1, 0.08, 0, 0), "commons": _unit(0, 1, 0, 0),
-       "embed": _unit(0, 0, 1, 0)}
+       "embed": _unit(0, 0, 1, 0), "both": _unit(1, 1, 0, 0), "three": _unit(1, 1, 1, 0)}
 
 
 def _fake_embedder(monkeypatch, concepts_by_text):
@@ -758,3 +762,132 @@ def test_match_exempt_whole_turn_rolls_back(monkeypatch, concepts_on):
     assert _damped(g, t1)[0] == 0
     assert cc_ng_organism._cc_concept_undo(g, vdb, journal) is True
     assert _damped(g, t1) == was and dict(g.nodes[t1].metadata) == meta_was
+
+
+
+# ---- [2026-12-02] CC_NG_CONCEPT_ALSO: a phrase linked to several concepts (TRIAL) ----
+
+needs_nearest_k = pytest.mark.skipif(not hasattr(__import__("ng_tract").ConceptIndex, "nearest_k"),
+                                     reason="installed ng_tract.ConceptIndex has no nearest_k")
+
+
+def _two_concepts_then(monkeypatch, third):
+    _fake_embedder(monkeypatch, {"lenia turn": ["lenia"], "commons turn": ["commons"], "embed turn": ["embed"],
+                                 "a turn about both": [third]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "lenia turn") and _turn(g, vdb, st, "commons turn") and _turn(g, vdb, st, "embed turn")
+    by_label = {g.nodes[c].metadata["_label"]: c for c in _concepts(g)}
+    return g, vdb, st, by_label
+
+
+def test_also_off_links_one_concept(monkeypatch, concepts_on):
+    g, vdb, st, c = _two_concepts_then(monkeypatch, "both")
+    assert _turn(g, vdb, st, "a turn about both")
+    t = _tree("a turn about both", "both")
+    linked = [cid for cid in c.values() if (t, cid) in _pairs(g)]
+    assert len(linked) == 1 and "_cc_concept_also" not in g.nodes[t].metadata
+
+
+@needs_nearest_k
+def test_also_links_the_next_nearest_concepts_both_ways_and_reactivates_them(monkeypatch, concepts_on):
+    monkeypatch.setenv("CC_NG_CONCEPT_ALSO", "2")
+    g, vdb, st, c = _two_concepts_then(monkeypatch, "both")
+    for cid in c.values():
+        g.nodes[cid].voltage = 0.0
+    recog = {cid: g.nodes[cid].metadata["_cc_recognitions"] for cid in c.values()}
+    assert _turn(g, vdb, st, "a turn about both")
+    t = _tree("a turn about both", "both")
+    first = g.nodes[t].metadata["_cc_concept_id"]
+    assert first == c["lenia"]                                   # equal scores: the first maximum, as before
+    assert g.nodes[t].metadata["_cc_concept_also"] == [c["commons"]]   # embed is far: not linked, although 2 were allowed
+    for cid in (c["lenia"], c["commons"]):
+        assert (t, cid) in _pairs(g) and (cid, t) in _pairs(g)
+        assert g.nodes[cid].voltage > 0.0                        # both were reactivated with the turn
+    assert (t, c["embed"]) not in _pairs(g) and g.nodes[c["embed"]].voltage == 0.0
+    assert float(_pairs(g)[(t, c["commons"])][0].weight) == pytest.approx(0.2)
+    assert float(_pairs(g)[(c["commons"], t)][0].weight) == pytest.approx(0.15)
+    # the second concept's prototype, label and count are untouched; the first one's count went up
+    assert g.nodes[c["commons"]].metadata["_cc_recognitions"] == recog[c["commons"]]
+    assert g.nodes[c["lenia"]].metadata["_cc_recognitions"] == recog[c["lenia"]] + 1
+    assert np.allclose(vdb.embeddings[c["commons"]], VEC["commons"])
+    assert st["concepts_matched_total"] == 1
+
+
+@needs_nearest_k
+def test_also_is_bounded_by_its_count(monkeypatch, concepts_on):
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH", "0.5")
+    monkeypatch.setenv("CC_NG_CONCEPT_ALSO", "1")
+    g, vdb, st, c = _two_concepts_then(monkeypatch, "three")     # 0.577 to each of the three concepts
+    assert _turn(g, vdb, st, "a turn about both")
+    t = _tree("a turn about both", "three")
+    assert len(g.nodes[t].metadata["_cc_concept_also"]) == 1
+    assert sum(1 for cid in c.values() if (t, cid) in _pairs(g)) == 2
+
+
+@needs_nearest_k
+def test_also_is_undone_with_the_recognition(monkeypatch, concepts_on):
+    monkeypatch.setenv("CC_NG_CONCEPT_ALSO", "2")
+    g, vdb, st, c = _two_concepts_then(monkeypatch, "both")
+    tid = "cc:conv::x::tree::both"
+    g.create_node(node_id=tid, metadata={"_tree_concept": True})
+    vdb.insert(tid, VEC["both"], "both", {"_tree_concept": True})
+    before = _state_of(g, vdb)
+    journal = []
+    assert cc_ng_organism._cc_concept_recognize_tree(g, vdb, tid, cc_ng_organism.cc_concept_params(), journal,
+                                                     encoding=True) == "matched"
+    assert g.nodes[tid].metadata["_cc_concept_also"] == [c["commons"]]
+    assert cc_ng_organism._cc_concept_undo(g, vdb, journal)
+    _same_state(before, _state_of(g, vdb))
+
+
+@needs_nearest_k
+def test_also_exact_repeat_strengthens_the_other_concepts_too(monkeypatch, concepts_on):
+    monkeypatch.setenv("CC_NG_BIND_REINFORCE_EXISTING", "1")
+    monkeypatch.setenv("CC_NG_CONCEPT_ALSO", "1")
+    g, vdb, st, c = _two_concepts_then(monkeypatch, "both")
+    assert _turn(g, vdb, st, "a turn about both")
+    t = _tree("a turn about both", "both")
+    other = g.nodes[t].metadata["_cc_concept_also"][0]
+    w = float(_pairs(g)[(t, other)][0].weight)
+    g.nodes[other].voltage = 0.0
+    assert _turn(g, vdb, st, "a turn about both")
+    assert st.get("concepts_recurred_total") == 1
+    assert float(_pairs(g)[(t, other)][0].weight) > w and g.nodes[other].voltage > 0.0
+
+
+def test_also_without_nearest_k_adds_nothing_and_logs_once(monkeypatch, concepts_on, caplog):
+    monkeypatch.setenv("CC_NG_CONCEPT_ALSO", "2")
+    g, vdb, st, c = _two_concepts_then(monkeypatch, "both")
+    real = cc_ng_organism._cc_concept_index
+
+    class _Old:   # a ConceptIndex from a wheel before nearest_k
+        def __init__(self, inner):
+            self._i = inner
+
+        def __getattr__(self, name):
+            if name == "nearest_k":
+                raise AttributeError(name)
+            return getattr(self._i, name)
+
+    def _idx(v):
+        d = dict(real(v))
+        d["native"] = _Old(d["native"]) if d["native"] is not None else None
+        return d
+    monkeypatch.setattr(cc_ng_organism, "_CC_CONCEPT_ALSO_WARNED", [False])
+    orig_k = cc_ng_organism._cc_concept_nearest_k
+
+    def _k(vector_db, vec, match, k):
+        monkeypatch.setattr(cc_ng_organism, "_cc_concept_index", _idx)
+        try:
+            return orig_k(vector_db, vec, match, k)
+        finally:
+            monkeypatch.setattr(cc_ng_organism, "_cc_concept_index", real)
+    monkeypatch.setattr(cc_ng_organism, "_cc_concept_nearest_k", _k)
+    with caplog.at_level("ERROR", logger="cc_ng_organism"):
+        assert _turn(g, vdb, st, "a turn about both")
+        assert _turn(g, vdb, st, "a turn about both")
+    t = _tree("a turn about both", "both")
+    assert "_cc_concept_also" not in g.nodes[t].metadata
+    assert sum(1 for cid in c.values() if (t, cid) in _pairs(g)) == 1
+    assert sum("nearest_k" in r.getMessage() for r in caplog.records) == 1
+

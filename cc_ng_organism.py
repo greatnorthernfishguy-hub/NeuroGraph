@@ -3,6 +3,16 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-02] DudeMan CC (Claude Fable 5.2, laptop; SQ11, brain-first map row 2) -- TRIAL switch: a phrase linked to SEVERAL concepts
+# What: `CC_NG_CONCEPT_ALSO` (default 0 = off, byte-identical; up to 8). In `_cc_concept_recognize_tree`, after a tree MATCHED its
+#   nearest concept as before (that one stays `_cc_concept_id`, drifts, takes the label), the next-nearest concepts at or above the same
+#   match threshold (ng_tract.ConceptIndex.nearest_k, Rust; no Python search) are linked to the tree both ways with the birth weights and
+#   reactivated with it; their ids are kept in the tree's `_cc_concept_also`. An exact repeat strengthens and reactivates them too.
+#   Their prototypes do not drift and their recognition counts do not change. A wheel without nearest_k: ERROR once, nothing added.
+# Why:  measured 2026-12-02 (11-20 design s34): requiring two marked inputs marked nothing in 14 cues, because a phrase hangs from
+#   exactly one concept. Josh 2026-12-02: "If the brain's coincidence rule cannot be met by today's wiring, then we need to work on the
+#   wiring" and, on linking to several concepts, "Yes, several". For copy runs; not proposed for live until measured.
+# How:  the existing `_cc_concept_link` / `_cc_concept_reactivate` / journal, so a rolled-back deposit undoes it like the rest.
 # [2026-11-30] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- TRIAL switch: at encoding, the experience fires its own trees
 # What: `CC_NG_CONCEPT_FIRE_TREE` (default 0 = off, byte-identical). In `_cc_concept_recognize_tree`, encoding only, outcomes "matched" and
 #   "created": the tree gets the stimulus the concept gets from `_cc_concept_reactivate` (this factor x what brings it to its own threshold;
@@ -4388,6 +4398,7 @@ def cc_concept_params() -> dict:
         "reactivate": _cc_env_float("CC_NG_CONCEPT_REACTIVATE", 1.1, 0.0, 5.0),
         "match_exempt": os.environ.get("CC_NG_CONCEPT_MATCH_EXEMPT", "0").strip().lower() not in ("0", "", "false", "no", "off"),
         "fire_tree": _cc_env_float("CC_NG_CONCEPT_FIRE_TREE", 0.0, 0.0, 5.0),
+        "also": _cc_env_int("CC_NG_CONCEPT_ALSO", 0, 0, 8),
         "backlog": _cc_env_int("CC_NG_CONCEPT_BACKLOG_PER_SLEEP", 200, 0, 100000),
         "batch": _cc_env_int("CC_NG_CONCEPT_BACKLOG_BATCH", 10, 1, 1000),
     }
@@ -4483,6 +4494,52 @@ def _cc_concept_nearest(vector_db, vec, match):
     if q.ndim != 1 or q.shape[0] != idx["dim"]:
         return None
     return idx["native"].nearest(q, float(match))   # [2026-11-10] Rust: centred cosine, first maximum, >= match
+
+
+_CC_CONCEPT_ALSO_WARNED = [False]
+
+
+def _cc_concept_nearest_k(vector_db, vec, match, k):
+    """Up to `k` (concept id, centred cosine) at or above `match`, best first (ng_tract.ConceptIndex.nearest_k). Empty
+    when there is no index, the dimension differs, or the installed wheel has no nearest_k (ERROR once; there is no
+    Python search to fall back on)."""
+    import numpy as _np
+    idx = _cc_concept_index(vector_db)
+    if idx["native"] is None or k <= 0:
+        return []
+    q = _np.asarray(vec, dtype=_np.float32)
+    if q.ndim != 1 or q.shape[0] != idx["dim"]:
+        return []
+    fn = getattr(idx["native"], "nearest_k", None)
+    if fn is None:
+        if not _CC_CONCEPT_ALSO_WARNED[0]:
+            _CC_CONCEPT_ALSO_WARNED[0] = True
+            logger.error("CC_NG_CONCEPT_ALSO is on but the installed ng_tract.ConceptIndex has no nearest_k: "
+                         "phrases keep one concept")
+        return []
+    return list(fn(q, float(match), int(k)))
+
+
+def _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, journal):
+    """TRIAL (CC_NG_CONCEPT_ALSO): link a matched tree to the next-nearest concepts as well, and reactivate them with
+    it. `cid` is its nearest concept (already linked). Returns the ids added now. Caller holds the step lock."""
+    also = int(params.get("also", 0) or 0)
+    if also <= 0:
+        return []
+    hits = _cc_concept_nearest_k(vector_db, vec, params["match"], also + 1)
+    extra = [c for c, _s in hits if c != cid and c in graph.nodes][:also]
+    if not extra:
+        return []
+    for c2 in extra:
+        _cc_concept_link(graph, tree_id, c2, params["birth_up"], params, journal)
+        _cc_concept_link(graph, c2, tree_id, params["birth_down"], params, journal)
+        _cc_concept_reactivate(graph, c2, params, journal)
+    have = [c for c in (node.metadata.get("_cc_concept_also") or []) if c != cid]
+    merged = have + [c for c in extra if c not in have]
+    if merged != (node.metadata.get("_cc_concept_also") or []):
+        _cc_concept_detach_row_meta(graph, vector_db, tree_id, node, journal)
+        _cc_concept_set_meta(node, tree_id, "_cc_concept_also", merged, journal)
+    return extra
 
 
 def _cc_concept_index_put(vector_db, cid):
@@ -4685,6 +4742,12 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
             # the exemption applies again (Grok review 2026-11-30: without this a repeated matched tree was damped anew)
             _cc_concept_lift_damping(graph, tree_id, node, journal)
         _cc_concept_reactivate(graph, cid, params, journal)
+        if int(params.get("also", 0) or 0) > 0:   # TRIAL: the same idea again reaches its other concepts too
+            for c2 in list(node.metadata.get("_cc_concept_also") or []):
+                if c2 != cid and c2 in graph.nodes:
+                    _cc_concept_link(graph, tree_id, c2, params["birth_up"], params, journal)
+                    _cc_concept_link(graph, c2, tree_id, params["birth_down"], params, journal)
+                    _cc_concept_reactivate(graph, c2, params, journal)
         return "recurred"
     if mark and mark in graph.nodes:
         cid, outcome = mark, "repaired"
@@ -4737,6 +4800,8 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         _cc_concept_lift_damping(graph, tree_id, node, journal)
     if outcome != "repaired":
         _cc_concept_reactivate(graph, cid, params, journal)
+    if outcome == "matched" and int(params.get("also", 0) or 0) > 0:
+        _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, journal)
     if encoding and outcome in ("matched", "created") and params.get("fire_tree", 0.0) > 0.0:
         # the experience fires its own idea (TRIAL, default off): the same stimulus the concept gets, on the tree itself
         _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"]}, journal)
