@@ -949,12 +949,34 @@ def test_share_budget_reaches_the_store_and_follows_a_change(monkeypatch):
     monkeypatch.setenv("CC_NG_CONCEPT_SHARE", "0")
     assert org.cc_concept_apply_share(g) is None
     assert st.calls == [("cc:concept::", 3.0), ("cc:concept::", 5.0), (None, None)]
-    g.synapses = _ShareStore()                   # a new store (a restore) is told again
     monkeypatch.setenv("CC_NG_CONCEPT_SHARE", "5")
+    assert org.cc_concept_apply_share(g) == 5.0
+    old = g.synapses
+    g.synapses = _ShareStore()                   # a new store with the SAME budget (a restore) is told again
     assert org.cc_concept_apply_share(g) == 5.0 and g.synapses.calls == [("cc:concept::", 5.0)]
+    assert old.calls[-1] == ("cc:concept::", 5.0)
 
 
 def test_share_without_a_capable_store_shares_nothing(monkeypatch):
     import cc_ng_organism as org
     monkeypatch.setenv("CC_NG_CONCEPT_SHARE", "3")
     assert org.cc_concept_apply_share(_ShareGraph(object())) is None
+
+
+def test_recognition_at_encoding_and_the_sleep_pass_both_apply_the_share(monkeypatch, concepts_on):
+    """Review (Grok 4.7, 2026-12-03): the call sites themselves are pinned, not only the function."""
+    seen = []
+    real = cc_ng_organism.cc_concept_apply_share
+    monkeypatch.setattr(cc_ng_organism, "cc_concept_apply_share", lambda graph, params=None: seen.append(graph) or real(graph, params))
+    monkeypatch.setenv("CC_NG_CONCEPT_SHARE", "3")
+    _fake_embedder(monkeypatch, {"one": ["lenia"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    _turn(g, vdb, st, "one")
+    assert seen == [g]
+    g2, vdb2 = Graph(), SimpleVectorDB()
+    _past_tree(g2, vdb2, "cc:conv::0::tree::x", _unit(1, 0, 0, 0), 10)
+    _backlog(g2, vdb2, budget=2)
+    assert seen == [g, g2]
+    fn = getattr(g2.synapses, "share_out", None)
+    if callable(fn):                              # a wheel with set_share_out: the store really holds the budget
+        assert fn() == ("cc:concept::", 3.0) and g.synapses.share_out() == ("cc:concept::", 3.0)
