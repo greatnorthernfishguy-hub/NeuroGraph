@@ -3,6 +3,18 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-03] DudeMan CC (Claude Fable 5.2, laptop; SQ11, brain-first map row 4) -- TRIAL switch: a concept SHARES OUT what it delivers
+# What: `CC_NG_CONCEPT_SHARE` (default 0 = off, nothing called). cc_concept_apply_share(graph) gives the synapse store the concept
+#   layer's delivery budget (ng_tract SynapseStore.set_share_out("cc:concept::", budget), Rust): a firing concept whose excitatory
+#   outgoing weights sum above the budget delivers budget / sum of each. Weights are not changed. Called at the start of every
+#   recognition at encoding and of the sleep backlog pass, and only talks to the store when the value changed for that store.
+#   No Python version: a store without set_share_out logs ERROR once and nothing is shared.
+#   Declared: until the first recognition after a start the store has no budget (the daemon should call cc_concept_apply_share at
+#   load when this goes further); the Python propagation loop does not share; readers of raw weights (receiver predictions, the
+#   evoked mark's share rule) still see the unshared weight.
+# Why:  Josh 2026-12-03: sharing out per concept, not through the global strength budget (11-20 design s36: budget 3 for every node
+#   lowered the boilerplate share and slowed everything else). Brain: a cue tied to many things gives each less (the fan effect).
+# How:  neuro_foundation.py (protected) is NOT touched: the store holds the setting and propagate_step reads it.
 # [2026-12-02] DudeMan CC (Claude Fable 5.2, laptop; SQ11, brain-first map row 2) -- TRIAL switch: a phrase linked to SEVERAL concepts
 # What: `CC_NG_CONCEPT_ALSO` (default 0 = off, byte-identical; up to 8). In `_cc_concept_recognize_tree`, after a tree MATCHED its
 #   nearest concept as before (that one stays `_cc_concept_id`, drifts, takes the label), the next-nearest concepts at or above the same
@@ -4402,9 +4414,36 @@ def cc_concept_params() -> dict:
         "match_exempt": os.environ.get("CC_NG_CONCEPT_MATCH_EXEMPT", "0").strip().lower() not in ("0", "", "false", "no", "off"),
         "fire_tree": _cc_env_float("CC_NG_CONCEPT_FIRE_TREE", 0.0, 0.0, 5.0),
         "also": _cc_env_int("CC_NG_CONCEPT_ALSO", 0, 0, 8),
+        "share": _cc_env_float("CC_NG_CONCEPT_SHARE", 0.0, 0.0, 1000.0),
         "backlog": _cc_env_int("CC_NG_CONCEPT_BACKLOG_PER_SLEEP", 200, 0, 100000),
         "batch": _cc_env_int("CC_NG_CONCEPT_BACKLOG_BATCH", 10, 1, 1000),
     }
+
+
+_CC_CONCEPT_SHARE_WARNED = [False]
+
+
+def cc_concept_apply_share(graph, params=None) -> Optional[float]:
+    """TRIAL (CC_NG_CONCEPT_SHARE): tell the synapse store the budget a firing concept shares among its members (0 =
+    off). Idempotent: the store is called only when the value differs from what this graph's store was last given.
+    Returns the budget now in force, or None (off, or the store cannot share)."""
+    budget = float((params or cc_concept_params()).get("share", 0.0) or 0.0)
+    store = getattr(graph, "synapses", None)
+    key = (id(store), budget)
+    if graph.__dict__.get("_cc_concept_share_set") == key:
+        return budget if budget > 0 else None
+    fn = getattr(store, "set_share_out", None)
+    if fn is None:
+        if budget > 0 and not _CC_CONCEPT_SHARE_WARNED[0]:
+            _CC_CONCEPT_SHARE_WARNED[0] = True
+            logger.error("CC_NG_CONCEPT_SHARE is on but the synapse store has no set_share_out: nothing is shared")
+        return None
+    if budget > 0:
+        fn("cc:concept::", budget)
+    else:
+        fn()
+    graph.__dict__["_cc_concept_share_set"] = key
+    return budget if budget > 0 else None
 
 
 # The concept index (spec §5.1): the concept prototypes, centred and normalised, matched by one matrix product. It is a
@@ -4870,6 +4909,7 @@ def _cc_concept_recognize(graph, vector_db, eco, tree_ids, state) -> dict:
     """Recognition at encoding for one turn's trees (after the bind; inside the dual pass's try, so a raise rolls the
     whole turn back through eco.rollback). Writes are journalled in eco.topology["concepts"]."""
     params = cc_concept_params()
+    cc_concept_apply_share(graph, params)
     journal = eco.topology.setdefault("concepts", [])
     counts = {"matched": 0, "created": 0, "repaired": 0, "recurred": 0, "skipped": 0, "concept_ids": []}
     with _cc_mutation_lock(graph):
@@ -4906,6 +4946,7 @@ def cc_concept_recognize_backlog(graph, vector_db, budget, batch) -> dict:
     if not _cc_concepts_runnable() or budget <= 0:
         return out
     params = cc_concept_params()
+    cc_concept_apply_share(graph, params)
     lock = graph._step_lock
     with lock:   # one short snapshot of the candidate ids and their ages
         cands = []

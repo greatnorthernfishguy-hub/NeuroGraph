@@ -47,7 +47,7 @@ def test_params_defaults():
     p = cc_ng_organism.cc_concept_params()
     assert p == {"match": 0.60, "drift": 0.05, "eta": 0.2, "ceiling": 1.0, "birth_up": 0.2, "birth_down": 0.15,
                  "reactivate": 1.1, "backlog": 200, "batch": 10, "match_exempt": False,
-                 "fire_tree": 0.0, "also": 0}
+                 "fire_tree": 0.0, "also": 0, "share": 0.0}
     assert isinstance(p["backlog"], int) and isinstance(p["batch"], int)
 
 
@@ -910,3 +910,51 @@ def test_also_skips_an_index_id_without_a_node(monkeypatch, concepts_on):
     t = _tree("a turn about both", "three")
     assert g.nodes[t].metadata["_cc_concept_also"] == [c["commons"]]
 
+
+
+# ---- [2026-12-03] CC_NG_CONCEPT_SHARE: the concept layer gives the synapse store its sharing budget ----
+class _ShareStore:
+    def __init__(self):
+        self.calls = []
+
+    def set_share_out(self, prefix=None, budget=None):
+        self.calls.append((prefix, budget))
+
+
+class _ShareGraph:
+    def __init__(self, store):
+        self.synapses = store
+
+
+def test_share_is_off_by_default_and_the_store_is_told_once(monkeypatch):
+    import cc_ng_organism as org
+    monkeypatch.delenv("CC_NG_CONCEPT_SHARE", raising=False)
+    assert org.cc_concept_params()["share"] == 0.0
+    st = _ShareStore(); g = _ShareGraph(st)
+    assert org.cc_concept_apply_share(g) is None
+    assert st.calls == [(None, None)]            # off is said once, explicitly
+    assert org.cc_concept_apply_share(g) is None
+    assert st.calls == [(None, None)]
+
+
+def test_share_budget_reaches_the_store_and_follows_a_change(monkeypatch):
+    import cc_ng_organism as org
+    monkeypatch.setenv("CC_NG_CONCEPT_SHARE", "3")
+    st = _ShareStore(); g = _ShareGraph(st)
+    assert org.cc_concept_apply_share(g) == 3.0
+    assert org.cc_concept_apply_share(g) == 3.0
+    assert st.calls == [("cc:concept::", 3.0)]
+    monkeypatch.setenv("CC_NG_CONCEPT_SHARE", "5")
+    assert org.cc_concept_apply_share(g) == 5.0
+    monkeypatch.setenv("CC_NG_CONCEPT_SHARE", "0")
+    assert org.cc_concept_apply_share(g) is None
+    assert st.calls == [("cc:concept::", 3.0), ("cc:concept::", 5.0), (None, None)]
+    g.synapses = _ShareStore()                   # a new store (a restore) is told again
+    monkeypatch.setenv("CC_NG_CONCEPT_SHARE", "5")
+    assert org.cc_concept_apply_share(g) == 5.0 and g.synapses.calls == [("cc:concept::", 5.0)]
+
+
+def test_share_without_a_capable_store_shares_nothing(monkeypatch):
+    import cc_ng_organism as org
+    monkeypatch.setenv("CC_NG_CONCEPT_SHARE", "3")
+    assert org.cc_concept_apply_share(_ShareGraph(object())) is None
