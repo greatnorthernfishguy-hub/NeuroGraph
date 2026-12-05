@@ -43,11 +43,29 @@ class _Store:
         self.calls.append(mark)
 
 
+class _Nodes:
+    def __init__(self):
+        self.ledger = []
+        self.notes = []
+        self.resets = 0
+
+    def set_cause_ledger(self, on):
+        self.ledger.append(on)
+
+    def cause_note(self, ids):
+        self.notes.append(list(ids))
+        return len(ids)
+
+    def input_ledger_reset(self):
+        self.resets += 1
+        return 5
+
+
 class _G:
     def __init__(self, store):
         self.synapses = store
         self.hyperedges = _Store()
-        self.nodes = object()
+        self.nodes = _Nodes()
         self.timestep = 7
 
 
@@ -74,9 +92,11 @@ def test_on_one_mark_given_once_and_a_seed_hook(fake_mark, monkeypatch):
     assert isinstance(m, _Mark) and m.kw == dict(max_depth=2, min_inputs=1, min_share=0.0, window=20, lookback=3)
     assert org.cc_cause_mark(g) is m and org.cc_enable_cause(g) is True
     assert st.calls == [m] and g.hyperedges.calls == [m]     # the hyperedge store gets the same mark
+    assert g.nodes.ledger == [True]                          # and the sensor is switched once
     assert org.cc_cause_seed(g, ["a", None, "b"]) == 2
     assert g.__dict__["_evoked_seed"](["c"]) == 1
     assert m.seeds == [(["a", "b"], 7), (["c"], 7)]
+    assert g.nodes.notes == [["a", "b"], ["c"]]              # what is stimulated on purpose is noted in the ledger
 
 
 def test_a_changed_setting_a_new_store_and_off_are_followed(fake_mark, monkeypatch):
@@ -92,7 +112,7 @@ def test_a_changed_setting_a_new_store_and_off_are_followed(fake_mark, monkeypat
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "0")
     assert org.cc_cause_mark(g) is None
     assert g.synapses.calls == [m3, None] and "_evoked_seed" not in g.__dict__
-    assert g.hyperedges.calls[-1] is None
+    assert g.hyperedges.calls[-1] is None and g.nodes.ledger[-1] is False
     assert org.cc_cause_mark(g) is None and g.synapses.calls == [m3, None]
 
 
@@ -116,25 +136,17 @@ def test_a_seed_that_raises_never_breaks_the_caller(fake_mark, monkeypatch):
 
 
 def test_the_ledger_reset_runs_once_and_only_when_asked(fake_mark, monkeypatch):
-    class _N:
-        calls = 0
-
-        def input_ledger_reset(self):
-            _N.calls += 1
-            return 5
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
-    g0 = _G(_Store()); g0.nodes = _N()
+    g0 = _G(_Store())
     org.cc_cause_mark(g0)
-    assert _N.calls == 0                                     # not asked
+    assert g0.nodes.resets == 0                              # not asked
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE_RESET", "1")      # read when a mark is first set (a process start)
-    g = _G(_Store()); g.nodes = _N()
+    g = _G(_Store())
     org.cc_cause_mark(g)
-    assert _N.calls == 1
-    org.cc_cause_mark(g)
-    assert _N.calls == 1
+    assert g.nodes.resets == 1
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE_DEPTH", "3")       # a new mark in the same process: not again
     org.cc_cause_mark(g)
-    assert _N.calls == 1
+    assert g.nodes.resets == 1
 
 
 def test_a_failure_while_setting_the_mark_up_never_breaks_the_caller(fake_mark, monkeypatch):
@@ -211,4 +223,5 @@ def test_a_real_step_leaves_background_out_of_the_regulators_input(monkeypatch):
     assert on_ema["t1"] > 0                                  # reached from the seeded node
     assert on_ema["t2"] == 0.0                               # reached from background firing only
     assert on_v == off_v                                     # what the nodes received is the same
-    assert g.nodes.cause_state()["dropped_total"] >= 1
+    assert on_ema["seed"] > 0                                # the stimulation itself is caused input
+    assert g.nodes.cause_state()["events_total"] >= 2

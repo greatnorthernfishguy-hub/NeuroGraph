@@ -4458,8 +4458,11 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 # ---------------------------------------------------------------------------------------------------------------
 # Regulation follows cause (TRIAL, CC_NG_HOMEO_CAUSE; regulation proposal 2026-12-04, Josh: "Yes"; the Tonic's thread
 # counts: "Yes"). The regulator pushes a node up when "input arrived and it did not fire". With this on, input counts
-# only when it traces to something the mind did on purpose. The engine keeps one ng_tract.EvokedMark, gives it to the
-# synapse store (SynapseStore.set_cause_mark) and seeds it where the mind stimulates a node on purpose: the concept
+# only when it traces to something the mind did on purpose: current from firing that carries the cause mark, a caused
+# hyperedge's output, and the stimulation itself. Everything else a node receives (background traffic, uncaused
+# hyperedges, prediction pre-charge, spontaneous release) is not input to the regulator. The engine keeps one
+# ng_tract.EvokedMark, gives it to the synapse and hyperedge stores (set_cause_mark), switches the node store's sensor
+# (NodeStore.set_cause_ledger) and seeds the mark where the mind stimulates a node on purpose: the concept
 # an experience recognises and the experience's own phrase (_cc_concept_reactivate), and the Tonic's drives
 # (tonic_thread.tonic_unified_drive calls the hook installed here). The store does the rest inside the step it already
 # runs. Nothing in neuro_foundation.py changes. Off by default: no mark, no hook, nothing called on the store.
@@ -4469,10 +4472,10 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 #   CC_NG_HOMEO_CAUSE_RESET    default 0. 1 = when the mark is first set in this process, the regulator's input ledger is
 #                              started afresh once (NodeStore.input_ledger_reset): what it holds was counted with background
 #                              as input and would take about 43,000 steps to fade. For the first switch-on, then removed.
-# Declared: only the native step, its delivery queue and the native hyperedge pass are covered (the Python loops are
-# not); a hyperedge's output and completion are background unless at least half of its firing members carry the mark;
-# prediction pre-charge still counts as input whatever fired it; a recall sweep and
-# CES's nudges are not seeded yet; the mark is not saved, so a restart starts with none.
+# Declared: caused drive is noted only by the native step, its delivery queue and the native hyperedge pass (on the
+# Python loops nothing is noted, so with the switch on nothing would count); a hyperedge is caused when at least half
+# of its firing members carry the mark; a recall sweep and CES's nudges are not seeded yet; a caused prediction's
+# pre-charge does not count; the mark is not saved, so a restart starts with none.
 _CC_CAUSE_WARNED = [False]
 
 
@@ -4490,21 +4493,24 @@ def cc_cause_mark(graph, params=None):
     p = params or cc_cause_params()
     store = getattr(graph, "synapses", None)
     hes = getattr(graph, "hyperedges", None)
-    key = (id(store), id(hes), bool(p["on"]), int(p["depth"]), int(p["window"]))
+    key = (id(store), id(hes), id(getattr(graph, "nodes", None)), bool(p["on"]), int(p["depth"]), int(p["window"]))
     st = graph.__dict__.get("_cc_cause_state")
     if st is not None and st[0] == key:
         return st[1]
     fn = getattr(store, "set_cause_mark", None)
+    lfn = getattr(getattr(graph, "nodes", None), "set_cause_ledger", None)
     mark = None
     if p["on"]:
-        if fn is None:
+        if fn is None or lfn is None:
             if not _CC_CAUSE_WARNED[0]:
                 _CC_CAUSE_WARNED[0] = True
-                logger.error("CC_NG_HOMEO_CAUSE is on but the synapse store has no set_cause_mark: regulation is unchanged")
+                logger.error("CC_NG_HOMEO_CAUSE is on but the stores have no set_cause_mark / set_cause_ledger: "
+                             "regulation is unchanged")
         else:
             import ng_tract as _ngt
             mark = _ngt.EvokedMark(max_depth=int(p["depth"]), min_inputs=1, min_share=0.0, window=int(p["window"]), lookback=3)
             fn(mark)
+            lfn(True)                                        # the regulator's sensor now counts caused drive only
             hfn = getattr(hes, "set_cause_mark", None)       # the hyperedge half (a native hyperedge store only)
             if hfn is not None:
                 hfn(mark)
@@ -4518,7 +4524,9 @@ def cc_cause_mark(graph, params=None):
                     graph.__dict__["_cc_cause_reset_done"] = True
                     logger.info("regulation follows cause: the input ledger was started afresh (%d rows)", int(rfn()))
     elif fn is not None and st is not None and st[1] is not None:
-        fn()          # it was on for this graph: take the mark back out
+        fn()          # it was on for this graph: take the mark back out, and the sensor counts everything again
+        if lfn is not None:
+            lfn(False)
         hfn = getattr(hes, "set_cause_mark", None)
         if hfn is not None:
             hfn()
@@ -4537,7 +4545,10 @@ def cc_cause_seed(graph, ids) -> int:
         mark = cc_cause_mark(graph)
         if mark is None:
             return 0
-        return int(mark.seed(graph.nodes, [i for i in ids if i], int(graph.timestep)))
+        ids = [i for i in ids if i]
+        k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
+        graph.nodes.cause_note(ids)      # a node stimulated on purpose has received caused input
+        return k
     except Exception as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
         if not _CC_CAUSE_WARNED[0]:
             _CC_CAUSE_WARNED[0] = True
