@@ -4466,6 +4466,9 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 #   CC_NG_HOMEO_CAUSE          default 0 (off)
 #   CC_NG_HOMEO_CAUSE_DEPTH    default 2: how many links a cause is followed
 #   CC_NG_HOMEO_CAUSE_WINDOW   default 20: steps a mark lasts
+#   CC_NG_HOMEO_CAUSE_RESET    default 0. 1 = when the mark is first set in this process, the regulator's input ledger is
+#                              started afresh once (NodeStore.input_ledger_reset): what it holds was counted with background
+#                              as input and would take about 43,000 steps to fade. For the first switch-on, then removed.
 # Declared: only the native step, its delivery queue and the native hyperedge pass are covered (the Python loops are
 # not); a hyperedge's output and completion are background unless at least half of its firing members carry the mark;
 # prediction pre-charge still counts as input whatever fired it; a recall sweep and
@@ -4476,7 +4479,8 @@ _CC_CAUSE_WARNED = [False]
 def cc_cause_params() -> dict:
     return {"on": _cc_env_int("CC_NG_HOMEO_CAUSE", 0, 0, 1) == 1,
             "depth": _cc_env_int("CC_NG_HOMEO_CAUSE_DEPTH", 2, 1, 8),
-            "window": _cc_env_int("CC_NG_HOMEO_CAUSE_WINDOW", 20, 1, 100000)}
+            "window": _cc_env_int("CC_NG_HOMEO_CAUSE_WINDOW", 20, 1, 100000),
+            "reset": _cc_env_int("CC_NG_HOMEO_CAUSE_RESET", 0, 0, 1) == 1}
 
 
 def cc_cause_mark(graph, params=None):
@@ -4506,6 +4510,13 @@ def cc_cause_mark(graph, params=None):
                 hfn(mark)
             logger.info("regulation follows cause: mark set (depth %d, window %d, hyperedges %s)", int(p["depth"]),
                         int(p["window"]), "covered" if hfn is not None else "NOT covered")
+            if p.get("reset") and not graph.__dict__.get("_cc_cause_reset_done"):
+                rfn = getattr(getattr(graph, "nodes", None), "input_ledger_reset", None)
+                if rfn is None:
+                    logger.error("CC_NG_HOMEO_CAUSE_RESET is on but the node store has no input_ledger_reset")
+                else:
+                    graph.__dict__["_cc_cause_reset_done"] = True
+                    logger.info("regulation follows cause: the input ledger was started afresh (%d rows)", int(rfn()))
     elif fn is not None and st is not None and st[1] is not None:
         fn()          # it was on for this graph: take the mark back out
         hfn = getattr(hes, "set_cause_mark", None)

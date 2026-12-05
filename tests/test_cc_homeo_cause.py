@@ -54,13 +54,13 @@ class _G:
 @pytest.fixture
 def fake_mark(monkeypatch):
     monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_Mark))
-    for k in ("CC_NG_HOMEO_CAUSE", "CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+    for k in ("CC_NG_HOMEO_CAUSE", "CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_HOMEO_CAUSE_RESET"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False])
 
 
 def test_off_by_default_nothing_is_called(fake_mark):
-    assert org.cc_cause_params() == {"on": False, "depth": 2, "window": 20}
+    assert org.cc_cause_params() == {"on": False, "depth": 2, "window": 20, "reset": False}
     st = _Store(); g = _G(st)
     assert org.cc_cause_mark(g) is None and org.cc_enable_cause(g) is False
     assert org.cc_cause_seed(g, ["a"]) == 0
@@ -113,6 +113,28 @@ def test_a_seed_that_raises_never_breaks_the_caller(fake_mark, monkeypatch):
     m = org.cc_cause_mark(g)
     m.seed = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
     assert org.cc_cause_seed(g, ["a"]) == 0
+
+
+def test_the_ledger_reset_runs_once_and_only_when_asked(fake_mark, monkeypatch):
+    class _N:
+        calls = 0
+
+        def input_ledger_reset(self):
+            _N.calls += 1
+            return 5
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g0 = _G(_Store()); g0.nodes = _N()
+    org.cc_cause_mark(g0)
+    assert _N.calls == 0                                     # not asked
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE_RESET", "1")      # read when a mark is first set (a process start)
+    g = _G(_Store()); g.nodes = _N()
+    org.cc_cause_mark(g)
+    assert _N.calls == 1
+    org.cc_cause_mark(g)
+    assert _N.calls == 1
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE_DEPTH", "3")       # a new mark in the same process: not again
+    org.cc_cause_mark(g)
+    assert _N.calls == 1
 
 
 def test_a_failure_while_setting_the_mark_up_never_breaks_the_caller(fake_mark, monkeypatch):
