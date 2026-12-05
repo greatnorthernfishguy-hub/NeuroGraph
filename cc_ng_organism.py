@@ -4466,8 +4466,9 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 #   CC_NG_HOMEO_CAUSE          default 0 (off)
 #   CC_NG_HOMEO_CAUSE_DEPTH    default 2: how many links a cause is followed
 #   CC_NG_HOMEO_CAUSE_WINDOW   default 20: steps a mark lasts
-# Declared: only the native step and its delivery queue are covered (the Python propagation loop is not); hyperedge
-# output, pattern completion and prediction pre-charge still count as input whatever fired them; a recall sweep and
+# Declared: only the native step, its delivery queue and the native hyperedge pass are covered (the Python loops are
+# not); a hyperedge's output and completion are background unless at least half of its firing members carry the mark;
+# prediction pre-charge still counts as input whatever fired it; a recall sweep and
 # CES's nudges are not seeded yet; the mark is not saved, so a restart starts with none.
 _CC_CAUSE_WARNED = [False]
 
@@ -4484,7 +4485,8 @@ def cc_cause_mark(graph, params=None):
     (`graph.__dict__["_evoked_seed"]`, called by the Tonic's drive)."""
     p = params or cc_cause_params()
     store = getattr(graph, "synapses", None)
-    key = (id(store), bool(p["on"]), int(p["depth"]), int(p["window"]))
+    hes = getattr(graph, "hyperedges", None)
+    key = (id(store), id(hes), bool(p["on"]), int(p["depth"]), int(p["window"]))
     st = graph.__dict__.get("_cc_cause_state")
     if st is not None and st[0] == key:
         return st[1]
@@ -4499,9 +4501,16 @@ def cc_cause_mark(graph, params=None):
             import ng_tract as _ngt
             mark = _ngt.EvokedMark(max_depth=int(p["depth"]), min_inputs=1, min_share=0.0, window=int(p["window"]), lookback=3)
             fn(mark)
-            logger.info("regulation follows cause: mark set (depth %d, window %d)", int(p["depth"]), int(p["window"]))
+            hfn = getattr(hes, "set_cause_mark", None)       # the hyperedge half (a native hyperedge store only)
+            if hfn is not None:
+                hfn(mark)
+            logger.info("regulation follows cause: mark set (depth %d, window %d, hyperedges %s)", int(p["depth"]),
+                        int(p["window"]), "covered" if hfn is not None else "NOT covered")
     elif fn is not None and st is not None and st[1] is not None:
         fn()          # it was on for this graph: take the mark back out
+        hfn = getattr(hes, "set_cause_mark", None)
+        if hfn is not None:
+            hfn()
     if mark is not None:
         graph.__dict__["_evoked_seed"] = lambda ids, _g=graph: cc_cause_seed(_g, ids)
     else:
@@ -4513,10 +4522,10 @@ def cc_cause_mark(graph, params=None):
 def cc_cause_seed(graph, ids) -> int:
     """The mind stimulated these nodes on purpose at this step: mark them as a cause. Returns how many were marked
     (0 when off)."""
-    mark = cc_cause_mark(graph)
-    if mark is None:
-        return 0
-    try:
+    try:      # [2026-12-04 review] setting the mark up is inside the guard too
+        mark = cc_cause_mark(graph)
+        if mark is None:
+            return 0
         return int(mark.seed(graph.nodes, [i for i in ids if i], int(graph.timestep)))
     except Exception as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
         if not _CC_CAUSE_WARNED[0]:

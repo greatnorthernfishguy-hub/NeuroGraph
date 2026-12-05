@@ -46,6 +46,7 @@ class _Store:
 class _G:
     def __init__(self, store):
         self.synapses = store
+        self.hyperedges = _Store()
         self.nodes = object()
         self.timestep = 7
 
@@ -72,7 +73,7 @@ def test_on_one_mark_given_once_and_a_seed_hook(fake_mark, monkeypatch):
     m = org.cc_cause_mark(g)
     assert isinstance(m, _Mark) and m.kw == dict(max_depth=2, min_inputs=1, min_share=0.0, window=20, lookback=3)
     assert org.cc_cause_mark(g) is m and org.cc_enable_cause(g) is True
-    assert st.calls == [m]
+    assert st.calls == [m] and g.hyperedges.calls == [m]     # the hyperedge store gets the same mark
     assert org.cc_cause_seed(g, ["a", None, "b"]) == 2
     assert g.__dict__["_evoked_seed"](["c"]) == 1
     assert m.seeds == [(["a", "b"], 7), (["c"], 7)]
@@ -91,6 +92,7 @@ def test_a_changed_setting_a_new_store_and_off_are_followed(fake_mark, monkeypat
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "0")
     assert org.cc_cause_mark(g) is None
     assert g.synapses.calls == [m3, None] and "_evoked_seed" not in g.__dict__
+    assert g.hyperedges.calls[-1] is None
     assert org.cc_cause_mark(g) is None and g.synapses.calls == [m3, None]
 
 
@@ -111,6 +113,13 @@ def test_a_seed_that_raises_never_breaks_the_caller(fake_mark, monkeypatch):
     m = org.cc_cause_mark(g)
     m.seed = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
     assert org.cc_cause_seed(g, ["a"]) == 0
+
+
+def test_a_failure_while_setting_the_mark_up_never_breaks_the_caller(fake_mark, monkeypatch):
+    """Review (Grok 4.7, 2026-12-04): cc_cause_mark sat outside the guard."""
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "cc_cause_mark", lambda graph, params=None: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert org.cc_cause_seed(_G(_Store()), ["a"]) == 0
 
 
 def test_concept_reactivation_seeds_before_it_stimulates(fake_mark, monkeypatch):
