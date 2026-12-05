@@ -26,6 +26,10 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
+# [2026-12-04] DudeMan CC (Claude Fable 5.2, laptop; SQ11, regulation proposal 2026-12-04) -- tonic_unified_drive tells an
+#   optional observer on the graph (`graph.__dict__["_evoked_seed"]`, installed by the CC host when CC_NG_HOMEO_CAUSE is
+#   on) which nodes it stimulates. What: one guarded call before the prime. Why: Josh 2026-12-04, the Tonic's thread
+#   counts as a cause for regulation. How: absent observer = nothing called; an observer that raises is logged at DEBUG.
 # [2026-10-22] Claude Code (Opus 5.5, laptop; lane tonic-lock-split) — #1160: one real step() per _step_lock hold
 # What: tonic_unified_drive no longer holds _step_lock across a whole drive (prime + up to tonic_unified_max_steps
 #       steps). The first hold covers the prime and the step that consumes it; every further step is its own hold,
@@ -244,6 +248,14 @@ def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], 
             try:
                 if i == 0:
                     primed = 0
+                    # [2026-12-04] an optional observer the host may install on the graph ("_evoked_seed"): told which
+                    # nodes this drive stimulates, at the step it does. Absent = nothing called (every other host).
+                    _seed = graph.__dict__.get("_evoked_seed")
+                    if _seed is not None:
+                        try:
+                            _seed(list(node_ids))
+                        except Exception:  # noqa: BLE001 -- an observer never breaks the drive
+                            logger.debug("tonic_unified_drive: the _evoked_seed observer raised", exc_info=True)
                     for nid, cur in zip(node_ids, currents):
                         try:
                             graph.stimulate(nid, cur)

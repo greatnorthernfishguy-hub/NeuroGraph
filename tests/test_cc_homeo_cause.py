@@ -1,0 +1,183 @@
+"""Regulation follows cause (TRIAL, CC_NG_HOMEO_CAUSE): the engine side.
+
+# ---- Changelog ----
+# [2026-12-04] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, regulation proposal 2026-12-04) -- CREATE
+# What: off by default (no mark, no hook, the store never called); on: one mark, given to the store once, a seed hook
+#       on the graph; a changed setting or a new store is followed; a store that cannot take a mark logs once; the
+#       concept reactivation and the Tonic's drive seed the mark at the step they stimulate; a real mind step with the
+#       real stores leaves background drive out of the regulator's input and keeps voltages as they were.
+# Why:  Josh 2026-12-04: regulation follows cause "Yes"; the Tonic's thread counts "Yes".
+# How:  fakes for the store and the mark where only the wiring is tested; real Graph + ng_tract where the effect is.
+# -------------------
+"""
+import os
+import sys
+import types
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+
+import cc_ng_organism as org  # noqa: E402
+from neuro_foundation import Graph  # noqa: E402
+from tonic_thread import tonic_unified_drive  # noqa: E402
+
+
+class _Mark:
+    def __init__(self, **kw):
+        self.kw = kw
+        self.seeds = []
+
+    def seed(self, nodes, ids, ts):
+        self.seeds.append((list(ids), ts))
+        return len(ids)
+
+
+class _Store:
+    def __init__(self):
+        self.calls = []
+
+    def set_cause_mark(self, mark=None):
+        self.calls.append(mark)
+
+
+class _G:
+    def __init__(self, store):
+        self.synapses = store
+        self.nodes = object()
+        self.timestep = 7
+
+
+@pytest.fixture
+def fake_mark(monkeypatch):
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_Mark))
+    for k in ("CC_NG_HOMEO_CAUSE", "CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False])
+
+
+def test_off_by_default_nothing_is_called(fake_mark):
+    assert org.cc_cause_params() == {"on": False, "depth": 2, "window": 20}
+    st = _Store(); g = _G(st)
+    assert org.cc_cause_mark(g) is None and org.cc_enable_cause(g) is False
+    assert org.cc_cause_seed(g, ["a"]) == 0
+    assert st.calls == [] and "_evoked_seed" not in g.__dict__
+
+
+def test_on_one_mark_given_once_and_a_seed_hook(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    st = _Store(); g = _G(st)
+    m = org.cc_cause_mark(g)
+    assert isinstance(m, _Mark) and m.kw == dict(max_depth=2, min_inputs=1, min_share=0.0, window=20, lookback=3)
+    assert org.cc_cause_mark(g) is m and org.cc_enable_cause(g) is True
+    assert st.calls == [m]
+    assert org.cc_cause_seed(g, ["a", None, "b"]) == 2
+    assert g.__dict__["_evoked_seed"](["c"]) == 1
+    assert m.seeds == [(["a", "b"], 7), (["c"], 7)]
+
+
+def test_a_changed_setting_a_new_store_and_off_are_followed(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    st = _Store(); g = _G(st)
+    m1 = org.cc_cause_mark(g)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE_DEPTH", "3")
+    m2 = org.cc_cause_mark(g)
+    assert m2 is not m1 and m2.kw["max_depth"] == 3 and st.calls == [m1, m2]
+    g.synapses = _Store()                          # a restore: the new store is told
+    m3 = org.cc_cause_mark(g)
+    assert g.synapses.calls == [m3]
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "0")
+    assert org.cc_cause_mark(g) is None
+    assert g.synapses.calls == [m3, None] and "_evoked_seed" not in g.__dict__
+    assert org.cc_cause_mark(g) is None and g.synapses.calls == [m3, None]
+
+
+def test_a_store_that_cannot_take_a_mark_logs_once_and_changes_nothing(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _G(object())
+    with caplog.at_level("ERROR"):
+        assert org.cc_cause_mark(g) is None and org.cc_cause_seed(g, ["a"]) == 0
+        g2 = _G(object())
+        assert org.cc_cause_mark(g2) is None
+    assert sum("set_cause_mark" in r.getMessage() for r in caplog.records) == 1
+    assert "_evoked_seed" not in g.__dict__
+
+
+def test_a_seed_that_raises_never_breaks_the_caller(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _G(_Store())
+    m = org.cc_cause_mark(g)
+    m.seed = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
+    assert org.cc_cause_seed(g, ["a"]) == 0
+
+
+def test_concept_reactivation_seeds_before_it_stimulates(fake_mark, monkeypatch):
+    order = []
+    monkeypatch.setattr(org, "cc_cause_seed", lambda graph, ids: order.append(("seed", list(ids))) or 0)
+    g = Graph()
+    g.create_node(node_id="cc:concept::x")
+    real = g.stimulate
+    g.stimulate = lambda nid, cur: order.append(("stim", nid)) or real(nid, cur)
+    org._cc_concept_reactivate(g, "cc:concept::x", {"reactivate": 1.1}, None)
+    assert order == [("seed", ["cc:concept::x"]), ("stim", "cc:concept::x")]
+
+
+def test_the_tonic_drive_tells_the_observer_and_runs_without_one():
+    g = Graph(config={"tonic_unified_step": True})
+    for nid in ("a", "b"):
+        g.create_node(node_id=nid)
+    tonic_unified_drive(g, ["a"], [1.0], 1)        # no observer: as before
+    seen = []
+    g.__dict__["_evoked_seed"] = lambda ids: seen.append((list(ids), g.timestep))
+    t0 = g.timestep
+    tonic_unified_drive(g, ["a", "b"], [1.0, 1.0], 1)
+    assert seen == [(["a", "b"], t0)]
+    g.__dict__["_evoked_seed"] = lambda ids: (_ for _ in ()).throw(RuntimeError("boom"))
+    tonic_unified_drive(g, ["a"], [1.0], 1)        # an observer that raises does not break the drive
+    assert g.timestep == t0 + 2
+
+
+def _native_mind():
+    import ng_tract
+    if not hasattr(ng_tract.SynapseStore, "set_cause_mark"):
+        pytest.skip("ng_tract without set_cause_mark")
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True}
+    g = Graph(config=cfg, native_node_store=True)
+    for nid in ("seed", "bgx", "t1", "t2"):
+        g.create_node(node_id=nid)
+    g.create_synapse("seed", "t1", weight=0.3, delay=1)
+    g.create_synapse("bgx", "t2", weight=0.3, delay=1)
+    if not (getattr(g, "_native_nodes", False) and hasattr(g.synapses, "set_cause_mark") and g._prop_native()):
+        pytest.skip("this build does not run the native step")
+    return g
+
+
+def _run(g, seed_hook):
+    g.step()                                       # the sensor's first observation seeds its baseline
+    for nid in ("seed", "bgx"):
+        nd = g.nodes[nid]
+        if nid == "seed" and seed_hook:
+            org.cc_cause_seed(g, [nid])
+        g.stimulate(nid, 2.0 * float(nd.threshold))
+    g.step(); g.step(); g.step()
+    ema = dict(zip([n for n in ("seed", "bgx", "t1", "t2")], g.nodes.s2_state()[3]))
+    return ema, {n: float(g.nodes[n].voltage) for n in ("t1", "t2")}
+
+
+def test_a_real_step_leaves_background_out_of_the_regulators_input(monkeypatch):
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "0")
+    off_ema, off_v = _run(_native_mind(), False)
+    assert off_ema["t1"] > 0 and off_ema["t2"] > 0           # without the switch every input counts
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    on_ema, on_v = _run(g, True)
+    assert on_ema["t1"] > 0                                  # reached from the seeded node
+    assert on_ema["t2"] == 0.0                               # reached from background firing only
+    assert on_v == off_v                                     # what the nodes received is the same
+    assert g.nodes.cause_state()["dropped_total"] >= 1

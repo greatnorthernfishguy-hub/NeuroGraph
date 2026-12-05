@@ -3,6 +3,15 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-04] DudeMan CC (Claude Fable 5.2, laptop; SQ11, regulation proposal 2026-12-04) -- regulation follows cause (TRIAL)
+# What: `CC_NG_HOMEO_CAUSE` (default 0 = off, nothing called). cc_cause_mark(graph) keeps one ng_tract.EvokedMark, gives it to the
+#       synapse store (set_cause_mark) and installs the graph's seed hook; cc_cause_seed(graph, ids) marks what the mind
+#       stimulates on purpose (called by _cc_concept_reactivate and, through the hook, by the Tonic's drive);
+#       cc_enable_cause(graph) is the daemon's after-load call.
+# Why:  Josh 2026-12-04: regulation follows cause "Yes"; the Tonic's thread counts "Yes". Measured (CAUSE1_1204): 1.1 % of
+#       firing traces to a cause, and the regulator's push on the stored past is background almost entirely.
+# How:  the store subtracts background drive from what its input sensor counts (ng-tract-rs cc-laptop-homeo-cause-20261204);
+#       neuro_foundation.py is not edited.
 # [2026-12-03] DudeMan CC (Claude Fable 5.2, laptop; SQ11, brain-first map row 4) -- TRIAL switch: a concept SHARES OUT what it delivers
 # What: `CC_NG_CONCEPT_SHARE` (default 0 = off, nothing called). cc_concept_apply_share(graph) gives the synapse store the concept
 #   layer's delivery budget (ng_tract SynapseStore.set_share_out("cc:concept::", budget), Rust): a firing concept whose excitatory
@@ -4446,6 +4455,82 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
     return budget if budget > 0 else None
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Regulation follows cause (TRIAL, CC_NG_HOMEO_CAUSE; regulation proposal 2026-12-04, Josh: "Yes"; the Tonic's thread
+# counts: "Yes"). The regulator pushes a node up when "input arrived and it did not fire". With this on, input counts
+# only when it traces to something the mind did on purpose. The engine keeps one ng_tract.EvokedMark, gives it to the
+# synapse store (SynapseStore.set_cause_mark) and seeds it where the mind stimulates a node on purpose: the concept
+# an experience recognises and the experience's own phrase (_cc_concept_reactivate), and the Tonic's drives
+# (tonic_thread.tonic_unified_drive calls the hook installed here). The store does the rest inside the step it already
+# runs. Nothing in neuro_foundation.py changes. Off by default: no mark, no hook, nothing called on the store.
+#   CC_NG_HOMEO_CAUSE          default 0 (off)
+#   CC_NG_HOMEO_CAUSE_DEPTH    default 2: how many links a cause is followed
+#   CC_NG_HOMEO_CAUSE_WINDOW   default 20: steps a mark lasts
+# Declared: only the native step and its delivery queue are covered (the Python propagation loop is not); hyperedge
+# output, pattern completion and prediction pre-charge still count as input whatever fired them; a recall sweep and
+# CES's nudges are not seeded yet; the mark is not saved, so a restart starts with none.
+_CC_CAUSE_WARNED = [False]
+
+
+def cc_cause_params() -> dict:
+    return {"on": _cc_env_int("CC_NG_HOMEO_CAUSE", 0, 0, 1) == 1,
+            "depth": _cc_env_int("CC_NG_HOMEO_CAUSE_DEPTH", 2, 1, 8),
+            "window": _cc_env_int("CC_NG_HOMEO_CAUSE_WINDOW", 20, 1, 100000)}
+
+
+def cc_cause_mark(graph, params=None):
+    """The cause mark in force for this graph, or None (off, or the store cannot use one). Idempotent: the store is
+    called only when the setting or the store itself changed. Also installs or removes the graph's seed hook
+    (`graph.__dict__["_evoked_seed"]`, called by the Tonic's drive)."""
+    p = params or cc_cause_params()
+    store = getattr(graph, "synapses", None)
+    key = (id(store), bool(p["on"]), int(p["depth"]), int(p["window"]))
+    st = graph.__dict__.get("_cc_cause_state")
+    if st is not None and st[0] == key:
+        return st[1]
+    fn = getattr(store, "set_cause_mark", None)
+    mark = None
+    if p["on"]:
+        if fn is None:
+            if not _CC_CAUSE_WARNED[0]:
+                _CC_CAUSE_WARNED[0] = True
+                logger.error("CC_NG_HOMEO_CAUSE is on but the synapse store has no set_cause_mark: regulation is unchanged")
+        else:
+            import ng_tract as _ngt
+            mark = _ngt.EvokedMark(max_depth=int(p["depth"]), min_inputs=1, min_share=0.0, window=int(p["window"]), lookback=3)
+            fn(mark)
+            logger.info("regulation follows cause: mark set (depth %d, window %d)", int(p["depth"]), int(p["window"]))
+    elif fn is not None and st is not None and st[1] is not None:
+        fn()          # it was on for this graph: take the mark back out
+    if mark is not None:
+        graph.__dict__["_evoked_seed"] = lambda ids, _g=graph: cc_cause_seed(_g, ids)
+    else:
+        graph.__dict__.pop("_evoked_seed", None)
+    graph.__dict__["_cc_cause_state"] = (key, mark)
+    return mark
+
+
+def cc_cause_seed(graph, ids) -> int:
+    """The mind stimulated these nodes on purpose at this step: mark them as a cause. Returns how many were marked
+    (0 when off)."""
+    mark = cc_cause_mark(graph)
+    if mark is None:
+        return 0
+    try:
+        return int(mark.seed(graph.nodes, [i for i in ids if i], int(graph.timestep)))
+    except Exception as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
+        if not _CC_CAUSE_WARNED[0]:
+            _CC_CAUSE_WARNED[0] = True
+            logger.error("cc_cause_seed failed (%r): nothing was marked", exc)
+        return 0
+
+
+def cc_enable_cause(graph) -> bool:
+    """After-load call for the daemon: set the mark and the Tonic's seed hook when CC_NG_HOMEO_CAUSE is on, so the
+    Tonic's thread counts from the first drive and not only after a conversation's first recognition (LAW 8)."""
+    return cc_cause_mark(graph) is not None
+
+
 # The concept index (spec §5.1): the concept prototypes, centred and normalised, matched by one matrix product. It is a
 # cache of the vector DB's own concept rows (metadata "_cc_concept"), never a second store: it is valid only for the same
 # vector DB object, while the module's concept-write counter is unchanged, and while every cached row is still the very
@@ -4890,6 +4975,7 @@ def _cc_concept_reactivate(graph, cid, params, journal):
     if need <= 0.0:
         return
     _cc_concept_journal_add(journal, ("volt", cid, float(cnode.voltage)))
+    cc_cause_seed(graph, [cid])      # [2026-12-04] regulation follows cause: the experience stimulates this on purpose
     graph.stimulate(cid, params["reactivate"] * need)
 
 
