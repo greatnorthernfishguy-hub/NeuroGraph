@@ -249,11 +249,11 @@ def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], 
                 if i == 0:
                     primed = 0
                     # [2026-12-04] an optional observer the host may install on the graph ("_evoked_seed"): told which
-                    # nodes this drive stimulates, at the step it does. Absent = nothing called (every other host).
+                    # nodes this drive stimulates and by how much, at the step it does. Absent = nothing called (every other host).
                     _seed = graph.__dict__.get("_evoked_seed")
                     if _seed is not None:
                         try:
-                            _seed(list(node_ids))
+                            _seed(list(node_ids), list(currents))
                         except Exception:  # noqa: BLE001 -- an observer never breaks the drive
                             logger.debug("tonic_unified_drive: the _evoked_seed observer raised", exc_info=True)
                     for nid, cur in zip(node_ids, currents):

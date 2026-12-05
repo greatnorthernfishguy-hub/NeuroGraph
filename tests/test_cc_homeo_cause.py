@@ -42,6 +42,9 @@ class _Store:
     def set_cause_mark(self, mark=None):
         self.calls.append(mark)
 
+    def cause_mark_on(self):
+        return bool(self.calls and self.calls[-1] is not None)
+
 
 class _Nodes:
     def __init__(self):
@@ -52,8 +55,11 @@ class _Nodes:
     def set_cause_ledger(self, on):
         self.ledger.append(on)
 
-    def cause_note(self, ids):
-        self.notes.append(list(ids))
+    def cause_ledger_on(self):
+        return bool(self.ledger and self.ledger[-1])
+
+    def cause_note(self, ids, currents=None):
+        self.notes.append((list(ids), currents))
         return len(ids)
 
     def input_ledger_reset(self):
@@ -96,7 +102,9 @@ def test_on_one_mark_given_once_and_a_seed_hook(fake_mark, monkeypatch):
     assert org.cc_cause_seed(g, ["a", None, "b"]) == 2
     assert g.__dict__["_evoked_seed"](["c"]) == 1
     assert m.seeds == [(["a", "b"], 7), (["c"], 7)]
-    assert g.nodes.notes == [["a", "b"], ["c"]]              # what is stimulated on purpose is noted in the ledger
+    assert g.nodes.notes == [(["a", "b"], None), (["c"], None)]   # what is stimulated on purpose is noted in the ledger
+    assert org.cc_cause_seed(g, ["x", "y", "z"], [0.5, 0.0, -1.0]) == 1      # nothing stimulates y or z
+    assert m.seeds[-1] == (["x"], 7) and g.nodes.notes[-1] == (["x"], [0.5])
 
 
 def test_a_changed_setting_a_new_store_and_off_are_followed(fake_mark, monkeypatch):
@@ -135,6 +143,20 @@ def test_a_seed_that_raises_never_breaks_the_caller(fake_mark, monkeypatch):
     assert org.cc_cause_seed(g, ["a"]) == 0
 
 
+def test_a_restore_that_clears_the_same_stores_is_put_right(fake_mark, monkeypatch):
+    """Review (Grok 4.7, 2026-12-05, blocker): Graph.restore clears the same store objects; the node store's ledger
+    goes back to off while the key still matches."""
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    st = _Store(); g = _G(st)
+    m = org.cc_cause_mark(g)
+    g.nodes.ledger.append(False)                             # what NodeStore.clear() does to the switch
+    assert org.cc_cause_mark(g) is m and g.nodes.ledger[-1] is True
+    st.calls.append(None)                                    # and a store that lost its mark
+    assert org.cc_cause_mark(g) is m and st.calls[-1] is m and g.hyperedges.calls[-1] is m
+    n0 = len(g.nodes.ledger)
+    assert org.cc_enable_cause(g) is True and len(g.nodes.ledger) == n0      # nothing to put right: nothing called
+
+
 def test_the_ledger_reset_runs_once_and_only_when_asked(fake_mark, monkeypatch):
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
     g0 = _G(_Store())
@@ -158,13 +180,16 @@ def test_a_failure_while_setting_the_mark_up_never_breaks_the_caller(fake_mark, 
 
 def test_concept_reactivation_seeds_before_it_stimulates(fake_mark, monkeypatch):
     order = []
-    monkeypatch.setattr(org, "cc_cause_seed", lambda graph, ids: order.append(("seed", list(ids))) or 0)
+    amounts = []
+    monkeypatch.setattr(org, "cc_cause_seed",
+                        lambda graph, ids, currents=None: (order.append(("seed", list(ids))), amounts.extend(currents or [])) and 0)
     g = Graph()
     g.create_node(node_id="cc:concept::x")
     real = g.stimulate
     g.stimulate = lambda nid, cur: order.append(("stim", nid)) or real(nid, cur)
     org._cc_concept_reactivate(g, "cc:concept::x", {"reactivate": 1.1}, None)
     assert order == [("seed", ["cc:concept::x"]), ("stim", "cc:concept::x")]
+    assert amounts and amounts[0] > 0
 
 
 def test_the_tonic_drive_tells_the_observer_and_runs_without_one():
@@ -173,11 +198,11 @@ def test_the_tonic_drive_tells_the_observer_and_runs_without_one():
         g.create_node(node_id=nid)
     tonic_unified_drive(g, ["a"], [1.0], 1)        # no observer: as before
     seen = []
-    g.__dict__["_evoked_seed"] = lambda ids: seen.append((list(ids), g.timestep))
+    g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append((list(ids), list(currents), g.timestep))
     t0 = g.timestep
-    tonic_unified_drive(g, ["a", "b"], [1.0, 1.0], 1)
-    assert seen == [(["a", "b"], t0)]
-    g.__dict__["_evoked_seed"] = lambda ids: (_ for _ in ()).throw(RuntimeError("boom"))
+    tonic_unified_drive(g, ["a", "b"], [1.0, 0.5], 1)
+    assert seen == [(["a", "b"], [1.0, 0.5], t0)]
+    g.__dict__["_evoked_seed"] = lambda ids, currents=None: (_ for _ in ()).throw(RuntimeError("boom"))
     tonic_unified_drive(g, ["a"], [1.0], 1)        # an observer that raises does not break the drive
     assert g.timestep == t0 + 2
 
@@ -203,7 +228,7 @@ def _run(g, seed_hook):
     for nid in ("seed", "bgx"):
         nd = g.nodes[nid]
         if nid == "seed" and seed_hook:
-            org.cc_cause_seed(g, [nid])
+            org.cc_cause_seed(g, [nid], [2.0 * float(nd.threshold)])
         g.stimulate(nid, 2.0 * float(nd.threshold))
     g.step(); g.step(); g.step()
     ema = dict(zip([n for n in ("seed", "bgx", "t1", "t2")], g.nodes.s2_state()[3]))

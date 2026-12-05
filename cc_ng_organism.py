@@ -4475,7 +4475,8 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 # Declared: caused drive is noted only by the native step, its delivery queue and the native hyperedge pass (on the
 # Python loops nothing is noted, so with the switch on nothing would count); a hyperedge is caused when at least half
 # of its firing members carry the mark; a recall sweep and CES's nudges are not seeded yet; a caused prediction's
-# pre-charge does not count; the mark is not saved, so a restart starts with none.
+# pre-charge does not count; the mark is not saved, so a restart starts with none; a recognition that is rolled back
+# (the concept journal) leaves its mark and its ledger note in place for the mark's window.
 _CC_CAUSE_WARNED = [False]
 
 
@@ -4495,10 +4496,24 @@ def cc_cause_mark(graph, params=None):
     hes = getattr(graph, "hyperedges", None)
     key = (id(store), id(hes), id(getattr(graph, "nodes", None)), bool(p["on"]), int(p["depth"]), int(p["window"]))
     st = graph.__dict__.get("_cc_cause_state")
-    if st is not None and st[0] == key:
-        return st[1]
     fn = getattr(store, "set_cause_mark", None)
     lfn = getattr(getattr(graph, "nodes", None), "set_cause_ledger", None)
+    if st is not None and st[0] == key:
+        mark = st[1]
+        if mark is not None:
+            # [2026-12-05 review, Grok 4.7, blocker] Graph.restore clears the SAME store objects: the node store's
+            # ledger switch goes back to off while the synapse store keeps its mark, so the key alone is not proof.
+            # Ask the stores, and put back what is missing (the reloaded ledger is the checkpoint's own: no reset).
+            nodes_ = getattr(graph, "nodes", None)
+            if not getattr(nodes_, "cause_ledger_on", lambda: True)():
+                lfn(True)
+                logger.info("regulation follows cause: the node store's ledger was off (a restore): switched on again")
+            if not getattr(store, "cause_mark_on", lambda: True)():
+                fn(mark)
+                hfn = getattr(hes, "set_cause_mark", None)
+                if hfn is not None:
+                    hfn(mark)
+        return mark
     mark = None
     if p["on"]:
         if fn is None or lfn is None:
@@ -4531,23 +4546,32 @@ def cc_cause_mark(graph, params=None):
         if hfn is not None:
             hfn()
     if mark is not None:
-        graph.__dict__["_evoked_seed"] = lambda ids, _g=graph: cc_cause_seed(_g, ids)
+        graph.__dict__["_evoked_seed"] = lambda ids, currents=None, _g=graph: cc_cause_seed(_g, ids, currents)
     else:
         graph.__dict__.pop("_evoked_seed", None)
     graph.__dict__["_cc_cause_state"] = (key, mark)
     return mark
 
 
-def cc_cause_seed(graph, ids) -> int:
-    """The mind stimulated these nodes on purpose at this step: mark them as a cause. Returns how many were marked
+def cc_cause_seed(graph, ids, currents=None) -> int:
+    """The mind stimulates these nodes on purpose at this step: mark them as a cause and note the stimulation in the
+    regulator's ledger. `currents` (one per id) = what each is about to be given; an id with a current of 0 or less
+    is left out (nothing stimulates it), and the ledger gets current x excitability, so a stimulus too small to be
+    an input event is not counted as one (review 2026-12-05). None = unknown amounts. Returns how many were marked
     (0 when off)."""
     try:      # [2026-12-04 review] setting the mark up is inside the guard too
         mark = cc_cause_mark(graph)
         if mark is None:
             return 0
-        ids = [i for i in ids if i]
+        if currents is not None:
+            pairs = [(i, float(c)) for i, c in zip(ids, currents) if i and float(c) > 0.0]
+            ids, cur = [i for i, _ in pairs], [c for _, c in pairs]
+        else:
+            ids, cur = [i for i in ids if i], None
+        if not ids:
+            return 0
         k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
-        graph.nodes.cause_note(ids)      # a node stimulated on purpose has received caused input
+        graph.nodes.cause_note(ids, cur)     # a node stimulated on purpose has received caused input
         return k
     except Exception as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
         if not _CC_CAUSE_WARNED[0]:
@@ -5006,7 +5030,8 @@ def _cc_concept_reactivate(graph, cid, params, journal):
     if need <= 0.0:
         return
     _cc_concept_journal_add(journal, ("volt", cid, float(cnode.voltage)))
-    cc_cause_seed(graph, [cid])      # [2026-12-04] regulation follows cause: the experience stimulates this on purpose
+    # [2026-12-04] regulation follows cause: the experience stimulates this on purpose, by this much
+    cc_cause_seed(graph, [cid], [params["reactivate"] * need])
     graph.stimulate(cid, params["reactivate"] * need)
 
 
