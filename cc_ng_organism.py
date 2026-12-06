@@ -133,6 +133,14 @@
 #       (review, Grok 4.7: NodeRegistrar.register rows share the node's live dict even with CC_NG_VDB_META_SLIM on).
 # Why:  the vector DB's capture held the step lock 4.4 s per save on the live daemon; recall waits on that lock.
 # How:  called from cc_enable_native_vdb_scan's call site (the daemon already calls that at load), so no daemon change.
+# [2026-11-27] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1254c) -- CC_RECALL_KEEP_UNINDEXED
+# What: with the switch on, recall asks the harvest to keep a fired node the vector DB has no row for
+#       (_harvest_associations(keep_unindexed_override=True), protected, its own commit). Nothing else changes here:
+#       the final loop already takes each result's text from the node first (resolve_surface_content) and drops a
+#       result with no text. Off (default) = the harvest call is the one it always was.
+# Why:  6,164 of 86,018 nodes have no vector row (windows of long turns, small tree concepts, wants); they fired and
+#       were dropped at the harvest (SEED1126: 44 of 1,177 fired nodes). The vector DB only seeds.
+# How:  _cc_unindexed_kwargs(), merged into the two harvest calls beside _cc_evoked_kwargs().
 # [2026-11-27] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1201) -- CC_RECALL_ONE_EMBED
 # What: cc_recall_prepare ran the embedding model twice on the same query: the harvest embedder's embed_text (which
 #       calls ng_embed.embed_batch and normalises) and ng_embed.embed for the GSG re-score (which normalises it again
@@ -7447,6 +7455,16 @@ def _cc_evoked_kwargs() -> Dict[str, Any]:
     return {"evoked_override": True} if _CC_RECALL_EVOKED else {}
 
 
+_CC_RECALL_KEEP_UNINDEXED = os.environ.get("CC_RECALL_KEEP_UNINDEXED", "0") == "1"
+
+
+def _cc_unindexed_kwargs() -> Dict[str, Any]:
+    """[2026-11-27] #1254c: with CC_RECALL_KEEP_UNINDEXED on, ask the harvest to keep a fired node the vector DB has no
+    row for. Empty when the switch is off, so the harvest call is the one it always was (and an engine checkout without
+    the keyword is never handed it)."""
+    return {"keep_unindexed_override": True} if _CC_RECALL_KEEP_UNINDEXED else {}
+
+
 def _cc_recall_harvest_steps(graph: Any, novelty: float) -> int:
     """The propagation depth the recall harvest actually runs, so the spontaneous sweep
     covers the same window.  Mirrors openclaw_hook._harvest_associations' step choice
@@ -7589,6 +7607,7 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
                 ),
                 **_cc_evoked_kwargs(),
                 **_cue_kw,
+                **_cc_unindexed_kwargs(),
             )
         else:
             # Existing hook recall temporarily overrides the graph's harvest
@@ -7600,7 +7619,7 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
                 cfg["propagation_steps"] = _CC_RECALL_PROP_STEPS
             try:
                 surfaced = [] if harvest_skip else ng._harvest_associations(
-                    query, novelty=novelty, **_cc_evoked_kwargs(), **_cue_kw)
+                    query, novelty=novelty, **_cc_evoked_kwargs(), **_cue_kw, **_cc_unindexed_kwargs())
             finally:
                 cfg["max_surfaced"] = old_max
                 cfg["prime_threshold"] = old_thresh
