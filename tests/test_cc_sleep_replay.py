@@ -7,6 +7,8 @@
 #       arriving stops it between passes; the floor is held while it runs and released after, also on an error; the
 #       Tonic's drive gives way to another thread's replay and to nothing else.
 # Why:  docs superpowers/specs/2026-11-29-sleep-replay-design.md s7 (Josh 2026-12-05: "yes to build the replay half").
+# [2026-12-06] review fixes (Grok 4.7): the commit is the links-only sweep (no hyperedge thresholds), with a fallback; the
+#       floor is renewed before every drive.
 # How:  fakes for the graph and the drive where the sequencing is tested; the real tonic_unified_drive for giving way.
 # -------------------
 """
@@ -46,10 +48,16 @@ class _G:
         self._step_lock = threading.RLock()
         self.timestep = 100
         self.rewards = []
-        self.config = {}
+        self.he_rewards = []
+        self.config = {"learning_rate": 0.03}
+        self.synapses = types.SimpleNamespace(apply_eligibility_reward=self._links_only)
 
-    def inject_reward(self, strength, scope=None):
+    def _links_only(self, strength, lr, scope, **kw):
+        assert lr == 0.03 and self._step_lock._is_owned()
         self.rewards.append((round(strength, 6), frozenset(scope)))
+
+    def inject_reward(self, strength, scope=None):          # the whole reward, hyperedge thresholds included
+        self.he_rewards.append((round(strength, 6), frozenset(scope)))
 
 
 CANDS = [("t1", ["t1::tree::a", "t1::tree::b"], 0, 90, 0.0, 0.8), ("t2", ["t2::tree::x"], 1, 10, 0.3, 0.2)]
@@ -104,6 +112,7 @@ def test_an_episode_runs_forward_spaced_and_is_committed_after_each_pass(rig, mo
     s1 = frozenset({"t1", "t1::tree::a", "t1::tree::b", "c1", "c2"})
     s2 = frozenset({"t2", "t2::tree::x", "c1"})
     assert g.rewards == [(1.0, s1), (1.0, s1), (0.625, s2), (0.625, s2)]     # 0.5 + 0.5 x 0.2 / 0.8
+    assert g.he_rewards == []                                    # the commit is on links only (review 2026-12-06)
     assert res["ran"] and res["episodes"] == 2 and res["passes"] == 4 and res["today"] == 1 and res["stirred"] == 1
     assert res["steps"] == 20 and res["stimulated"] == 2 * 5 + 2 * 3 and res["stopped"] is None
     assert "_cc_replay_floor" not in g.__dict__                 # the floor is given back
@@ -126,11 +135,35 @@ def test_an_error_never_reaches_the_sleep_and_the_floor_is_given_back(rig, monke
     monkeypatch.setenv("CC_NG_SLEEP_REPLAY", "1")
     g = _G(CANDS)
 
-    def boom(strength, scope=None):
+    def boom(strength, lr, scope, **kw):
         raise RuntimeError("x")
-    g.inject_reward = boom
+    g.synapses.apply_eligibility_reward = boom
     res = org.cc_sleep_replay(g, 50)
     assert res["stopped"].startswith("error") and "_cc_replay_floor" not in g.__dict__
+
+
+def test_a_store_without_the_native_sweep_falls_back_to_the_whole_reward(rig, monkeypatch):
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_PASSES", "1")
+    g = _G(CANDS[:1])
+    g.synapses = types.SimpleNamespace()
+    assert org.cc_sleep_replay(g, 50)["stopped"] is None and len(g.he_rewards) == 1 and g.rewards == []
+
+
+def test_the_floor_is_renewed_before_every_drive(rig, monkeypatch):
+    """Review (2026-12-06): one slow step must not outlive the floor."""
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_PASSES", "1")
+    g = _G(CANDS[:1])
+    seen = []
+
+    def drive(graph, ids, currents, steps, stats):
+        seen.append(graph.__dict__["_cc_replay_floor"][0] - time.monotonic())
+        graph.__dict__["_cc_replay_floor"] = (0.0, -1)          # as if the step took longer than the deadline
+        graph.timestep += steps
+    monkeypatch.setattr(tonic_thread, "tonic_unified_drive", drive)
+    org.cc_sleep_replay(g, 50)
+    assert len(seen) == 5 and all(left > 100.0 for left in seen)
 
 
 def test_the_tonic_drive_gives_way_to_another_threads_replay_only():

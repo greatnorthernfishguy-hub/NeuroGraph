@@ -158,6 +158,9 @@ def test_a_restore_that_clears_the_same_stores_is_put_right(fake_mark, monkeypat
     assert org.cc_cause_mark(g) is m and st.calls[-1] is m and g.hyperedges.calls[-1] is m
     n0 = len(g.nodes.ledger)
     assert org.cc_enable_cause(g) is True and len(g.nodes.ledger) == n0      # nothing to put right: nothing called
+    g.hyperedges.calls.append(None)                          # [2026-12-06 review] the hyperedge store cleared alone
+    k0 = len(st.calls)
+    assert org.cc_cause_mark(g) is m and g.hyperedges.calls[-1] is m and len(st.calls) == k0
 
 
 class _TimedNodes(_Nodes):
@@ -165,7 +168,8 @@ class _TimedNodes(_Nodes):
         super().__init__()
         self.lived = []
 
-    def set_lived_time(self, on, step_secs, gap_secs, add_cap):
+    def set_lived_time(self, on, step_secs, gap_secs, add_cap, pass_steps):
+        assert pass_steps == 25.0                                # the engine's scaling interval (review 2026-12-06)
         self.lived.append((on, step_secs, gap_secs, add_cap))
 
     def lived_time_on(self):

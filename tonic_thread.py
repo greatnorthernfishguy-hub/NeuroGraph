@@ -228,7 +228,8 @@ def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], 
     from neuro_foundation import FiredEntry, PropagationResult
     # [2026-12-05] sleep replay (replay design s7.3): while a replay holds the floor ("_cc_replay_floor" on the graph =
     # (monotonic deadline, the replaying thread)), every other caller's drive gives way: nothing is stimulated and no
-    # step is taken. The deadline is renewed by the replay per episode, so a replay that died cannot silence the Tonic.
+    # step is taken. The deadline is renewed by the replay before every drive, so a replay that died cannot silence
+    # the Tonic for more than that deadline.
     _fl = graph.__dict__.get("_cc_replay_floor")
     if _fl is not None and _fl[0] > time.monotonic() and _fl[1] != threading.get_ident():
         if stats is not None:

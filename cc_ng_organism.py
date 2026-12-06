@@ -4539,7 +4539,9 @@ def _cc_lived_time_sync(graph, cause_on: bool) -> bool:
                 logger.error("CC_NG_HOMEO_TIME is on but the node store has no set_lived_time: regulation counts steps")
             return False
         if bool(q()) != want:
-            fn(want, p["step_secs"], p["gap_secs"], p["add_cap"])
+            # [2026-12-06 review] the store needs the engine steps one slow pass stands for (the scaling interval)
+            pass_steps = float((getattr(graph, "config", None) or {}).get("scaling_interval", 25) or 25)
+            fn(want, p["step_secs"], p["gap_secs"], p["add_cap"], pass_steps)
             logger.info("regulation in lived time: %s (one busy-day step = %.2f s, gap cap %.0f s, additive cap x%.1f)",
                         "on" if want else "off", p["step_secs"], p["gap_secs"], p["add_cap"])
         return want
@@ -4573,9 +4575,10 @@ def cc_cause_mark(graph, params=None):
                 logger.info("regulation follows cause: the node store's ledger was off (a restore): switched on again")
             if not getattr(store, "cause_mark_on", lambda: True)():
                 fn(mark)
-                hfn = getattr(hes, "set_cause_mark", None)
-                if hfn is not None:
-                    hfn(mark)
+            # [2026-12-06 review] the hyperedge store is asked for itself: a restore can clear it alone
+            hfn = getattr(hes, "set_cause_mark", None)
+            if hfn is not None and not getattr(hes, "cause_mark_on", lambda: True)():
+                hfn(mark)
         _cc_lived_time_sync(graph, mark is not None)   # [2026-12-05] a restore clears this switch too
         return mark
     mark = None
@@ -4700,6 +4703,21 @@ def _cc_replay_drive(graph, ids, strength: float, drive_fn) -> int:
     return len(nn)
 
 
+def _cc_replay_commit(graph, reward: float, scope) -> None:
+    """The capture: commit the eligibility traces of the links that touch the episode, by `reward`. Links only. The
+    hyperedge-threshold half of Graph.inject_reward is left out on purpose (review 2026-12-06): it lowers the threshold
+    of every refractory hyperedge that touches the scope by lr x strength per call, and a hyperedge shared by a
+    night's episodes could be driven to its floor by eighty commits. Graph.inject_reward itself is unchanged; a
+    store without the native sweep falls back to it."""
+    fn = getattr(graph.synapses, "apply_eligibility_reward", None)
+    if fn is None:
+        graph.inject_reward(reward, scope=scope)
+        return
+    with graph._step_lock:
+        floor = {"symmetric_floor": True} if getattr(graph, "_stab_s13_floor", lambda: False)() else {}
+        fn(reward, graph.config["learning_rate"], scope, **floor)
+
+
 def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict:
     """The replay half of a sleep. `since_ts` = the engine step at the last completed replay (turns created after it
     are "today's"). `should_stop()` true (a turn arrived) ends it at once, between two passes. Returns counts; never
@@ -4728,6 +4746,9 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
         top = max(float(c[5]) for c in cands) or 1.0          # the night's most surprising episode sets the scale
         ts0 = int(graph.timestep)
         me = threading.get_ident()
+
+        def floor():   # [2026-12-06 review] renewed before every drive and commit: one slow step cannot outlive it
+            graph.__dict__["_cc_replay_floor"] = (time.monotonic() + 120.0, me)
         for forest, trees, tier, _created, _called, surprise in cands:
             trees = list(trees)
             concepts = _cc_replay_concepts(graph, trees)
@@ -4741,12 +4762,14 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
                 if time.monotonic() - t0 > float(p["max_secs"]):
                     res["stopped"] = "time limit"
                     break
-                graph.__dict__["_cc_replay_floor"] = (time.monotonic() + 60.0, me)   # renewed per pass
                 for ids in ([forest], trees, concepts):                              # forward: the stored order
                     if ids:
+                        floor()
                         res["stimulated"] += _cc_replay_drive(graph, ids, float(p["strength"]), drive_fn)
-                graph.inject_reward(reward, scope=scope)        # the commit: tag (the traces just written) and capture
+                floor()
+                _cc_replay_commit(graph, reward, scope)         # the commit: tag (the traces just written) and capture
                 for _g in range(int(p["gap"])):                 # past the refractory gap before the next pass
+                    floor()
                     drive_fn(graph, [], [], 1, None)
                 done += 1
             res["passes"] += done

@@ -1,3 +1,5 @@
+# [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a tick during a sleep replay generates nothing: no token counted, no
+#   ouroboros cycle on dropped activations (replay design s7.3; review Grok 4.7 2026-12-06). Absent floor = unchanged.
 # [2026-10-05] Claude (lane rust-hotpaths-onto-s4) — _extract_graph_features_for_model reads native column copies (overnight d0e3a40 rebased onto trial s4), per-SynapseRef fallback kept / why: ~0.2-0.3 s of SynapseRef churn per Tonic tick; review branch
 """
 The Tonic — Latent Token Engine
@@ -972,6 +974,12 @@ class TonicEngine:
             t_prop = time.perf_counter()
             try:
                 if _tonic_unified_on(self._graph):   # [2026-10-21] RD §2: stimulate + real step() (off = below)
+                    # [2026-12-06] a sleep replay holds the floor: the drive would give way, so nothing was generated
+                    # this tick. Not counted as a token, and the ouroboros cycle is not run on activations that were
+                    # dropped (review, Grok 4.7).
+                    _fl = self._graph.__dict__.get("_cc_replay_floor")
+                    if _fl is not None and _fl[0] > time.monotonic() and _fl[1] != threading.get_ident():
+                        return {"fired": 0, "activated": 0, "gave_way": True}
                     result = _tonic_unified_drive(
                         self._graph, node_ids, currents, self._config.propagation_steps,
                         getattr(self._tonic_thread, "_unified_stats", None),
