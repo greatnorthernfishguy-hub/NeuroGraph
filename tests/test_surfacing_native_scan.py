@@ -1,4 +1,8 @@
 # ---- Changelog ----
+# [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; SQ11 P3) -- the rise term (graph.config['surfacing_rise_weight']):
+#   weight 0 / absent is the read exactly as before; with a weight, of two nodes that fired on the same step the one
+#   that rarely fires ranks above the one that fires all the time, and each score rises by weight x 1 / (1 + rate / r0);
+#   a wheel without the term logs once and ranks as before. Skipped when the installed wheel has no rise term.
 # [2026-11-23] DudeMan CC (Claude Fable 5.2, laptop; SQ11, punch #1250) -- the surfacing queue read from the spike stamps
 #   (graph.config['surfacing_native_scan']; ng_tract.surfacing_scan).
 # What: against the EXISTING pushed queue (SurfacingMonitor.after_step called after every step, as on_message did):
@@ -171,3 +175,58 @@ def test_the_monitors_own_floor_admits_and_the_graphs_floor_drops():
     _run(g, 0, 6, mon)
     g.config[KEY] = True
     assert mon.get_surfaced(ALL) == []
+
+
+# ---------------------------------------------------------------- [2026-11-29] the rise term
+_HAS_RISE = "w_r" in (getattr(getattr(NF.ng_tract, "surfacing_scan", None), "__text_signature__", "") or "")
+
+
+@pytest.mark.skipif(not _HAS_RISE, reason="installed ng_tract has no rise term")
+def test_the_rise_term_is_off_without_a_weight_and_ranks_the_unusual_firing_first():
+    g = _graph(0)
+    mon = SurfacingMonitor(g, _Vdb(), _cfg())
+    last = _run(g, 0, 9, mon)
+    g.config[KEY] = True
+    fired = sorted(n for n in last.fired_node_ids if g.nodes.get(n) is not None)
+    assert len(fired) >= 3
+    before = mon.get_surfaced(ALL)
+    g.config["surfacing_rise_weight"] = 0.0
+    assert mon.get_surfaced(ALL) == before                          # weight 0: the read as before
+    rare, usual = fired[0], fired[1]
+    for n in fired:
+        g.nodes[n].firing_rate_ema = 0.05
+    g.nodes[rare].firing_rate_ema = 0.0
+    g.nodes[usual].firing_rate_ema = 0.5
+    base = {r["node_id"]: r["score"] for r in mon.get_surfaced(ALL)}
+    g.config["surfacing_rise_weight"] = 1.0
+    g.config["surfacing_rise_r0"] = 0.02
+    rows = mon.get_surfaced(ALL)
+    got = {r["node_id"]: r["score"] for r in rows}
+    order = [r["node_id"] for r in rows]
+    assert got[rare] == pytest.approx(base[rare] + 1.0, abs=1e-3)
+    assert got[usual] == pytest.approx(base[usual] + 1.0 / (1.0 + 0.5 / 0.02), abs=1e-3)
+    assert order.index(rare) < order.index(usual)
+    assert order[0] == rare or got[order[0]] >= got[rare]           # nothing unusual-and-strong is hidden below it
+    g.config.pop("surfacing_rise_weight")
+    assert {r["node_id"]: r["score"] for r in mon.get_surfaced(ALL)} == base
+
+
+def test_a_wheel_without_the_rise_term_logs_once_and_ranks_as_before(monkeypatch, caplog):
+    import logging
+    g = _graph(1)
+    mon = SurfacingMonitor(g, _Vdb(), _cfg())
+    _run(g, 1, 6, mon)
+    g.config[KEY] = True
+    before = mon.get_surfaced(ALL)
+    real = NF.ng_tract.surfacing_scan
+
+    def old_wheel(*a, **k):
+        if k:
+            raise TypeError("surfacing_scan() got an unexpected keyword argument 'w_r'")
+        return real(*a)
+    monkeypatch.setattr(NF.ng_tract, "surfacing_scan", old_wheel)
+    g.config["surfacing_rise_weight"] = 2.0
+    with caplog.at_level(logging.ERROR):
+        assert mon.get_surfaced(ALL) == before
+        assert mon.get_surfaced(ALL) == before
+    assert sum("no rise term" in r.getMessage() for r in caplog.records) == 1
