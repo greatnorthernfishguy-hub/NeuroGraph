@@ -4538,12 +4538,17 @@ def _cc_lived_time_sync(graph, cause_on: bool) -> bool:
                 _CC_CAUSE_WARNED[1] = True
                 logger.error("CC_NG_HOMEO_TIME is on but the node store has no set_lived_time: regulation counts steps")
             return False
+        # [2026-12-06 review] the store needs the engine steps one slow pass stands for (the scaling interval), and
+        # follows it if it changes later, without restarting the clock
+        pass_steps = float((getattr(graph, "config", None) or {}).get("scaling_interval", 25) or 25)
         if bool(q()) != want:
-            # [2026-12-06 review] the store needs the engine steps one slow pass stands for (the scaling interval)
-            pass_steps = float((getattr(graph, "config", None) or {}).get("scaling_interval", 25) or 25)
             fn(want, p["step_secs"], p["gap_secs"], p["add_cap"], pass_steps)
             logger.info("regulation in lived time: %s (one busy-day step = %.2f s, gap cap %.0f s, additive cap x%.1f)",
                         "on" if want else "off", p["step_secs"], p["gap_secs"], p["add_cap"])
+        elif want:
+            cur, setp = getattr(nodes, "lived_pass_steps", None), getattr(nodes, "lived_pass_steps_set", None)
+            if cur is not None and setp is not None and float(cur()) != pass_steps:
+                setp(pass_steps)
         return want
     except Exception as exc:  # noqa: BLE001
         if not _CC_CAUSE_WARNED[1]:
@@ -5129,7 +5134,7 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         if params.get("match_exempt"):
             # the deposit of an exact repeat has just re-stamped this tree's damping (_cc_deposit_memory_node); its concept exists, so
             # the exemption applies again (Grok review 2026-11-30: without this a repeated matched tree was damped anew)
-            _cc_concept_lift_damping(graph, tree_id, node, journal)
+            _cc_concept_lift_damping(graph, tree_id, node, journal, params)   # [2026-12-06 review] the start state holds on a repeat too
         _cc_concept_reactivate(graph, cid, params, journal)
         if int(params.get("also", 0) or 0) > 0:   # TRIAL: the same idea again reaches its other concepts too
             for c2 in list(node.metadata.get("_cc_concept_also") or []):

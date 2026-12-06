@@ -736,6 +736,20 @@ def test_a_matched_phrase_starts_at_the_set_state_and_the_journal_undoes_it(monk
     assert cc_ng_organism._cc_concept_undo(g, vdb, journal) is True and _damped(g, t1) == was
 
 
+def test_the_start_state_holds_when_the_same_text_is_deposited_again(monkeypatch, concepts_on):
+    """Review (Grok 4.7, 2026-12-06): a repeat re-stamps the node and lifts the damping again; the start must be set again."""
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH_EXEMPT", "1")
+    monkeypatch.setenv("CC_NG_CONCEPT_START_THR", "0.25")
+    monkeypatch.setenv("CC_NG_CONCEPT_START_EXC", "1.5")
+    _fake_embedder(monkeypatch, {"proto hits lenia": ["lenia"], "back to lenia later": ["lenia2"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "proto hits lenia") and _turn(g, vdb, st, "back to lenia later")
+    matched = g.nodes[_tree("back to lenia later", "lenia2")]
+    assert float(matched.threshold) == 0.25
+    assert _turn(g, vdb, st, "back to lenia later")
+    assert float(matched.threshold) == 0.25 and float(matched.intrinsic_excitability) == 1.5
+
+
 def test_one_of_the_two_start_settings_alone_sets_only_that_one(monkeypatch, concepts_on):
     monkeypatch.setenv("CC_NG_CONCEPT_MATCH_EXEMPT", "1")
     monkeypatch.setenv("CC_NG_CONCEPT_START_EXC", "1.5")

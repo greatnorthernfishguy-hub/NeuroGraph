@@ -175,6 +175,12 @@ class _TimedNodes(_Nodes):
     def lived_time_on(self):
         return bool(self.lived and self.lived[-1][0])
 
+    def lived_pass_steps(self):
+        return getattr(self, "pass_steps", 25.0)
+
+    def lived_pass_steps_set(self, v):
+        self.pass_steps = v
+
 
 def test_lived_time_rides_on_the_cause_mark_and_survives_a_restore(fake_mark, monkeypatch):
     """[2026-12-05] regulation in lived time (Josh: "Lived time", "I'm good with busy day")."""
@@ -189,6 +195,11 @@ def test_lived_time_rides_on_the_cause_mark_and_survives_a_restore(fake_mark, mo
     assert org.cc_cause_mark(g) is m and len(g.nodes.lived) == 1          # set once
     g.nodes.lived.append((False, 0, 0, 0))                                # what a restore's clear does to the switch
     assert org.cc_cause_mark(g) is m and g.nodes.lived[-1] == (True, 2.5, 1200.0, 8.0)
+    g.config = {"scaling_interval": 40}                                   # [2026-12-06 review] the interval changed later
+    n_set = len(g.nodes.lived)
+    assert org.cc_cause_mark(g) is m and g.nodes.pass_steps == 40.0 and len(g.nodes.lived) == n_set   # followed, the clock untouched
+    g.config = {}
+    g.nodes.pass_steps = 25.0
     monkeypatch.delenv("CC_NG_HOMEO_TIME")
     assert org.cc_cause_mark(g) is m and g.nodes.lived[-1][0] is False    # the setting is followed
     monkeypatch.setenv("CC_NG_HOMEO_TIME", "1")

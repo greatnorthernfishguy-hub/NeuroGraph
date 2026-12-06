@@ -973,13 +973,13 @@ class TonicEngine:
         with self._graph_busy():
             t_prop = time.perf_counter()
             try:
+                # [2026-12-06] a sleep replay holds the floor: nothing is driven or generated this tick, whichever way
+                # the Tonic drives (review, Grok 4.7: both arms). Not counted as a token; the ouroboros cycle is not
+                # run on activations that were dropped.
+                _fl = self._graph.__dict__.get("_cc_replay_floor")
+                if _fl is not None and _fl[0] > time.monotonic() and _fl[1] != threading.get_ident():
+                    return {"fired": 0, "activated": 0, "gave_way": True}
                 if _tonic_unified_on(self._graph):   # [2026-10-21] RD §2: stimulate + real step() (off = below)
-                    # [2026-12-06] a sleep replay holds the floor: the drive would give way, so nothing was generated
-                    # this tick. Not counted as a token, and the ouroboros cycle is not run on activations that were
-                    # dropped (review, Grok 4.7).
-                    _fl = self._graph.__dict__.get("_cc_replay_floor")
-                    if _fl is not None and _fl[0] > time.monotonic() and _fl[1] != threading.get_ident():
-                        return {"fired": 0, "activated": 0, "gave_way": True}
                     result = _tonic_unified_drive(
                         self._graph, node_ids, currents, self._config.propagation_steps,
                         getattr(self._tonic_thread, "_unified_stats", None),
