@@ -50,6 +50,16 @@ Usage::
 #         introduced (reuses the engine's canonical RLock, not a second StreamParser lock). Deadlock-
 #         free: self._lock is released before _process_text runs, so _lock→_step_lock never nests;
 #         step()/perception never take self._lock. RLock ⇒ re-entrant-safe.
+# [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop) — #1264: read the hyperedge's real field names
+#   What: _trigger_completions read `he.member_node_ids` and `he.threshold`. No hyperedge has those: the Python
+#         Hyperedge dataclass and the native ng_tract.HyperedgeRef both carry `member_nodes` and
+#         `activation_threshold`. The three member reads and the one threshold read now use the real names.
+#         Nothing else in the file changes.
+#   Why:  with any live hyperedge the old names raised AttributeError after a text's FIRST chunk was nudged; the
+#         exception left _process_text and was logged at DEBUG only. So since 2026-02-22 (12da9d4) only the first
+#         chunk of any fed text ever nudged, completion never ran, and chunks_processed never counted. The test
+#         passed because its MockHyperedge used the same wrong names. Josh 2026-11-29: "Proceed".
+#   How:  two names. Measured on a copy before any live use (design 2026-11-29-designed-surfacing-path-restoration).
 # -------------------
 """
 
@@ -302,19 +312,19 @@ class StreamParser:
 
             # Count active members (voltage > 0)
             active = 0
-            total = len(he.member_node_ids)
+            total = len(he.member_nodes)
             if total == 0:
                 continue
 
-            for mid in he.member_node_ids:
+            for mid in he.member_nodes:
                 m_node = self._graph.nodes.get(mid)
                 if m_node is not None and m_node.voltage > 0:
                     active += 1
 
             activation_level = active / total
-            if activation_level >= he.threshold:
+            if activation_level >= he.activation_threshold:
                 # Pattern completion: pre-charge inactive members
-                for mid in he.member_node_ids:
+                for mid in he.member_nodes:
                     m_node = self._graph.nodes.get(mid)
                     if m_node is not None and m_node.voltage <= 0:
                         member_weight = he.member_weights.get(mid, 1.0)
