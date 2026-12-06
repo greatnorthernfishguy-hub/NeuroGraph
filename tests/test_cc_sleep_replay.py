@@ -198,3 +198,46 @@ def test_the_tonic_drive_gives_way_to_another_threads_replay_only():
     except Exception:
         pass
     assert g.stim == ["b"]
+
+
+def test_end_to_end_on_the_real_stores(monkeypatch):
+    """The built replay on a real native graph: the chooser finds the turn, the drives step the engine, replay counts
+    as caused input, the commit moves the episode's links, and the floor is given back."""
+    import ng_tract
+    from neuro_foundation import Graph
+    if not (hasattr(ng_tract.NodeStore, "replay_candidates") and hasattr(ng_tract.SynapseStore, "set_cause_mark")):
+        pytest.skip("ng_tract without the replay chooser")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_HOMEO_TIME", "CC_NG_SLEEP_REPLAY_EPISODES"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_PASSES", "3")
+    g = Graph(config={"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+                      "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True},
+              native_node_store=True)
+    if not (getattr(g, "_native_nodes", False) and g._prop_native()):
+        pytest.skip("this build does not run the native step")
+    turn, a, b, c = "cc:conv::t1", "cc:conv::t1::tree::alpha", "cc:conv::t1::tree::beta", "cc:concept::x"
+    g.create_node(node_id=turn)
+    for ph in (a, b):
+        g.create_node(node_id=ph, metadata={"_cc_concept_id": c})
+    g.create_node(node_id=c)
+    g.create_node(node_id="cc:conv::other")                       # a turn with no phrases is not an episode
+    links = {}
+    for pre, post, w in ((turn, a, 0.2), (turn, b, 0.2), (a, c, 0.2), (b, c, 0.2), (c, a, 0.15)):
+        links[(pre, post)] = g.create_synapse(pre, post, weight=w, delay=1)
+    assert org.cc_enable_cause(g) is True
+    g.step(); g.step()                                            # the sensor's first observations
+    got = list(g.nodes.replay_candidates(-1, 20, 0.0))
+    assert [x[0] for x in got] == [turn] and list(got[0][1]) == [a, b]
+    before = {k: float(g.synapses.get_weight(getattr(v, "synapse_id", v))) for k, v in links.items()}
+    ts0 = g.timestep
+    res = org.cc_sleep_replay(g, -1)
+    assert res["stopped"] is None and res["ran"] and res["episodes"] == 1 and res["passes"] == 3, res
+    assert res["steps"] == g.timestep - ts0 == 3 * (3 + 2) and res["stimulated"] == 3 * 4
+    assert "_cc_replay_floor" not in g.__dict__
+    ema = dict(zip(list(g.nodes.keys()), g.nodes.s2_state()[3]))
+    assert ema[turn] > 0 and ema[a] > 0 and ema[c] > 0 and ema["cc:conv::other"] == 0.0      # replay is caused input
+    after = {k: float(g.synapses.get_weight(getattr(v, "synapse_id", v))) for k, v in links.items()}
+    assert after[(turn, a)] > before[(turn, a)] and after[(a, c)] > before[(a, c)], (before, after)   # forward links earned weight
+
