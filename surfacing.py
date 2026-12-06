@@ -533,23 +533,35 @@ class SurfacingMonitor:
         # enters the queue only when it traces to a cause (an experience, a concept it reactivated, the Tonic's own
         # thread) within the mark's depth; what the cause stimulated itself (depth 0) stays out. Off / no mark on the
         # graph = the call as before.
+        mark_kw: Dict[str, Any] = {}
+        # [2026-12-06 review, Grok 4.7] the mark is checked for itself (its type, and that this wheel's scan takes it)
+        # and is never dropped by the rise term's fallback below; every way it can be missing is said once, by name.
+        self._mark_in_force = None
         if graph_config.get("surfacing_mark_admit"):
             _st = getattr(self._graph, "__dict__", {}).get("_cc_cause_state")
             _mk = _st[1] if isinstance(_st, tuple) and len(_st) == 2 else None
-            if _mk is not None:
-                rise = dict(rise, mark=_mk)
+            _mcls = getattr(ng_tract, "EvokedMark", None)
+            _why = None
+            if _mk is None:
+                _why = "the graph carries no cause mark (CC_NG_HOMEO_CAUSE off?)"
+            elif _mcls is None or not isinstance(_mk, _mcls):
+                _why = "what the graph carries is not an ng_tract.EvokedMark"
+            elif "mark" not in (getattr(scan, "__text_signature__", None) or ""):
+                _why = "the installed ng_tract's surfacing_scan does not take a mark"
+            if _why is None:
+                mark_kw = {"mark": _mk}
+                self._mark_in_force = _mk
                 if not caps:
                     caps = (2.0, 10.0)
             elif not getattr(self, "_mark_warned", False):
                 self._mark_warned = True
-                logger.error("surfacing_mark_admit is on but the graph carries no cause mark (CC_NG_HOMEO_CAUSE off?): "
-                             "the queue admits every firing as before")
+                logger.error("surfacing_mark_admit is on but %s: the queue admits every firing as before", _why)
         results: List[Dict[str, Any]] = []
         while True:
             try:
                 rows, skipped = scan(nodes, he_arg, int(getattr(self._graph, 'timestep', 0)), float(decay_rate),
                                      float(min_confidence), w_v, w_e, w_h,
-                                     top_n, float(self._cfg.min_confidence), *caps, **rise)
+                                     top_n, float(self._cfg.min_confidence), *caps, **rise, **mark_kw)
             except TypeError:
                 if not rise:
                     raise
@@ -616,6 +628,17 @@ class SurfacingMonitor:
                 logger.error("the self-tuning surfacing queue could not be read (%s): the existing paths are used",
                              type(exc).__name__)
         native = self._native_surfaced(max_items)   # [2026-11-23] key off / not native -> None -> the queue below
+        # [2026-12-06 review, Grok 4.7] with the mark as the queue's admission, the self-tuned reading (what is warm
+        # and has not fired) keeps only nodes the mark holds at depth 1 or more: it never saw the mark, and an empty
+        # evoked reading must not be filled with unmarked nodes.
+        _mk = getattr(self, "_mark_in_force", None)
+        if tuned is not None and native is not None and _mk is not None and tuned:
+            try:
+                _d = _mk.depths(self._graph.nodes, [t["node_id"] for t in tuned], int(getattr(self._graph, "timestep", 0)))
+                tuned = [t for t, d in zip(tuned, _d) if int(d) >= 1]
+            except Exception as exc:  # noqa: BLE001 -- the mark is busy or the read failed: show nothing unmarked
+                logger.debug("surfacing: the mark could not be asked about the tuned reading (%s)", type(exc).__name__)
+                tuned = []
         if tuned is not None:
             # [2026-11-24] two readings of what is on the mind, shown side by side (CES: sources are concatenated,
             # not either/or): what fired lately, ranked by the self-tuned weights, and what is warm and has not
