@@ -230,3 +230,69 @@ def test_a_wheel_without_the_rise_term_logs_once_and_ranks_as_before(monkeypatch
         assert mon.get_surfaced(ALL) == before
         assert mon.get_surfaced(ALL) == before
     assert sum("no rise term" in r.getMessage() for r in caplog.records) == 1
+
+
+# ---- [2026-12-06] the evoked mark as the queue's admission (graph.config['surfacing_mark_admit']) ----
+def _marked_graph(seed, steps=8):
+    import ng_tract
+    g = _graph(seed)
+    g.config["native_propagation_enabled"] = True      # the mark travels with the native propagation, as on the daemon
+    mon = SurfacingMonitor(g, _Vdb(), _cfg())
+    mark = ng_tract.EvokedMark(max_depth=2, min_inputs=1, min_share=0.0, window=20, lookback=3)
+    g.synapses.set_cause_mark(mark)
+    g.__dict__["_cc_cause_state"] = (None, mark)
+    rng = random.Random(seed)
+    ids = sorted(g.nodes.keys())
+    side = H2.Side(g, seed)
+    for i in range(steps):
+        def op(gr, i=i):
+            seeds = rng.sample(ids, 6)
+            mark.seed(gr.nodes, seeds, int(gr.timestep))
+            for nid in seeds:
+                gr.nodes[nid].voltage += 2.0
+            for nid in rng.sample(ids, 6):          # unmarked drive beside it
+                gr.nodes[nid].voltage += 2.0
+            return gr.step()
+        mon.after_step(side(op))
+    return g, mon, mark
+
+
+def test_mark_key_off_or_no_mark_is_the_call_as_before(caplog):
+    g, mon, mark = _marked_graph(0)
+    g.config[KEY] = True
+    before = [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)]
+    assert len(before) >= 5
+    g.__dict__["_cc_cause_state"] = (None, None)          # the key on, but no mark on the graph
+    g.config["surfacing_mark_admit"] = True
+    with caplog.at_level("ERROR"):
+        assert [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)] == before
+        assert [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)] == before
+    assert sum("surfacing_mark_admit is on but the graph carries no cause mark" in r.message for r in caplog.records) == 1
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_with_the_mark_only_evoked_firing_is_in_the_queue_with_its_score_unchanged(seed):
+    g, mon, mark = _marked_graph(seed)
+    g.config[KEY] = True
+    every = {r["node_id"]: r["score"] for r in mon.get_surfaced(ALL)}
+    g.config["surfacing_mark_admit"] = True
+    got = {r["node_id"]: r["score"] for r in mon.get_surfaced(ALL)}
+    depth = {i: d for i, d, _t in mark.marked(g.nodes, int(g.timestep))}
+    assert got and len(got) < len(every)                   # it admits something, and less than everything
+    for nid, sc in got.items():
+        assert depth.get(nid, 0) >= 1, nid                 # evoked, and not what the cause stimulated itself
+        assert every[nid] == sc                            # the score is the one it had
+
+
+def test_with_the_mark_and_nothing_caused_the_queue_is_empty():
+    import ng_tract
+    g = _graph(0)
+    mon = SurfacingMonitor(g, _Vdb(), _cfg())
+    _run(g, 0, 9, mon)
+    mark = ng_tract.EvokedMark(max_depth=2, min_inputs=1, min_share=0.0, window=20, lookback=3)
+    g.synapses.set_cause_mark(mark)
+    g.__dict__["_cc_cause_state"] = (None, mark)
+    g.config[KEY] = True
+    assert len(mon.get_surfaced(ALL)) >= 5
+    g.config["surfacing_mark_admit"] = True
+    assert mon.get_surfaced(ALL) == []

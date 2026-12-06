@@ -144,6 +144,13 @@ Usage::
 #   Why:  Surfaces knowledge the SNN considers relevant based on
 #         activation dynamics — not explicit search, but associative
 #         "remembering".
+# [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the evoked mark as the queue's admission
+# What: _native_surfaced passes mark= (the graph's cause mark, graph.__dict__["_cc_cause_state"]) to
+#       ng_tract.surfacing_scan when graph.config['surfacing_mark_admit'] is on. Absent / off / no mark: the call
+#       exactly as before. The Rust half (surfacing.rs mark / mark_min_depth, 2026-12-02) was built and never called.
+# Why:  12-02 measurement (11-20 design s34): with the mark the queue's top ten went from 0 related to all related.
+#       Josh 2026-12-06: runs with all the ready pieces ON; the queue is what Pith reads.
+# How:  rides the keyword path of the rise term (same TypeError fallback for an older wheel).
 # [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; SQ11 P3, punch #1250) -- the rise term's switch
 # What: _native_surfaced passes w_r / r0 to ng_tract.surfacing_scan when graph.config['surfacing_rise_weight'] > 0
 #       (half point graph.config['surfacing_rise_r0'], default 0.02). Absent / 0: the call exactly as before. A wheel
@@ -522,6 +529,21 @@ class SurfacingMonitor:
             rise = {"w_r": _w_r, "r0": _r0 if _r0 > 0.0 else 0.02}
             if not caps:
                 caps = (2.0, 10.0)   # the formula's own caps, so the keywords follow them
+        # [2026-12-06] SQ11: graph.config['surfacing_mark_admit'] hands the scan the graph's cause mark, so a firing
+        # enters the queue only when it traces to a cause (an experience, a concept it reactivated, the Tonic's own
+        # thread) within the mark's depth; what the cause stimulated itself (depth 0) stays out. Off / no mark on the
+        # graph = the call as before.
+        if graph_config.get("surfacing_mark_admit"):
+            _st = getattr(self._graph, "__dict__", {}).get("_cc_cause_state")
+            _mk = _st[1] if isinstance(_st, tuple) and len(_st) == 2 else None
+            if _mk is not None:
+                rise = dict(rise, mark=_mk)
+                if not caps:
+                    caps = (2.0, 10.0)
+            elif not getattr(self, "_mark_warned", False):
+                self._mark_warned = True
+                logger.error("surfacing_mark_admit is on but the graph carries no cause mark (CC_NG_HOMEO_CAUSE off?): "
+                             "the queue admits every firing as before")
         results: List[Dict[str, Any]] = []
         while True:
             try:
