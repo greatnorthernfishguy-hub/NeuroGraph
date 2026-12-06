@@ -100,7 +100,7 @@ _BOUNDARY_RE = re.compile(
     r'(?<=[.!?])\s+'
     r'|(?<=,)\s+'
     r'|(?<=[;:])\s+'
-    r'|\s+(?:and|but|or|so|yet|because|although|however|therefore)\s+',
+    r'|\s+(?=(?:and|but|or|so|yet|because|although|however|therefore)\s)',   # review 12-02: the word stays, heading the next piece
     re.IGNORECASE,
 )
 
@@ -176,6 +176,8 @@ class StreamParser:
             return
         try:
             pairs = [(str(t), v) for t, v in items if v is not None]
+            if isinstance(exclude, str):    # review 12-02: one id given bare, not a set of its letters
+                exclude = (exclude,)
         except Exception as exc:
             logger.debug("Stream parser feed_items: bad items: %s", exc)
             return
@@ -330,7 +332,9 @@ class StreamParser:
         """[2026-12-01] Pieces cut at sentence and clause boundaries (handoff spec).
 
         A piece shorter than ``clause_min_chars`` is joined to the one after it; a piece longer than
-        ``clause_max_chars`` is cut at word boundaries. No overlap.
+        ``clause_max_chars`` is cut at word boundaries (inside a single longer token, at the limit). No overlap and
+        no word is dropped. Only the text's last piece can be shorter than the minimum, when it does not fit on the
+        piece before it.
         """
         lo = max(1, int(getattr(self._cfg, "clause_min_chars", 12)))
         hi = max(lo, int(getattr(self._cfg, "clause_max_chars", 120)))
@@ -347,11 +351,13 @@ class StreamParser:
             carry = ""
             while len(piece) > hi:
                 cut = piece.rfind(" ", 0, hi + 1)
-                if cut <= 0:
+                if cut < lo:                # no word boundary that leaves a piece of the minimum size: cut at the limit
                     cut = hi
                 out.append(piece[:cut].strip())
                 piece = piece[cut:].strip()
-            if piece:
+            if len(piece) < lo:             # review 12-02: a short remainder is carried into the next piece
+                carry = piece
+            elif piece:
                 out.append(piece)
         if carry:
             if out and len(out[-1]) + 1 + len(carry) <= hi:
