@@ -3,6 +3,14 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a matched phrase's low start as engine code (TRIAL, off)
+# What: CC_NG_CONCEPT_START_THR / CC_NG_CONCEPT_START_EXC (0 = off): in _cc_concept_lift_damping (so only with
+#       CC_NG_CONCEPT_MATCH_EXEMPT, and only for a phrase that matched an existing concept) the phrase is left at this
+#       threshold / excitability, not at the defaults. Journalled with the lift, undone with it.
+# Why:  the copy runs since START1 (12-02) set this from the harness (S16_START_THR 0.25, _EXC 1.5); every result since
+#       depends on it, and it existed nowhere in the engine (stack audit 2026-12-06, go-live plan s3). Josh 12-02: "We
+#       can test it."
+# How:  two settings in cc_concept_params; tests/test_cc_concepts_stage1.py.
 # [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- sleep replay, stage A (TRIAL, CC_NG_SLEEP_REPLAY, off)
 # What: cc_replay_params, cc_sleep_replay (+ _cc_replay_concepts, _cc_replay_drive): the replay half of a sleep, called
 #       by the daemon before the clearing half. Existing engine functions only (tonic_unified_drive, inject_reward);
@@ -4380,6 +4388,7 @@ def cc_bind_reinforce_params(graph=None) -> dict:
 #   CC_NG_CONCEPT_DRIFT             prototype step toward a recognised member, default 0.05
 #   CC_NG_CONCEPT_ETA / _CEILING    soft bound for tree<->concept links, defaults 0.2 / 1.0
 #   CC_NG_CONCEPT_FIRE_TREE         default 0 (off); TRIAL: at encoding the new tree itself is stimulated to this x its threshold (2026-11-30)
+#   CC_NG_CONCEPT_START_THR / _EXC  default 0 (off); TRIAL: the threshold / excitability a matched phrase starts at when the match lifts its damping (2026-12-06)
 #   CC_NG_CONCEPT_MATCH_EXEMPT      default off; a tree that MATCHED an existing concept leaves new-node damping at once (2026-11-30)
 #   CC_NG_CONCEPT_BIRTH_UP / _DOWN  link weights at birth, tree->concept 0.2, concept->tree 0.15 (the bind's forest<->tree)
 #   CC_NG_CONCEPT_REACTIVATE        reactivation of a recognised concept, as a multiple of what brings it from its
@@ -4438,6 +4447,9 @@ def cc_concept_params() -> dict:
         "fire_tree": _cc_env_float("CC_NG_CONCEPT_FIRE_TREE", 0.0, 0.0, 5.0),
         "also": _cc_env_int("CC_NG_CONCEPT_ALSO", 0, 0, 8),
         "share": _cc_env_float("CC_NG_CONCEPT_SHARE", 0.0, 0.0, 1000.0),
+        # [2026-12-06] the state a matched phrase starts at when the match lifts its damping (0 = off: the defaults)
+        "start_thr": _cc_env_float("CC_NG_CONCEPT_START_THR", 0.0, 0.0, 5.0),
+        "start_exc": _cc_env_float("CC_NG_CONCEPT_START_EXC", 0.0, 0.0, 5.0),
         "backlog": _cc_env_int("CC_NG_CONCEPT_BACKLOG_PER_SLEEP", 200, 0, 100000),
         "batch": _cc_env_int("CC_NG_CONCEPT_BACKLOG_BATCH", 10, 1, 1000),
     }
@@ -5151,7 +5163,7 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         _cc_concept_detach_row_meta(graph, vector_db, tree_id, node, journal)
         _cc_concept_set_meta(node, tree_id, "_cc_concept_id", cid, journal)
     if outcome == "matched" and params.get("match_exempt"):
-        _cc_concept_lift_damping(graph, tree_id, node, journal)
+        _cc_concept_lift_damping(graph, tree_id, node, journal, params)
     if outcome != "repaired":
         _cc_concept_reactivate(graph, cid, params, journal)
     if outcome == "matched" and int(params.get("also", 0) or 0) > 0:
@@ -5162,7 +5174,7 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
     return outcome
 
 
-def _cc_concept_lift_damping(graph, tree_id, node, journal) -> bool:
+def _cc_concept_lift_damping(graph, tree_id, node, journal, params=None) -> bool:
     """A tree that matched an existing concept leaves new-node damping now (Josh 2026-11-30: "exemption seems the
     smarter choice"): the match is the confirmation the damping waits for, and a damped tree cannot answer the concept
     that just recognised it. Does exactly what cc_update_probation does when the count reaches 0, at the moment of the
@@ -5176,6 +5188,15 @@ def _cc_concept_lift_damping(graph, tree_id, node, journal) -> bool:
     _cc_concept_journal_add(journal, ("damp", tree_id, float(node.threshold), float(node.intrinsic_excitability)))
     node.intrinsic_excitability = 1.0
     node.threshold = graph.config.get("default_threshold", 1.0)
+    # [2026-12-06] CC_NG_CONCEPT_START_THR / _START_EXC (TRIAL, 0 = off): a matched phrase starts at this state, not
+    # at the defaults. Until now only the copy harness did this (S16_START, runs START1 to SLEEPR1). Under regulation
+    # follows cause nothing else lowers an uncalled phrase, and a birth-weight concept link cannot fire one at 0.85.
+    # Josh 2026-12-02 on the start: "We can test it." The journal entry above holds the state before, so undo is whole.
+    if params is not None:
+        if float(params.get("start_thr") or 0.0) > 0.0:
+            node.threshold = float(params["start_thr"])
+        if float(params.get("start_exc") or 0.0) > 0.0:
+            node.intrinsic_excitability = float(params["start_exc"])
     _cc_concept_set_meta(node, tree_id, "probation_remaining", 0, journal)
     _cc_concept_set_meta(node, tree_id, "_cc_damping_lifted_by_match", True, journal)
     if not _CC_CONV_PROBATION_REQUIRE_SPIKE or _cc_has_ever_fired(node):

@@ -47,7 +47,7 @@ def test_params_defaults():
     p = cc_ng_organism.cc_concept_params()
     assert p == {"match": 0.60, "drift": 0.05, "eta": 0.2, "ceiling": 1.0, "birth_up": 0.2, "birth_down": 0.15,
                  "reactivate": 1.1, "backlog": 200, "batch": 10, "match_exempt": False,
-                 "fire_tree": 0.0, "also": 0, "share": 0.0}
+                 "fire_tree": 0.0, "also": 0, "share": 0.0, "start_thr": 0.0, "start_exc": 0.0}
     assert isinstance(p["backlog"], int) and isinstance(p["batch"], int)
 
 
@@ -715,6 +715,35 @@ def test_match_exempt_is_undone_with_the_journal(monkeypatch, concepts_on):
     assert cc_ng_organism._cc_concept_lift_damping(g, t1, node, journal) is False     # nothing left to lift
     assert cc_ng_organism._cc_concept_undo(g, vdb, journal) is True
     assert _damped(g, t1) == was and dict(node.metadata) == meta_was
+
+
+# ---- [2026-12-06] CC_NG_CONCEPT_START_THR / _EXC (trial): the state a matched phrase starts at ----
+def test_a_matched_phrase_starts_at_the_set_state_and_the_journal_undoes_it(monkeypatch, concepts_on):
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH_EXEMPT", "1")
+    monkeypatch.setenv("CC_NG_CONCEPT_START_THR", "0.25")
+    monkeypatch.setenv("CC_NG_CONCEPT_START_EXC", "1.5")
+    _fake_embedder(monkeypatch, {"proto hits lenia": ["lenia"], "back to lenia later": ["lenia2"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "proto hits lenia") and _turn(g, vdb, st, "back to lenia later")
+    t1, t2 = _tree("proto hits lenia", "lenia"), _tree("back to lenia later", "lenia2")
+    founder, matched = g.nodes[t1], g.nodes[t2]
+    assert float(matched.threshold) == 0.25 and float(matched.intrinsic_excitability) == 1.5
+    assert matched.metadata["_cc_damping_lifted_by_match"] is True
+    assert float(founder.threshold) != 0.25 and float(founder.intrinsic_excitability) < 1.0   # it founded a concept: untouched
+    was, journal = _damped(g, t1), []
+    assert cc_ng_organism._cc_concept_lift_damping(g, t1, founder, journal, cc_ng_organism.cc_concept_params()) is True
+    assert float(founder.threshold) == 0.25 and float(founder.intrinsic_excitability) == 1.5
+    assert cc_ng_organism._cc_concept_undo(g, vdb, journal) is True and _damped(g, t1) == was
+
+
+def test_one_of_the_two_start_settings_alone_sets_only_that_one(monkeypatch, concepts_on):
+    monkeypatch.setenv("CC_NG_CONCEPT_MATCH_EXEMPT", "1")
+    monkeypatch.setenv("CC_NG_CONCEPT_START_EXC", "1.5")
+    _fake_embedder(monkeypatch, {"proto hits lenia": ["lenia"], "back to lenia later": ["lenia2"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "proto hits lenia") and _turn(g, vdb, st, "back to lenia later")
+    matched = g.nodes[_tree("back to lenia later", "lenia2")]
+    assert float(matched.threshold) == g.config.get("default_threshold", 1.0) and float(matched.intrinsic_excitability) == 1.5
 
 
 # ---- [2026-11-30] CC_NG_CONCEPT_FIRE_TREE (trial): at encoding the new tree is stimulated to its own threshold ----
