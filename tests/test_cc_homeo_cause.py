@@ -8,6 +8,8 @@
 #       real stores leaves background drive out of the regulator's input and keeps voltages as they were.
 # Why:  Josh 2026-12-04: regulation follows cause "Yes"; the Tonic's thread counts "Yes".
 # How:  fakes for the store and the mark where only the wiring is tested; real Graph + ng_tract where the effect is.
+# [2026-12-05] + regulation in lived time: the switch rides on the cause mark, is applied once, is put back after a
+#       restore, follows its setting, and a node store without it logs once.
 # -------------------
 """
 import os
@@ -78,9 +80,10 @@ class _G:
 @pytest.fixture
 def fake_mark(monkeypatch):
     monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_Mark))
-    for k in ("CC_NG_HOMEO_CAUSE", "CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_HOMEO_CAUSE_RESET"):
+    for k in ("CC_NG_HOMEO_CAUSE", "CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_HOMEO_CAUSE_RESET",
+              "CC_NG_HOMEO_TIME", "CC_NG_HOMEO_TIME_STEP_SECS", "CC_NG_HOMEO_TIME_GAP_SECS", "CC_NG_HOMEO_TIME_ADD_CAP"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False])
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False, False])
 
 
 def test_off_by_default_nothing_is_called(fake_mark):
@@ -155,6 +158,48 @@ def test_a_restore_that_clears_the_same_stores_is_put_right(fake_mark, monkeypat
     assert org.cc_cause_mark(g) is m and st.calls[-1] is m and g.hyperedges.calls[-1] is m
     n0 = len(g.nodes.ledger)
     assert org.cc_enable_cause(g) is True and len(g.nodes.ledger) == n0      # nothing to put right: nothing called
+
+
+class _TimedNodes(_Nodes):
+    def __init__(self):
+        super().__init__()
+        self.lived = []
+
+    def set_lived_time(self, on, step_secs, gap_secs, add_cap):
+        self.lived.append((on, step_secs, gap_secs, add_cap))
+
+    def lived_time_on(self):
+        return bool(self.lived and self.lived[-1][0])
+
+
+def test_lived_time_rides_on_the_cause_mark_and_survives_a_restore(fake_mark, monkeypatch):
+    """[2026-12-05] regulation in lived time (Josh: "Lived time", "I'm good with busy day")."""
+    assert org.cc_lived_time_params() == {"on": False, "step_secs": 3.0, "gap_secs": 1200.0, "add_cap": 8.0}
+    monkeypatch.setenv("CC_NG_HOMEO_TIME", "1")
+    g = _G(_Store()); g.nodes = _TimedNodes()
+    assert org.cc_cause_mark(g) is None and g.nodes.lived == []          # without the cause switch it is not applied
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_HOMEO_TIME_STEP_SECS", "2.5")
+    m = org.cc_cause_mark(g)
+    assert m is not None and g.nodes.lived == [(True, 2.5, 1200.0, 8.0)]
+    assert org.cc_cause_mark(g) is m and len(g.nodes.lived) == 1          # set once
+    g.nodes.lived.append((False, 0, 0, 0))                                # what a restore's clear does to the switch
+    assert org.cc_cause_mark(g) is m and g.nodes.lived[-1] == (True, 2.5, 1200.0, 8.0)
+    monkeypatch.delenv("CC_NG_HOMEO_TIME")
+    assert org.cc_cause_mark(g) is m and g.nodes.lived[-1][0] is False    # the setting is followed
+    monkeypatch.setenv("CC_NG_HOMEO_TIME", "1")
+    monkeypatch.delenv("CC_NG_HOMEO_CAUSE")
+    org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert g.nodes.lived[-1][0] is False                                  # the mark went: lived time goes with it
+
+
+def test_a_node_store_without_lived_time_logs_once_and_regulation_is_unchanged(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_HOMEO_TIME", "1")
+    g = _G(_Store())
+    with caplog.at_level("ERROR"):
+        assert org.cc_cause_mark(g) is not None and org.cc_cause_mark(g) is not None
+    assert sum("CC_NG_HOMEO_TIME" in r.getMessage() for r in caplog.records) == 1
 
 
 def test_the_ledger_reset_runs_once_and_only_when_asked(fake_mark, monkeypatch):

@@ -1,0 +1,167 @@
+"""Sleep replay, stage A (TRIAL, CC_NG_SLEEP_REPLAY): the engine side.
+
+# ---- Changelog ----
+# [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- CREATE
+# What: off by default; it does not run without the cause mark or without the store's chooser; an episode is driven
+#       forward (turn, phrases, concepts), spaced, with a commit scoped to it after each pass, sized by surprise; a turn
+#       arriving stops it between passes; the floor is held while it runs and released after, also on an error; the
+#       Tonic's drive gives way to another thread's replay and to nothing else.
+# Why:  docs superpowers/specs/2026-11-29-sleep-replay-design.md s7 (Josh 2026-12-05: "yes to build the replay half").
+# How:  fakes for the graph and the drive where the sequencing is tested; the real tonic_unified_drive for giving way.
+# -------------------
+"""
+import threading
+import time
+import types
+
+import pytest
+
+import cc_ng_organism as org
+import tonic_thread
+
+
+class _Node:
+    def __init__(self, concept=None, also=()):
+        self.threshold, self.voltage, self.intrinsic_excitability = 1.0, 0.2, 2.0
+        self.metadata = {"_cc_concept_id": concept, "_cc_concept_also": list(also)} if concept else {}
+
+
+class _Nodes(dict):
+    def __init__(self, cands):
+        super().__init__()
+        self.cands = cands
+        self.asked = []
+
+    def replay_candidates(self, since, k, stir):
+        self.asked.append((since, k, stir))
+        return self.cands[:k]
+
+
+class _G:
+    def __init__(self, cands):
+        self.nodes = _Nodes(cands)
+        for i, c in (("t1", None), ("t1::tree::a", "c1"), ("t1::tree::b", "c2"), ("t2", None), ("t2::tree::x", "c1"),
+                     ("c1", None), ("c2", None)):
+            self.nodes[i] = _Node(c)
+        self._step_lock = threading.RLock()
+        self.timestep = 100
+        self.rewards = []
+        self.config = {}
+
+    def inject_reward(self, strength, scope=None):
+        self.rewards.append((round(strength, 6), frozenset(scope)))
+
+
+CANDS = [("t1", ["t1::tree::a", "t1::tree::b"], 0, 90, 0.0, 0.8), ("t2", ["t2::tree::x"], 1, 10, 0.3, 0.2)]
+
+
+@pytest.fixture
+def rig(monkeypatch):
+    for k in ("CC_NG_SLEEP_REPLAY", "CC_NG_SLEEP_REPLAY_EPISODES", "CC_NG_SLEEP_REPLAY_PASSES", "CC_NG_SLEEP_REPLAY_GAP",
+              "CC_NG_SLEEP_REPLAY_GAIN", "CC_NG_SLEEP_REPLAY_STRENGTH", "CC_NG_SLEEP_REPLAY_MAX_SECS",
+              "CC_NG_NODE_HOMEO_INPUT_RATE_MIN"):
+        monkeypatch.delenv(k, raising=False)
+    drives = []
+
+    def drive(graph, ids, currents, steps, stats):
+        drives.append((list(ids), [round(c, 6) for c in currents], graph.__dict__.get("_cc_replay_floor") is not None))
+        graph.timestep += steps
+    monkeypatch.setattr(tonic_thread, "tonic_unified_drive", drive)
+    monkeypatch.setattr(org, "cc_cause_mark", lambda g, params=None: object())
+    return drives
+
+
+def test_off_by_default_and_the_settings(rig):
+    assert org.cc_replay_params() == {"on": False, "episodes": 20, "passes": 4, "gap": 2, "gain": 1.0, "strength": 1.1,
+                                      "stir": 0.0005, "max_secs": 900.0}
+    g = _G(CANDS)
+    assert org.cc_sleep_replay(g, 50)["stopped"] == "off" and rig == [] and g.nodes.asked == []
+
+
+def test_it_does_not_run_without_the_cause_mark_or_the_chooser(rig, monkeypatch):
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY", "1")
+    g = _G(CANDS)
+    monkeypatch.setattr(org, "cc_cause_mark", lambda g_, params=None: None)
+    assert org.cc_sleep_replay(g, 50)["stopped"] == "regulation follows cause is off" and rig == []
+    monkeypatch.setattr(org, "cc_cause_mark", lambda g_, params=None: object())
+    g.nodes = {}
+    assert org.cc_sleep_replay(g, 50)["stopped"] == "the node store has no replay_candidates" and rig == []
+    g = _G([])
+    assert org.cc_sleep_replay(g, 50)["stopped"] == "nothing to replay" and g.rewards == []
+
+
+def test_an_episode_runs_forward_spaced_and_is_committed_after_each_pass(rig, monkeypatch):
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_PASSES", "2")
+    monkeypatch.setenv("CC_NG_NODE_HOMEO_INPUT_RATE_MIN", "0.00005")
+    g = _G(CANDS)
+    res = org.cc_sleep_replay(g, 50)
+    assert g.nodes.asked == [(50, 20, 0.00005)]
+    one = [(["t1"], [0.44], True), (["t1::tree::a", "t1::tree::b"], [0.44, 0.44], True), (["c1", "c2"], [0.44, 0.44], True),
+           ([], [], True), ([], [], True)]                       # 1.1 x (1.0 - 0.2) / 2.0, then two empty steps
+    assert rig[:10] == one + one
+    assert [d[0] for d in rig[10:15]] == [["t2"], ["t2::tree::x"], ["c1"], [], []]
+    s1 = frozenset({"t1", "t1::tree::a", "t1::tree::b", "c1", "c2"})
+    s2 = frozenset({"t2", "t2::tree::x", "c1"})
+    assert g.rewards == [(1.0, s1), (1.0, s1), (0.625, s2), (0.625, s2)]     # 0.5 + 0.5 x 0.2 / 0.8
+    assert res["ran"] and res["episodes"] == 2 and res["passes"] == 4 and res["today"] == 1 and res["stirred"] == 1
+    assert res["steps"] == 20 and res["stimulated"] == 2 * 5 + 2 * 3 and res["stopped"] is None
+    assert "_cc_replay_floor" not in g.__dict__                 # the floor is given back
+
+
+def test_a_turn_arriving_stops_it_between_passes(rig, monkeypatch):
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY", "1")
+    g = _G(CANDS)
+    calls = []
+
+    def stop():
+        calls.append(1)
+        return len(calls) > 2
+    res = org.cc_sleep_replay(g, 50, should_stop=stop)
+    assert res["stopped"] == "a turn arrived" and res["passes"] == 2 and res["episodes"] == 1 and len(g.rewards) == 2
+    assert "_cc_replay_floor" not in g.__dict__
+
+
+def test_an_error_never_reaches_the_sleep_and_the_floor_is_given_back(rig, monkeypatch):
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY", "1")
+    g = _G(CANDS)
+
+    def boom(strength, scope=None):
+        raise RuntimeError("x")
+    g.inject_reward = boom
+    res = org.cc_sleep_replay(g, 50)
+    assert res["stopped"].startswith("error") and "_cc_replay_floor" not in g.__dict__
+
+
+def test_the_tonic_drive_gives_way_to_another_threads_replay_only():
+    class G:
+        def __init__(self):
+            self._step_lock = threading.RLock()
+            self.config = {}
+            self.timestep = 0
+            self.stim = []
+
+        def stimulate(self, nid, cur):
+            self.stim.append(nid)
+
+        def step(self, **kw):
+            self.timestep += 1
+            return types.SimpleNamespace(fired_node_ids=[], synapses_sprouted=0, synapses_pruned=0)
+    g = G()
+    stats = {}
+    g.__dict__["_cc_replay_floor"] = (time.monotonic() + 60.0, -1)             # held by some other thread
+    r = tonic_thread.tonic_unified_drive(g, ["a"], [1.0], 1, stats)
+    assert r.steps_run == 0 and g.stim == [] and g.timestep == 0 and stats == {"gave_way": 1}
+    g.__dict__["_cc_replay_floor"] = (time.monotonic() - 1.0, -1)              # a floor that ran out silences nothing
+    try:
+        tonic_thread.tonic_unified_drive(g, ["a"], [1.0], 1, {})
+    except Exception:
+        pass                                                                    # the stand-in graph is not a full engine
+    assert g.stim == ["a"]
+    g.stim.clear()
+    g.__dict__["_cc_replay_floor"] = (time.monotonic() + 60.0, threading.get_ident())   # the replay itself drives
+    try:
+        tonic_thread.tonic_unified_drive(g, ["b"], [1.0], 1, {})
+    except Exception:
+        pass
+    assert g.stim == ["b"]

@@ -26,6 +26,12 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
+# [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the Tonic gives way to a sleep replay
+# What: tonic_unified_drive returns an empty result (no stimulation, no step) while another thread's replay holds the
+#       floor (graph.__dict__["_cc_replay_floor"], set and renewed by cc_ng_organism.cc_sleep_replay). Absent = unchanged.
+# Why:  docs superpowers/specs/2026-11-29-sleep-replay-design.md s7.3 (Josh 2026-12-05: "yes to build the replay half";
+#       2026-11-30: replay on the laptop may run from the Tonic).
+# How:  one check at the top of the function; tests/test_cc_sleep_replay.py.
 # [2026-12-04] DudeMan CC (Claude Fable 5.2, laptop; SQ11, regulation proposal 2026-12-04) -- tonic_unified_drive tells an
 #   optional observer on the graph (`graph.__dict__["_evoked_seed"]`, installed by the CC host when CC_NG_HOMEO_CAUSE is
 #   on) which nodes it stimulates. What: one guarded call before the prime. Why: Josh 2026-12-04, the Tonic's thread
@@ -220,6 +226,14 @@ def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], 
     fail-fresh.
     """
     from neuro_foundation import FiredEntry, PropagationResult
+    # [2026-12-05] sleep replay (replay design s7.3): while a replay holds the floor ("_cc_replay_floor" on the graph =
+    # (monotonic deadline, the replaying thread)), every other caller's drive gives way: nothing is stimulated and no
+    # step is taken. The deadline is renewed by the replay per episode, so a replay that died cannot silence the Tonic.
+    _fl = graph.__dict__.get("_cc_replay_floor")
+    if _fl is not None and _fl[0] > time.monotonic() and _fl[1] != threading.get_ident():
+        if stats is not None:
+            stats["gave_way"] = stats.get("gave_way", 0) + 1
+        return PropagationResult(steps_run=0, nodes_primed=0)
     _cfg = getattr(graph, "config", None) or {}
     n = max(0, min(int(steps), int(_cfg.get(_UNIFIED_MAX_STEPS_KEY, _UNIFIED_MAX_STEPS_PER_DRIVE))))
     damping = tonic_unified_damping(graph)

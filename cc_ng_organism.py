@@ -3,6 +3,20 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- sleep replay, stage A (TRIAL, CC_NG_SLEEP_REPLAY, off)
+# What: cc_replay_params, cc_sleep_replay (+ _cc_replay_concepts, _cc_replay_drive): the replay half of a sleep, called
+#       by the daemon before the clearing half. Existing engine functions only (tonic_unified_drive, inject_reward);
+#       the chooser is NodeStore.replay_candidates (Rust).
+# Why:  docs superpowers/specs/2026-11-29-sleep-replay-design.md s7 / s7.10 (Josh 2026-12-05: "yes to build the replay
+#       half"). Measured first: on a quiet mind today's sleep only subtracts (regulation proposal s15).
+# How:  see the block comment at cc_replay_params; tests/test_cc_sleep_replay.py.
+# [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- regulation in lived time (TRIAL, CC_NG_HOMEO_TIME, off)
+# What: cc_lived_time_params (CC_NG_HOMEO_TIME, _STEP_SECS 3.0, _GAP_SECS 1200, _ADD_CAP 8) and _cc_lived_time_sync,
+#       called from cc_cause_mark: the node store's set_lived_time is switched on only while the cause mark is in
+#       force, asked for on every call (a restore clears it), logged once if the store lacks it.
+# Why:  docs superpowers/specs/2026-12-05-regulation-in-lived-time-design.md; Josh 2026-12-05: "Lived time", "I'm good
+#       with busy day". The engine's calls into the regulator are unchanged; the Rust store rescales what they pass.
+# How:  no new call site; tests/test_cc_homeo_cause.py.
 # [2026-12-04] DudeMan CC (Claude Fable 5.2, laptop; SQ11, regulation proposal 2026-12-04) -- regulation follows cause (TRIAL)
 # What: `CC_NG_HOMEO_CAUSE` (default 0 = off, nothing called). cc_cause_mark(graph) keeps one ng_tract.EvokedMark, gives it to the
 #       synapse store (set_cause_mark) and installs the graph's seed hook; cc_cause_seed(graph, ids) marks what the mind
@@ -4477,7 +4491,7 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 # of its firing members carry the mark; a recall sweep and CES's nudges are not seeded yet; a caused prediction's
 # pre-charge does not count; the mark is not saved, so a restart starts with none; a recognition that is rolled back
 # (the concept journal) leaves its mark and its ledger note in place for the mark's window.
-_CC_CAUSE_WARNED = [False]
+_CC_CAUSE_WARNED = [False, False]   # [cause, lived time]
 
 
 def cc_cause_params() -> dict:
@@ -4485,6 +4499,43 @@ def cc_cause_params() -> dict:
             "depth": _cc_env_int("CC_NG_HOMEO_CAUSE_DEPTH", 2, 1, 8),
             "window": _cc_env_int("CC_NG_HOMEO_CAUSE_WINDOW", 20, 1, 100000),
             "reset": _cc_env_int("CC_NG_HOMEO_CAUSE_RESET", 0, 0, 1) == 1}
+
+
+def cc_lived_time_params() -> dict:
+    """[2026-12-05] regulation in lived time (docs superpowers/specs/2026-12-05-regulation-in-lived-time-design.md;
+    Josh: "Lived time", "I'm good with busy day"). It rides on regulation follows cause: without CC_NG_HOMEO_CAUSE it
+    is not applied. step_secs = the seconds one busy-day step spans (3.0 = 1,200 steps an hour, the pace the
+    step-counted constants were tuned at); gap_secs = the longest gap one step may count; add_cap = the largest
+    factor on an additive move."""
+    return {"on": _cc_env_int("CC_NG_HOMEO_TIME", 0, 0, 1) == 1,
+            "step_secs": _cc_env_float("CC_NG_HOMEO_TIME_STEP_SECS", 3.0, 0.01, 3600.0),
+            "gap_secs": _cc_env_float("CC_NG_HOMEO_TIME_GAP_SECS", 1200.0, 1.0, 86400.0),
+            "add_cap": _cc_env_float("CC_NG_HOMEO_TIME_ADD_CAP", 8.0, 1.0, 1000.0)}
+
+
+def _cc_lived_time_sync(graph, cause_on: bool) -> bool:
+    """Bring the node store's lived-time switch to what the settings say (on only with the cause mark in force).
+    The store is asked each time, because a restore clears it. Never raises."""
+    try:
+        nodes = getattr(graph, "nodes", None)
+        fn, q = getattr(nodes, "set_lived_time", None), getattr(nodes, "lived_time_on", None)
+        p = cc_lived_time_params()
+        want = bool(cause_on and p["on"])
+        if fn is None or q is None:
+            if want and not _CC_CAUSE_WARNED[1]:
+                _CC_CAUSE_WARNED[1] = True
+                logger.error("CC_NG_HOMEO_TIME is on but the node store has no set_lived_time: regulation counts steps")
+            return False
+        if bool(q()) != want:
+            fn(want, p["step_secs"], p["gap_secs"], p["add_cap"])
+            logger.info("regulation in lived time: %s (one busy-day step = %.2f s, gap cap %.0f s, additive cap x%.1f)",
+                        "on" if want else "off", p["step_secs"], p["gap_secs"], p["add_cap"])
+        return want
+    except Exception as exc:  # noqa: BLE001
+        if not _CC_CAUSE_WARNED[1]:
+            _CC_CAUSE_WARNED[1] = True
+            logger.error("regulation in lived time could not be set (%r): regulation counts steps", exc)
+        return False
 
 
 def cc_cause_mark(graph, params=None):
@@ -4513,6 +4564,7 @@ def cc_cause_mark(graph, params=None):
                 hfn = getattr(hes, "set_cause_mark", None)
                 if hfn is not None:
                     hfn(mark)
+        _cc_lived_time_sync(graph, mark is not None)   # [2026-12-05] a restore clears this switch too
         return mark
     mark = None
     if p["on"]:
@@ -4550,6 +4602,7 @@ def cc_cause_mark(graph, params=None):
     else:
         graph.__dict__.pop("_evoked_seed", None)
     graph.__dict__["_cc_cause_state"] = (key, mark)
+    _cc_lived_time_sync(graph, mark is not None)       # [2026-12-05] lived time rides on the cause mark
     return mark
 
 
@@ -4584,6 +4637,120 @@ def cc_enable_cause(graph) -> bool:
     """After-load call for the daemon: set the mark and the Tonic's seed hook when CC_NG_HOMEO_CAUSE is on, so the
     Tonic's thread counts from the first drive and not only after a conversation's first recognition (LAW 8)."""
     return cc_cause_mark(graph) is not None
+
+
+# [2026-12-05] Sleep replay, stage A (TRIAL, CC_NG_SLEEP_REPLAY, off). docs superpowers/specs/2026-11-29-sleep-replay-
+# design.md s7 (Josh 2026-12-05: "I agree with your recommendations, and yes to build the replay half"; 2026-11-29: today's
+# turns first, then older ones stirred today, by surprise, 20 a night; the commit scales with surprise). Before a sleep's
+# clearing half, a few stored turns are re-run in their stored order (the turn, its phrases, their concepts), several
+# forward passes each, with a commit scoped to the episode after each pass. Which turns is read from what the nodes
+# already carry (NodeStore.replay_candidates: creation step, the regulator's called-trace, prediction-error surprise);
+# no replay log is kept. Every drive goes through tonic_unified_drive, whose observer seeds the cause mark: replay is
+# a cause, so what it reaches fires as marked firing and the regulator counts it. The Tonic's own drives give way
+# while the replay holds the floor (tonic_unified_drive). It needs regulation follows cause: without the mark the
+# background would be wired to the episode, so it does not run.
+def cc_replay_params() -> dict:
+    return {"on": _cc_env_int("CC_NG_SLEEP_REPLAY", 0, 0, 1) == 1,
+            "episodes": _cc_env_int("CC_NG_SLEEP_REPLAY_EPISODES", 20, 0, 500),
+            "passes": _cc_env_int("CC_NG_SLEEP_REPLAY_PASSES", 4, 1, 20),
+            "gap": _cc_env_int("CC_NG_SLEEP_REPLAY_GAP", 2, 0, 20),
+            "gain": _cc_env_float("CC_NG_SLEEP_REPLAY_GAIN", 1.0, 0.0, 1.0),
+            "strength": _cc_env_float("CC_NG_SLEEP_REPLAY_STRENGTH", 1.1, 1.0, 3.0),
+            "stir": _cc_env_float("CC_NG_NODE_HOMEO_INPUT_RATE_MIN", 0.0005, 0.0, 1.0),
+            "max_secs": _cc_env_float("CC_NG_SLEEP_REPLAY_MAX_SECS", 900.0, 1.0, 7200.0)}
+
+
+def _cc_replay_concepts(graph, trees) -> list:
+    out = []
+    for t in trees:
+        nd = graph.nodes.get(t)
+        md = (getattr(nd, "metadata", None) or {}) if nd is not None else {}
+        for c in [md.get("_cc_concept_id")] + list(md.get("_cc_concept_also") or ()):
+            if c and c not in out:
+                out.append(c)
+    return out
+
+
+def _cc_replay_drive(graph, ids, strength: float, drive_fn) -> int:
+    """Stimulate each id to `strength` x what it still needs to reach its threshold, and take one real step, in one
+    hold of the step lock. Returns how many were stimulated."""
+    with graph._step_lock:
+        nn, cc = [], []
+        for i in ids:
+            nd = graph.nodes.get(i)
+            if nd is None:
+                continue
+            exc = max(float(getattr(nd, "intrinsic_excitability", 1.0) or 1.0), 1e-6)
+            need = max(0.0, float(nd.threshold) - float(nd.voltage)) / exc
+            nn.append(i)
+            cc.append(strength * need)
+        drive_fn(graph, nn, cc, 1, None)
+    return len(nn)
+
+
+def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict:
+    """The replay half of a sleep. `since_ts` = the engine step at the last completed replay (turns created after it
+    are "today's"). `should_stop()` true (a turn arrived) ends it at once, between two passes. Returns counts; never
+    raises. The caller runs the clearing half afterwards, or at the next quiet moment if this was stopped."""
+    p = params or cc_replay_params()
+    res = {"ran": False, "episodes": 0, "passes": 0, "stimulated": 0, "steps": 0, "stopped": None, "today": 0,
+           "stirred": 0, "seconds": 0.0}
+    if not p["on"] or p["episodes"] <= 0:
+        res["stopped"] = "off"
+        return res
+    t0 = time.monotonic()
+    try:
+        if cc_cause_mark(graph) is None:
+            res["stopped"] = "regulation follows cause is off"
+            return res
+        pick = getattr(graph.nodes, "replay_candidates", None)
+        if pick is None:
+            res["stopped"] = "the node store has no replay_candidates"
+            return res
+        from tonic_thread import tonic_unified_drive as drive_fn
+        cands = list(pick(int(since_ts), int(p["episodes"]), float(p["stir"])))
+        if not cands:
+            res["stopped"] = "nothing to replay"
+            return res
+        res["ran"] = True
+        top = max(float(c[5]) for c in cands) or 1.0          # the night's most surprising episode sets the scale
+        ts0 = int(graph.timestep)
+        me = threading.get_ident()
+        for forest, trees, tier, _created, _called, surprise in cands:
+            trees = list(trees)
+            concepts = _cc_replay_concepts(graph, trees)
+            scope = {forest} | set(trees) | set(concepts)
+            reward = float(p["gain"]) * (0.5 + 0.5 * min(1.0, float(surprise) / top))
+            done = 0
+            for _ in range(int(p["passes"])):
+                if should_stop is not None and should_stop():
+                    res["stopped"] = "a turn arrived"
+                    break
+                if time.monotonic() - t0 > float(p["max_secs"]):
+                    res["stopped"] = "time limit"
+                    break
+                graph.__dict__["_cc_replay_floor"] = (time.monotonic() + 60.0, me)   # renewed per pass
+                for ids in ([forest], trees, concepts):                              # forward: the stored order
+                    if ids:
+                        res["stimulated"] += _cc_replay_drive(graph, ids, float(p["strength"]), drive_fn)
+                graph.inject_reward(reward, scope=scope)        # the commit: tag (the traces just written) and capture
+                for _g in range(int(p["gap"])):                 # past the refractory gap before the next pass
+                    drive_fn(graph, [], [], 1, None)
+                done += 1
+            res["passes"] += done
+            if done:
+                res["episodes"] += 1
+                res["today" if int(tier) == 0 else "stirred"] += 1
+            if res["stopped"]:
+                break
+        res["steps"] = int(graph.timestep) - ts0
+    except Exception as exc:  # noqa: BLE001 -- a replay must never break a sleep
+        res["stopped"] = "error: %r" % (exc,)
+        logger.error("cc_sleep_replay failed (%r): the sleep goes on without it", exc)
+    finally:
+        graph.__dict__.pop("_cc_replay_floor", None)
+        res["seconds"] = round(time.monotonic() - t0, 2)
+    return res
 
 
 # The concept index (spec §5.1): the concept prototypes, centred and normalised, matched by one matrix product. It is a
