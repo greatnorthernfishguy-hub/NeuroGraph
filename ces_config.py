@@ -20,6 +20,14 @@ Usage::
     cfg = load_ces_config(config_path="~/.neurograph/ces.json")
 
 # ---- Changelog ----
+# [2026-12-01] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- StreamingConfig: the handoff-spec shape as options
+#   What: five new StreamingConfig fields, every default = today's behaviour: neighbour_k (10), nudge_threshold_fraction
+#         (0.0 = off: the nudge stays similarity x nudge_strength), completion_enabled (True), chunk_mode ("words"),
+#         clause_min_chars / clause_max_chars (12 / 120, used only by chunk_mode "clauses").
+#   Why:  the 2026-03-15 handoff spec (docs archive/stream parser.md) nudged 4 neighbours by 0.25 of the node's own
+#         threshold on clause-sized pieces; the committed parser has 10 neighbours, 0.15 absolute, 50-word pieces
+#         (restoration design 2026-11-29 s4b). Josh 2026-11-30: "Proceed then, my man, when we get there."
+#   How:  dataclass fields only; stream_parser.py reads them (its own commit). Laptop line; not re-vendored anywhere.
 # [2026-11-23] Claude (Fable 5.2) — Comment correction: who tunes the salience weights (#1251)
 #   What: The SurfacingConfig weight comment no longer says Elmer tunes them. Comment only.
 #   Why:  Josh 2026-11-23: NeuroGraph tunes its own weights and thresholds using the PATTERN
@@ -77,6 +85,13 @@ class StreamingConfig:
     nudge_strength: float = 0.15
     similarity_threshold: float = 0.6
     max_queue: int = 1000
+    # [2026-12-01] the handoff-spec shape, each off / as today by default
+    neighbour_k: int = 10                    # nodes nudged per piece (handoff: 4)
+    nudge_threshold_fraction: float = 0.0    # > 0: nudge = this share of the node's OWN threshold (handoff: 0.25)
+    completion_enabled: bool = True          # False: the parser's own completion pass is skipped (the engine's step completes)
+    chunk_mode: str = "words"                # "clauses": pieces cut at sentence / clause boundaries
+    clause_min_chars: int = 12
+    clause_max_chars: int = 120
 
 
 @dataclass

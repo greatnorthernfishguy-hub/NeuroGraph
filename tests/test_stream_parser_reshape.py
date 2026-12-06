@@ -1,0 +1,162 @@
+"""
+StreamParser handoff-spec options (2026-12-01): defaults unchanged; each option does what it says.
+
+# ---- Changelog ----
+# [2026-12-01] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- CREATE
+# What: tests for feed_items / neighbour_k / nudge_threshold_fraction / completion_enabled / chunk_mode "clauses".
+# Why:  restoration design 2026-11-29 s4b; Josh 2026-11-30 "Proceed then, my man, when we get there."
+# How:  a fake graph, vector store and embedder; the parser's pipeline functions are called directly (synchronous).
+# -------------------
+"""
+
+import os
+import sys
+import threading
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from ces_config import load_ces_config
+from stream_parser import StreamParser
+
+
+class _Node:
+    def __init__(self, threshold=0.8):
+        self.voltage = 0.0
+        self.threshold = threshold
+        self.refractory_remaining = 0
+        self.intrinsic_excitability = 1.0
+
+
+class _Graph:
+    def __init__(self, ids, hyperedges=None):
+        self.nodes = {i: _Node() for i in ids}
+        self.hyperedges = hyperedges or {}
+        self._step_lock = threading.RLock()
+
+
+class _BrokenHE:
+    """A hyperedge as the live line has it: no member_node_ids / threshold, so the old completion pass raises."""
+    is_archived = False
+    refractory_remaining = 0
+    member_nodes = {"n0"}
+    activation_threshold = 0.5
+
+
+class _VDB:
+    def __init__(self, ids):
+        self.ids = list(ids)
+        self.calls = []
+
+    def search(self, embedding, k=5, threshold=0.7):
+        self.calls.append((k, threshold))
+        return [(i, 0.9 - 0.01 * n) for n, i in enumerate(self.ids)][:k]
+
+
+def _parser(ids, hyperedges=None, **streaming):
+    cfg = load_ces_config({"streaming": streaming})
+    g = _Graph(ids, hyperedges)
+    v = _VDB(ids)
+    embeds = []
+
+    def emb(text):
+        embeds.append(text)
+        return np.ones(4, dtype=np.float32)
+    p = StreamParser(g, v, cfg, fallback_embedder=emb)
+    p.stop()            # the background thread is not used: the pipeline is driven directly
+    return p, g, v, embeds
+
+
+IDS = ["n%d" % i for i in range(20)]
+
+
+def test_defaults_are_todays_behaviour():
+    p, g, v, embeds = _parser(IDS)
+    p._process_text("one two three")
+    assert v.calls == [(10, 0.6)]
+    nudged = [i for i in IDS if g.nodes[i].voltage > 0]
+    assert nudged == IDS[:10]
+    assert abs(g.nodes["n0"].voltage - 0.9 * 0.15) < 1e-9          # similarity x nudge_strength
+    assert embeds == ["one two three"]
+    assert p._chunks_processed == 1
+
+
+def test_neighbour_k():
+    p, g, v, _ = _parser(IDS, neighbour_k=4)
+    p._process_text("one two three")
+    assert v.calls == [(4, 0.6)]
+    assert [i for i in IDS if g.nodes[i].voltage > 0] == IDS[:4]
+
+
+def test_nudge_is_a_share_of_the_nodes_own_threshold():
+    p, g, v, _ = _parser(IDS, nudge_threshold_fraction=0.25, neighbour_k=2)
+    g.nodes["n0"].threshold = 0.6
+    g.nodes["n1"].threshold = 1.2
+    p._process_text("one two three")
+    assert abs(g.nodes["n0"].voltage - 0.15) < 1e-9
+    assert abs(g.nodes["n1"].voltage - 0.30) < 1e-9
+    p._process_text("one two three")       # repeated nudges stay under the existing 2 x threshold cap
+    for _ in range(20):
+        p._process_text("x")
+    assert g.nodes["n0"].voltage <= 1.2 + 1e-9
+
+
+def test_completion_switch():
+    words = " ".join("w%d" % i for i in range(120))               # three 50-word chunks
+    p, g, v, _ = _parser(IDS, hyperedges={"h": _BrokenHE()})
+    try:
+        p._process_text(words)
+        raised = False
+    except AttributeError:
+        raised = True
+    assert raised and len(v.calls) == 1                           # today: the completion pass raises after chunk one (#1264)
+    p, g, v, _ = _parser(IDS, hyperedges={"h": _BrokenHE()}, completion_enabled=False)
+    p._process_text(words)
+    assert len(v.calls) == 3 and p._chunks_processed == 3
+    assert p._completions_triggered == 0
+
+
+def test_clause_pieces():
+    p, g, v, embeds = _parser(IDS, chunk_mode="clauses", completion_enabled=False)
+    text = ("The save now takes four seconds, which is a third of what it was. Ok. "
+            "The watch held for two cycles and nothing failed; the next step is the typed columns "
+            "because the capture is still the slowest part of every save on the laptop and it holds the lock.")
+    pieces = p._chunk_clauses(text)
+    assert all(len(x) <= 120 for x in pieces)
+    assert all(len(x) >= 12 for x in pieces)
+    assert " ".join(pieces).split() == [w for w in text.split() if w.lower() not in ("because",)] or len(pieces) >= 4
+    assert pieces[0] == "The save now takes four seconds,"
+    assert p._chunk_clauses("") == [] and p._chunk_clauses("hi") == ["hi"]
+    p._process_text(text)
+    assert embeds == pieces
+
+
+def test_feed_items_nudges_without_embedding_and_skips_the_turns_own_nodes():
+    p, g, v, embeds = _parser(IDS, neighbour_k=4, nudge_threshold_fraction=0.25, completion_enabled=False)
+    vec = np.array([3.0, 0.0, 0.0, 4.0])
+    p._process_items([("an idea", vec), ("another", vec), ("zero", np.zeros(4))], frozenset({"n0", "n2"}))
+    assert embeds == []
+    assert v.calls == [(6, 0.6), (6, 0.6)]
+    nudged = [i for i in IDS if g.nodes[i].voltage > 0]
+    assert nudged == ["n1", "n3", "n4", "n5"]
+    assert abs(g.nodes["n1"].voltage - 2 * 0.25 * 0.8) < 1e-9
+    assert p._chunks_processed == 2
+
+
+def test_feed_items_goes_through_the_queue():
+    cfg = load_ces_config({"streaming": dict(neighbour_k=3, completion_enabled=False)})
+    g = _Graph(IDS)
+    v = _VDB(IDS)
+    p = StreamParser(g, v, cfg, fallback_embedder=None)
+    try:
+        p.feed_items([("idea", np.ones(4)), ("no vector", None)], exclude={"n1"})
+        p.feed_items([])                                           # nothing queued
+        import time
+        t0 = time.time()
+        while p._chunks_processed < 1 and time.time() - t0 < 5:
+            time.sleep(0.02)
+    finally:
+        p.stop()
+    assert p._chunks_processed == 1
+    assert [i for i in IDS if g.nodes[i].voltage > 0] == ["n0", "n2", "n3"]

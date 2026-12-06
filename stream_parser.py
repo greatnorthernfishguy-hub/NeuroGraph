@@ -60,6 +60,23 @@ Usage::
 #         chunk of any fed text ever nudged, completion never ran, and chunks_processed never counted. The test
 #         passed because its MockHyperedge used the same wrong names. Josh 2026-11-29: "Proceed".
 #   How:  two names. Measured on a copy before any live use (design 2026-11-29-designed-surfacing-path-restoration).
+# [2026-12-01] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) — the handoff-spec shape, as options (all off by default)
+#   What: (1) feed_items(items, exclude): pieces that are ALREADY cut and embedded (a deposit's idea-level items and
+#         their vectors) are nudged as they are: no chunking, no second embedding; `exclude` keeps a turn from nudging
+#         its own new nodes. (2) StreamingConfig.neighbour_k replaces the fixed k=10. (3) nudge_threshold_fraction > 0:
+#         the nudge is that share of the node's OWN threshold (handoff: NEIGHBOUR_NUDGE 0.25 "as fraction of firing
+#         threshold"), in place of similarity x nudge_strength. (4) completion_enabled False skips _trigger_completions
+#         (the engine's own step completes from what fired). (5) chunk_mode "clauses": pieces cut at sentence and clause
+#         boundaries, clause_min_chars to clause_max_chars long (handoff: 12 to 120), in place of 50-word windows.
+#   Why:  restoration design 2026-11-29 s4b: the committed parser (0.15 absolute, 10 neighbours, 50-word pieces) is not
+#         the handoff's shape (0.25 of threshold, 4 neighbours, clause-sized pieces), and nothing records why. With the
+#         defaults nothing changes: the same chunks, the same k, the same nudge, the same completion call (which on this
+#         line still raises after a text's first chunk, #1264; that is deliberately NOT repaired here: with
+#         completion_enabled False it is never called, so every piece nudges). Josh 2026-11-30: "Proceed then, my man,
+#         when we get there."
+#   How:  getattr on the config for every new field (an older ces_config still loads). The lock discipline is unchanged:
+#         every voltage write is inside graph._step_lock, in the one helper _apply. Laptop line only; not on Syl's line.
+#         SurfacingMonitor (what Pith reads) is not touched.
 # -------------------
 """
 
@@ -67,6 +84,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -76,6 +94,15 @@ import numpy as np
 from ces_config import CESConfig
 
 logger = logging.getLogger("neurograph.ces.stream")
+
+# [2026-12-01] clause boundaries, from the handoff spec (docs archive/stream parser.md)
+_BOUNDARY_RE = re.compile(
+    r'(?<=[.!?])\s+'
+    r'|(?<=,)\s+'
+    r'|(?<=[;:])\s+'
+    r'|\s+(?:and|but|or|so|yet|because|although|however|therefore)\s+',
+    re.IGNORECASE,
+)
 
 
 class StreamParser:
@@ -103,7 +130,7 @@ class StreamParser:
         self._fallback_embedder = fallback_embedder
 
         # Processing queue
-        self._queue: queue.Queue[Optional[str]] = queue.Queue(
+        self._queue: queue.Queue[Any] = queue.Queue(
             maxsize=self._cfg.max_queue
         )
 
@@ -138,6 +165,26 @@ class StreamParser:
             self._queue.put_nowait(text)
         except queue.Full:
             logger.debug("Stream parser queue full, dropping text")
+
+    def feed_items(self, items: Any, exclude: Any = None) -> None:
+        """[2026-12-01] Queue pieces that are already cut and embedded: ``items`` is a list of ``(text, vector)``.
+
+        Each is nudged as one piece (no chunking, no embedding here). ``exclude`` is a set of node ids that are never
+        nudged for these items (a turn's own new nodes). Non-blocking, same backpressure as ``feed``.
+        """
+        if self._stopped:
+            return
+        try:
+            pairs = [(str(t), v) for t, v in items if v is not None]
+        except Exception as exc:
+            logger.debug("Stream parser feed_items: bad items: %s", exc)
+            return
+        if not pairs:
+            return
+        try:
+            self._queue.put_nowait(("items", pairs, frozenset(exclude or ())))
+        except queue.Full:
+            logger.debug("Stream parser queue full, dropping items")
 
     def pause(self) -> None:
         """Pause processing (thread stays alive, queue accumulates)."""
@@ -194,13 +241,19 @@ class StreamParser:
                     continue
 
             try:
-                self._process_text(text)
+                if isinstance(text, tuple):     # [2026-12-01] feed_items: ("items", [(text, vector)], exclude)
+                    self._process_items(text[1], text[2])
+                else:
+                    self._process_text(text)
             except Exception as exc:
                 logger.debug("Stream parser error: %s", exc)
 
     def _process_text(self, text: str) -> None:
         """Process a single text through the full pipeline."""
-        chunks = self._chunk_text(text)
+        if getattr(self._cfg, "chunk_mode", "words") == "clauses":
+            chunks = self._chunk_clauses(text)
+        else:
+            chunks = self._chunk_text(text)
         for chunk in chunks:
             embedding = self._embed_chunk(chunk)
             if embedding is None:
@@ -208,21 +261,44 @@ class StreamParser:
 
             similar = self._find_similar(embedding)
             if similar:
-                # Graph voltage mutation (nudge + completion) must serialize on the canonical
-                # graph lock — the SAME RLock graph.step() and the leg-2 read-only perception use —
-                # else a nudge lands inside prime_and_propagate's voltage save/restore window and is
-                # silently reverted (Syl's-Law "warmth" risk). Reuses the engine lock (no NEW lock);
-                # _find_similar above is a vector_db read, left outside. See changelog 2026-06-24.
-                _step_lock = getattr(self._graph, "_step_lock", None)
-                if _step_lock is not None:
-                    with _step_lock:
-                        self._nudge_nodes(similar)
-                        self._trigger_completions()
-                else:
-                    self._nudge_nodes(similar)
-                    self._trigger_completions()
+                self._apply(similar)
 
             self._chunks_processed += 1
+
+    def _process_items(self, pairs: List[Tuple[str, Any]], exclude: Any) -> None:
+        """[2026-12-01] feed_items: one nudge pass per already-embedded piece."""
+        for _text, vec in pairs:
+            try:
+                vec = np.asarray(vec, dtype=np.float32)
+                norm = float(np.linalg.norm(vec))
+            except Exception as exc:
+                logger.debug("Stream parser item vector unusable: %s", exc)
+                continue
+            if norm <= 0:
+                continue
+            similar = self._find_similar(vec / norm, exclude)
+            if similar:
+                self._apply(similar)
+            self._chunks_processed += 1
+
+    def _apply(self, similar: List[Tuple[str, float]]) -> None:
+        # Graph voltage mutation (nudge + completion) must serialize on the canonical
+        # graph lock — the SAME RLock graph.step() and the leg-2 read-only perception use —
+        # else a nudge lands inside prime_and_propagate's voltage save/restore window and is
+        # silently reverted (Syl's-Law "warmth" risk). Reuses the engine lock (no NEW lock);
+        # _find_similar is a vector_db read, left outside. See changelog 2026-06-24.
+        # [2026-12-01] completion_enabled False skips the completion pass (the engine's own step completes).
+        _complete = bool(getattr(self._cfg, "completion_enabled", True))
+        _step_lock = getattr(self._graph, "_step_lock", None)
+        if _step_lock is not None:
+            with _step_lock:
+                self._nudge_nodes(similar)
+                if _complete:
+                    self._trigger_completions()
+        else:
+            self._nudge_nodes(similar)
+            if _complete:
+                self._trigger_completions()
 
     # ── Pipeline stages ────────────────────────────────────────────────
 
@@ -250,6 +326,40 @@ class StreamParser:
 
         return chunks
 
+    def _chunk_clauses(self, text: str) -> List[str]:
+        """[2026-12-01] Pieces cut at sentence and clause boundaries (handoff spec).
+
+        A piece shorter than ``clause_min_chars`` is joined to the one after it; a piece longer than
+        ``clause_max_chars`` is cut at word boundaries. No overlap.
+        """
+        lo = max(1, int(getattr(self._cfg, "clause_min_chars", 12)))
+        hi = max(lo, int(getattr(self._cfg, "clause_max_chars", 120)))
+        out: List[str] = []
+        carry = ""
+        for part in _BOUNDARY_RE.split(text or ""):
+            part = " ".join((part or "").split())
+            if not part:
+                continue
+            piece = (carry + " " + part).strip() if carry else part
+            if len(piece) < lo:
+                carry = piece
+                continue
+            carry = ""
+            while len(piece) > hi:
+                cut = piece.rfind(" ", 0, hi + 1)
+                if cut <= 0:
+                    cut = hi
+                out.append(piece[:cut].strip())
+                piece = piece[cut:].strip()
+            if piece:
+                out.append(piece)
+        if carry:
+            if out and len(out[-1]) + 1 + len(carry) <= hi:
+                out[-1] = out[-1] + " " + carry
+            else:
+                out.append(carry)
+        return out
+
     def _embed_chunk(self, chunk: str) -> Optional[np.ndarray]:
         """Embed a text chunk via ng_embed (ecosystem standard, 768-dim).
 
@@ -269,15 +379,27 @@ class StreamParser:
         return None
 
     def _find_similar(
-        self, embedding: np.ndarray
+        self, embedding: np.ndarray, exclude: Any = None
     ) -> List[Tuple[str, float]]:
-        """Find nodes in the vector DB similar to this embedding."""
+        """Find nodes in the vector DB similar to this embedding.
+
+        [2026-12-01] k is StreamingConfig.neighbour_k (default 10, as before). ``exclude`` (feed_items): those ids are
+        dropped, and the search asks for that many more so k others can still be returned.
+        """
         try:
+            k = max(1, int(getattr(self._cfg, "neighbour_k", 10)))
+            if not exclude:
+                return self._vector_db.search(
+                    embedding,
+                    k=k,
+                    threshold=self._cfg.similarity_threshold,
+                )
             results = self._vector_db.search(
                 embedding,
-                k=10,
+                k=k + len(exclude),
                 threshold=self._cfg.similarity_threshold,
             )
+            results = [r for r in results if r[0] not in exclude][:k]
             return results
         except Exception as exc:
             logger.debug("Vector DB search failed: %s", exc)
@@ -293,7 +415,12 @@ class StreamParser:
         for node_id, similarity in similar_nodes:
             node = self._graph.nodes.get(node_id)
             if node is not None and node.refractory_remaining == 0:
-                nudge = similarity * self._cfg.nudge_strength
+                # [2026-12-01] nudge_threshold_fraction > 0: a share of the node's own threshold (handoff spec)
+                _frac = float(getattr(self._cfg, "nudge_threshold_fraction", 0.0) or 0.0)
+                if _frac > 0.0:
+                    nudge = _frac * node.threshold
+                else:
+                    nudge = similarity * self._cfg.nudge_strength
                 max_voltage = node.threshold * 2.0
                 node.voltage = min(node.voltage + nudge, max_voltage)
                 self._nudges_applied += 1
