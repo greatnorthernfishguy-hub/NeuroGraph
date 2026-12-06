@@ -105,12 +105,10 @@ def test_nudge_is_a_share_of_the_nodes_own_threshold():
 def test_completion_switch():
     words = " ".join("w%d" % i for i in range(120))               # three 50-word chunks
     p, g, v, _ = _parser(IDS, hyperedges={"h": _BrokenHE()})
-    try:
-        p._process_text(words)
-        raised = False
-    except AttributeError:
-        raised = True
-    assert raised and len(v.calls) == 1                           # today: the completion pass raises after chunk one (#1264)
+    # [2026-12-06] all-on scratch branch: this half pinned the #1264 fault (the completion pass raising after chunk one).
+    # With the #1264 repair merged in, a real hyperedge no longer raises and every chunk is nudged.
+    p._process_text(words)
+    assert len(v.calls) == 3 and p._chunks_processed == 3
     p, g, v, _ = _parser(IDS, hyperedges={"h": _BrokenHE()}, completion_enabled=False)
     p._process_text(words)
     assert len(v.calls) == 3 and p._chunks_processed == 3
