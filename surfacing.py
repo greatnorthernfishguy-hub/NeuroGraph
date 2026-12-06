@@ -144,6 +144,13 @@ Usage::
 #   Why:  Surfaces knowledge the SNN considers relevant based on
 #         activation dynamics — not explicit search, but associative
 #         "remembering".
+# [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; SQ11 P3, punch #1250) -- the rise term's switch
+# What: _native_surfaced passes w_r / r0 to ng_tract.surfacing_scan when graph.config['surfacing_rise_weight'] > 0
+#       (half point graph.config['surfacing_rise_r0'], default 0.02). Absent / 0: the call exactly as before. A wheel
+#       without the term: one ERROR line, ranked as before.
+# Why:  the queue's three terms tie (three score values), so nodes an arriving text stirred never reach the top ten;
+#       ranked by rise over their own running rate they do (design 2026-11-20 s19-s21, 2026-11-29 draft P3).
+# How:  keywords to the Rust scan; nothing else changes.
 # -------------------
 """
 
@@ -500,11 +507,37 @@ class SurfacingMonitor:
         if tuned is not None:
             w_v, w_e, w_h, exc_cap, he_cap = tuned["values"]
             caps = (float(exc_cap), float(he_cap))
+        # [2026-11-29] SQ11 P3: graph.config['surfacing_rise_weight'] > 0 adds the rise term (how unusual this
+        # firing is for the node, from its own running rate; ng_tract surfacing.rs). 0 / absent = the call as before.
+        rise: Dict[str, float] = {}
+        try:
+            _w_r = float(graph_config.get("surfacing_rise_weight") or 0.0)
+        except (TypeError, ValueError):
+            _w_r = 0.0
+        if _w_r > 0.0:
+            try:
+                _r0 = float(graph_config.get("surfacing_rise_r0") or 0.02)
+            except (TypeError, ValueError):
+                _r0 = 0.02
+            rise = {"w_r": _w_r, "r0": _r0 if _r0 > 0.0 else 0.02}
+            if not caps:
+                caps = (2.0, 10.0)   # the formula's own caps, so the keywords follow them
         results: List[Dict[str, Any]] = []
         while True:
-            rows, skipped = scan(nodes, he_arg, int(getattr(self._graph, 'timestep', 0)), float(decay_rate),
-                                 float(min_confidence), w_v, w_e, w_h,
-                                 top_n, float(self._cfg.min_confidence), *caps)
+            try:
+                rows, skipped = scan(nodes, he_arg, int(getattr(self._graph, 'timestep', 0)), float(decay_rate),
+                                     float(min_confidence), w_v, w_e, w_h,
+                                     top_n, float(self._cfg.min_confidence), *caps, **rise)
+            except TypeError:
+                if not rise:
+                    raise
+                # a wheel without the rise term: say so once, and rank as before
+                if not getattr(self, "_rise_warned", False):
+                    self._rise_warned = True
+                    logger.error("surfacing_rise_weight is set but the installed ng_tract has no rise term: "
+                                 "the queue is ranked without it")
+                rise = {}
+                continue
             self._native_scan_skipped = int(skipped)
             results = []
             for node_id, score, _age in rows:
