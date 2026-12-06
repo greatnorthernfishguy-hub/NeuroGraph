@@ -296,3 +296,56 @@ def test_with_the_mark_and_nothing_caused_the_queue_is_empty():
     assert len(mon.get_surfaced(ALL)) >= 5
     g.config["surfacing_mark_admit"] = True
     assert mon.get_surfaced(ALL) == []
+
+
+def test_an_explicit_false_is_off_and_a_wrong_object_is_named_not_passed(caplog):
+    g, mon, mark = _marked_graph(0)
+    g.config[KEY] = True
+    every = [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)]
+    g.config["surfacing_mark_admit"] = False
+    assert [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)] == every
+    g.config["surfacing_mark_admit"] = True
+    g.__dict__["_cc_cause_state"] = (None, object())                # review 12-06: not an EvokedMark
+    with caplog.at_level("ERROR"):
+        assert [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)] == every
+    assert any("is not an ng_tract.EvokedMark" in r.message for r in caplog.records)
+    assert not any("rise term" in r.message for r in caplog.records)
+
+
+def test_the_rise_fallback_keeps_the_mark(monkeypatch):
+    """Review 12-06: a wheel that takes the mark but not the rise term must still filter by the mark."""
+    import ng_tract
+    g, mon, mark = _marked_graph(1)
+    g.config[KEY] = True
+    g.config["surfacing_mark_admit"] = True
+    want = [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)]
+    real = ng_tract.surfacing_scan
+    seen = []
+
+    def no_rise(*a, **kw):
+        seen.append(sorted(kw))
+        if "w_r" in kw or "r0" in kw:
+            raise TypeError("surfacing_scan() got an unexpected keyword argument 'w_r'")
+        return real(*a, **kw)
+    no_rise.__text_signature__ = real.__text_signature__
+    monkeypatch.setattr(ng_tract, "surfacing_scan", no_rise)
+    g.config["surfacing_rise_weight"] = 1.0
+    got = [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)]
+    assert got == want and want
+    assert seen[-1] == ["mark"]                                     # the retry dropped the rise keywords only
+
+
+def test_the_self_tuned_reading_is_filtered_by_the_mark(monkeypatch):
+    """Review 12-06: with the mark in force, the tuner's reading keeps only nodes the mark holds at depth >= 1."""
+    g, mon, mark = _marked_graph(2)
+    g.config[KEY] = True
+    g.config["surfacing_mark_admit"] = True
+    depth = {i: d for i, d, _t in mark.marked(g.nodes, int(g.timestep))}
+    deep = [i for i, d in depth.items() if d >= 1]
+    plain = [i for i in sorted(g.nodes.keys()) if i not in depth][:3] + [i for i, d in depth.items() if d == 0][:2]
+    assert deep and len(plain) >= 3
+    fake = [{"node_id": i, "content": "x", "score": 0.5} for i in plain + deep[:2]]
+    monkeypatch.setattr(mon, "_selftune_surfaced", lambda n: list(fake))
+    got = [r["node_id"] for r in mon.get_surfaced(ALL)]
+    assert not set(got) & set(plain)
+    assert set(deep[:2]) <= set(got)
