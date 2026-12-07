@@ -11,6 +11,17 @@
 #       depends on it, and it existed nowhere in the engine (stack audit 2026-12-06, go-live plan s3). Josh 12-02: "We
 #       can test it."
 # How:  two settings in cc_concept_params; tests/test_cc_concepts_stage1.py.
+# [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- #1267 habituation at encoding (TRIAL, CC_NG_CONCEPT_HABIT, off)
+# What: _cc_concept_habit: each concept keeps a trace of recent matches (metadata _cc_habit, fading with the mind's own
+#       steps over CC_NG_CONCEPT_HABIT_STEPS, +1 per turn that matches it). A further instance is laid down at
+#       1 / (1 + (trace / CC_NG_CONCEPT_HABIT_HALF)^2) of full strength: the concept-to-phrase link's birth weight and
+#       the new phrase's own firing (fire_tree). The concept is touched and the phrase still evokes it. Off = as before.
+# Why:  the fixed endings of my own reports formed the largest concepts and were most of what a cue brought back
+#       (238 of 256 related phrases in one cue). Josh 2026-12-05: those belong in the Commons, "without clogging up the
+#       conscious mind"; 2026-12-06: settled by the tool-call ruling. The turn's raw text already goes to the CC
+#       Commons whole (cc-ng-daemon _deposit), so nothing new is deposited there.
+# How:  by degrees, from the concept's own repetition: no list of phrases, no bar on a concept's size. A link laid down
+#       far below the sleep's clearing bar is cleared by sleep as any faint link is. Tests: tests/test_cc_concept_habit.py.
 # [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the replay tag (TRIAL, CC_NG_SLEEP_REPLAY_TAG, off)
 # What: with CC_NG_SLEEP_REPLAY_TAG=1 (and CC_NG_SLEEP_REPLAY=1) a sleep replays the turns that carry the largest
 #       replay tags (NodeStore.replay_by_tag) in place of "today's first, then the stirred". cc_replay_tag_note /
@@ -4457,6 +4468,12 @@ def cc_concept_params() -> dict:
         "reactivate": _cc_env_float("CC_NG_CONCEPT_REACTIVATE", 1.1, 0.0, 5.0),
         "match_exempt": os.environ.get("CC_NG_CONCEPT_MATCH_EXEMPT", "0").strip().lower() not in ("0", "", "false", "no", "off"),
         "fire_tree": _cc_env_float("CC_NG_CONCEPT_FIRE_TREE", 0.0, 0.0, 5.0),
+        # [2026-12-06] #1267 habituation at encoding (TRIAL, default off): a concept that keeps being matched lays
+        # each further instance down more weakly. habit_steps = how long a match is remembered (the trace's e-folding
+        # time in engine steps); habit_half = the trace at which a new instance is laid down at half strength.
+        "habit": os.environ.get("CC_NG_CONCEPT_HABIT", "0").strip().lower() not in ("0", "", "false", "no", "off"),
+        "habit_steps": _cc_env_float("CC_NG_CONCEPT_HABIT_STEPS", 3000.0, 1.0, 1e7),
+        "habit_half": _cc_env_float("CC_NG_CONCEPT_HABIT_HALF", 10.0, 0.01, 1e6),
         "also": _cc_env_int("CC_NG_CONCEPT_ALSO", 0, 0, 8),
         "share": _cc_env_float("CC_NG_CONCEPT_SHARE", 0.0, 0.0, 1000.0),
         # [2026-12-06] the state a matched phrase starts at when the match lifts its damping (0 = off: the defaults)
@@ -5284,8 +5301,10 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         cid = mark
         cnode = graph.nodes[cid]
         _cc_concept_set_meta(cnode, cid, "_cc_recognitions", int(cnode.metadata.get("_cc_recognitions", 0)) + 1, journal)
+        _hab = _cc_concept_habit(graph, cid, tree_id, params, journal) if encoding else 1.0   # [2026-12-06] #1267
         _cc_concept_link(graph, tree_id, cid, params["birth_up"], params, journal)
-        _cc_concept_link(graph, cid, tree_id, params["birth_down"], params, journal)
+        if _hab >= 1.0 or find_synapse_id_safe(graph, cid, tree_id) is None:
+            _cc_concept_link(graph, cid, tree_id, params["birth_down"] * _hab, params, journal)
         if params.get("match_exempt"):
             # the deposit of an exact repeat has just re-stamped this tree's damping (_cc_deposit_memory_node); its concept exists, so
             # the exemption applies again (Grok review 2026-11-30: without this a repeated matched tree was damped anew)
@@ -5340,8 +5359,12 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         else:
             _cc_concept_set_meta(cnode, cid, "_cc_label_sim", holder_sim, journal)
         _cc_concept_write_row(graph, vector_db, cid, new, journal)
+    # [2026-12-06] #1267: an instance of a concept that keeps being matched is laid down more weakly (the link by
+    # which the concept would bring it back to mind, and the firing of the new phrase itself); the concept is touched
+    # as always, and the phrase still evokes its concept.
+    _hab = _cc_concept_habit(graph, cid, tree_id, params, journal) if (encoding and outcome == "matched") else 1.0
     _cc_concept_link(graph, tree_id, cid, params["birth_up"], params, journal)
-    _cc_concept_link(graph, cid, tree_id, params["birth_down"], params, journal)
+    _cc_concept_link(graph, cid, tree_id, params["birth_down"] * _hab, params, journal)
     if node.metadata.get("_cc_concept_id") != cid:
         _cc_concept_detach_row_meta(graph, vector_db, tree_id, node, journal)
         _cc_concept_set_meta(node, tree_id, "_cc_concept_id", cid, journal)
@@ -5353,8 +5376,53 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, journal)
     if encoding and outcome in ("matched", "created") and params.get("fire_tree", 0.0) > 0.0:
         # the experience fires its own idea (TRIAL, default off): the same stimulus the concept gets, on the tree itself
-        _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"]}, journal)
+        _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"] * _hab}, journal)
     return outcome
+
+
+def find_synapse_id_safe(graph, pre, post):
+    """The tree<->concept synapse between two nodes, or None (also None when the lookup itself fails)."""
+    try:
+        from cc_topology_merge import find_synapse_id
+        return find_synapse_id(graph, pre, post, match=_cc_is_bind_tree_synapse)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _cc_concept_habit(graph, cid, tree_id, params, journal) -> float:
+    """#1267, habituation at encoding. How strongly THIS instance of concept `cid` is laid down, 0..1: 1 / (1 +
+    (h / habit_half)^2), h = the concept's trace of recent matches as it stood BEFORE this turn (it fades with the
+    mind's own steps over habit_steps and gains 1 per turn that matches it, however many of the turn's phrases do).
+    A line that ends every report reaches a large trace and its further copies are laid down at almost nothing; an
+    idea that comes up a few times a day keeps nearly full strength. No list of phrases, no bar on a concept's size:
+    the concept's own repetition decides, by degrees. Off = 1.0 and nothing is written."""
+    try:
+        if not params.get("habit"):
+            return 1.0
+        import math
+        cnode = graph.nodes[cid]
+        md = cnode.metadata
+        now = int(graph.timestep)
+        forest = str(tree_id).split("::tree::", 1)[0]
+        h = float(md.get("_cc_habit", 0.0) or 0.0)
+        _l = md.get("_cc_habit_step")
+        last = now if _l is None else int(_l)          # (a step of 0 is a step, not "missing")
+        if now > last:
+            h *= math.exp(-float(now - last) / float(params["habit_steps"]))
+        if md.get("_cc_habit_turn") == forest:
+            h_before = float(md.get("_cc_habit_before", 0.0) or 0.0)      # this turn was already counted
+        else:
+            h_before = h
+            _cc_concept_set_meta(cnode, cid, "_cc_habit_before", h_before, journal)
+            _cc_concept_set_meta(cnode, cid, "_cc_habit_turn", forest, journal)
+            h += 1.0
+        _cc_concept_set_meta(cnode, cid, "_cc_habit", h, journal)
+        _cc_concept_set_meta(cnode, cid, "_cc_habit_step", now, journal)
+        x = h_before / float(params["habit_half"])
+        return 1.0 / (1.0 + x * x)
+    except Exception as exc:  # noqa: BLE001 -- never costs a deposit: full strength
+        logger.debug("_cc_concept_habit failed (%r)", exc)
+        return 1.0
 
 
 def _cc_concept_lift_damping(graph, tree_id, node, journal, params=None) -> bool:
