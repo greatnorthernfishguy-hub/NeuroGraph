@@ -11,6 +11,18 @@
 #       depends on it, and it existed nowhere in the engine (stack audit 2026-12-06, go-live plan s3). Josh 12-02: "We
 #       can test it."
 # How:  two settings in cc_concept_params; tests/test_cc_concepts_stage1.py.
+# [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the replay tag (TRIAL, CC_NG_SLEEP_REPLAY_TAG, off)
+# What: with CC_NG_SLEEP_REPLAY_TAG=1 (and CC_NG_SLEEP_REPLAY=1) a sleep replays the turns that carry the largest
+#       replay tags (NodeStore.replay_by_tag) in place of "today's first, then the stirred". cc_replay_tag_note /
+#       cc_replay_tag_settle tag a new turn with its surprise when it happened (the mind's own count of predictions that
+#       did not come true per step after the deposit, against what a turn usually breaks); _cc_replay_tag_revisit raises the turns under a concept an
+#       experience brings up again, shared among its phrases; a replayed turn keeps tag_spend of its tag; a night's
+#       replay that ran to its end fades every tag by tag_fade. Off = the 12-05 chooser exactly.
+# Why:  SLEEPR3: the "stirred" rule picked the same old turns every night (the Tonic's thread and replay itself fed
+#       the trace it read), and 180 of 200 new turns lost their turn after night one. Vault 06-05: revisitation +
+#       salience + surprise; recency is a gradient. Josh 2026-12-06: "yes you may reword it".
+# How:  docs superpowers/specs/2026-11-29-sleep-replay-design.md s9.3, s9.7. Needs ng-tract-rs
+#       cc-laptop-replay-tag-20261206. Tests: tests/test_cc_sleep_replay.py.
 # [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- sleep replay, stage A (TRIAL, CC_NG_SLEEP_REPLAY, off)
 # What: cc_replay_params, cc_sleep_replay (+ _cc_replay_concepts, _cc_replay_drive): the replay half of a sleep, called
 #       by the daemon before the clearing half. Existing engine functions only (tonic_unified_drive, inject_reward);
@@ -4677,7 +4689,113 @@ def cc_replay_params() -> dict:
             "gain": _cc_env_float("CC_NG_SLEEP_REPLAY_GAIN", 1.0, 0.0, 1.0),
             "strength": _cc_env_float("CC_NG_SLEEP_REPLAY_STRENGTH", 1.1, 1.0, 3.0),
             "stir": _cc_env_float("CC_NG_NODE_HOMEO_INPUT_RATE_MIN", 0.0005, 0.0, 1.0),
-            "max_secs": _cc_env_float("CC_NG_SLEEP_REPLAY_MAX_SECS", 900.0, 1.0, 7200.0)}
+            "max_secs": _cc_env_float("CC_NG_SLEEP_REPLAY_MAX_SECS", 900.0, 1.0, 7200.0),
+            # [2026-12-06] the replay tag (replay design s9.3; Josh 12-06: reword the 11-29 ruling): which turns a sleep
+            # replays is read from one tag per turn. tag_spend = what a replayed turn keeps of its tag; tag_fade = what
+            # every tag keeps at the end of a night's replay; tag_revisit = what a waking revisit adds, shared among
+            # the phrases of the concept that was brought up.
+            "tag": _cc_env_int("CC_NG_SLEEP_REPLAY_TAG", 0, 0, 1) == 1,
+            "tag_spend": _cc_env_float("CC_NG_SLEEP_REPLAY_TAG_SPEND", 0.3, 0.0, 1.0),
+            "tag_fade": _cc_env_float("CC_NG_SLEEP_REPLAY_TAG_FADE", 0.7, 0.0, 1.0),
+            "tag_revisit": _cc_env_float("CC_NG_SLEEP_REPLAY_TAG_REVISIT", 0.25, 0.0, 4.0)}
+
+
+def cc_replay_tag_on(graph) -> bool:
+    """The replay tag is in use: replay and its tag switch are on, and the node store has the column."""
+    p = cc_replay_params()
+    return bool(p["on"] and p["tag"] and hasattr(getattr(graph, "nodes", None), "replay_tag_add"))
+
+
+def cc_prediction_misses(graph):
+    """The mind's running count of predictions that did not come true (the S18 receiver's and the synapse-level
+    predictions' misses), or None when the engine does not keep it. Read before and after a turn's deposit: the
+    difference is how much the turn surprised the mind."""
+    try:
+        return int(getattr(graph, "_total_predictions_errors"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def cc_replay_tag_settle(graph) -> int:
+    """Give every turn that is waiting for it its tag: its surprise when it happened (Josh 11-29 / 12-06). A turn's
+    surprise shows in the steps AFTER its deposit, so the deposit only notes the mind's miss count and step
+    (cc_replay_tag_note) and the tag is settled here, at the next deposit or when a sleep begins: the predictions that
+    did not come true per step since the note, set against what a turn usually breaks (a running average the graph
+    keeps in memory; no fixed bar). A turn with no step behind it yet, and the first one after a start, read 0.5.
+    Returns how many turns were tagged. Never raises."""
+    try:
+        pend = graph.__dict__.get("_cc_tag_pending") or []
+        if not pend:
+            return 0
+        now, ts = cc_prediction_misses(graph), int(graph.timestep)
+        if now is None:
+            graph.__dict__["_cc_tag_pending"] = []
+            return 0
+        ids, amounts = [], []
+        with graph._step_lock:
+            for forest, m0, t0 in pend:
+                steps = ts - int(t0)
+                rate = (max(0.0, float(now - int(m0))) / steps) if steps > 0 else None
+                avg = graph.__dict__.get("_cc_deposit_miss_avg")
+                if rate is None or avg is None:
+                    sv = 0.5
+                else:
+                    sv = rate / (rate + float(avg)) if (rate + float(avg)) > 0.0 else 0.0
+                if rate is not None:
+                    graph.__dict__["_cc_deposit_miss_avg"] = rate if avg is None else 0.9 * float(avg) + 0.1 * rate
+                if sv > 0.0:
+                    ids.append(str(forest)); amounts.append(float(sv))
+            graph.__dict__["_cc_tag_pending"] = []
+            return int(graph.nodes.replay_tag_add(ids, amounts)) if ids else 0
+    except Exception as exc:  # noqa: BLE001 -- a tag must never break a deposit or a sleep
+        logger.debug("cc_replay_tag_settle failed (%r)", exc)
+        return 0
+
+
+def cc_replay_tag_note(graph, forest_id) -> bool:
+    """A turn was just deposited: settle the turns before it, then note this one's starting point. Off, or no turn
+    id: nothing. Never raises."""
+    try:
+        if not forest_id or not cc_replay_tag_on(graph):
+            return False
+        cc_replay_tag_settle(graph)
+        m = cc_prediction_misses(graph)
+        if m is None:
+            return False
+        with graph._step_lock:
+            graph.__dict__.setdefault("_cc_tag_pending", []).append((str(forest_id), int(m), int(graph.timestep)))
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("cc_replay_tag_note failed (%r)", exc)
+        return False
+
+
+def _cc_replay_tag_revisit(graph, cid) -> int:
+    """A waking experience brought concept `cid` up again: the stored turns whose phrases hang under it are revisited.
+    The amount is shared among those phrases (the fan effect: a concept with a hundred instances gives each a
+    hundredth), so a line that ends every report cannot tag everything. Returns how many turns were raised."""
+    try:
+        if not cc_replay_tag_on(graph):
+            return 0
+        amount = float(cc_replay_params()["tag_revisit"])
+        if amount <= 0.0:
+            return 0
+        turns = {}
+        n = 0
+        for sid in list(getattr(graph, "_outgoing", {}).get(cid, ()) or ()):
+            syn = graph.synapses.get(sid)
+            post = getattr(syn, "post_node_id", None) if syn is not None else None
+            if post and "::tree::" in post:
+                n += 1
+                t = post.split("::tree::", 1)[0]
+                turns[t] = turns.get(t, 0) + 1
+        if not turns:
+            return 0
+        ids = list(turns)
+        return int(graph.nodes.replay_tag_add(ids, [amount * turns[t] / n for t in ids]))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("_cc_replay_tag_revisit failed (%r)", exc)
+        return 0
 
 
 def _cc_replay_concepts(graph, trees) -> list:
@@ -4738,12 +4856,16 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
         if cc_cause_mark(graph) is None:
             res["stopped"] = "regulation follows cause is off"
             return res
-        pick = getattr(graph.nodes, "replay_candidates", None)
+        _tag = bool(p.get("tag"))
+        if _tag:
+            cc_replay_tag_settle(graph)      # the day's last turns get their tags before the night chooses
+        pick = getattr(graph.nodes, "replay_by_tag" if _tag else "replay_candidates", None)
         if pick is None:
-            res["stopped"] = "the node store has no replay_candidates"
+            res["stopped"] = "the node store has no %s" % ("replay_by_tag" if _tag else "replay_candidates")
             return res
         from tonic_thread import tonic_unified_drive as drive_fn
-        cands = list(pick(int(since_ts), int(p["episodes"]), float(p["stir"])))
+        # [2026-12-06] with the tag, the night's episodes are the turns that carry the largest tags (no "today")
+        cands = list(pick(int(p["episodes"])) if _tag else pick(int(since_ts), int(p["episodes"]), float(p["stir"])))
         if not cands:
             res["stopped"] = "nothing to replay"
             return res
@@ -4781,8 +4903,12 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
             if done:
                 res["episodes"] += 1
                 res["today" if int(tier) == 0 else "stirred"] += 1
+                if _tag:        # capture spends the tag: a replayed turn drops down the list
+                    graph.nodes.replay_tag_spend([forest], float(p["tag_spend"]))
             if res["stopped"]:
                 break
+        if _tag and not res["stopped"]:      # a night's replay that ran to its end fades what is left
+            res["tags_left"] = int(graph.nodes.replay_tag_fade(float(p["tag_fade"])))
         res["steps"] = int(graph.timestep) - ts0
     except Exception as exc:  # noqa: BLE001 -- a replay must never break a sleep
         res["stopped"] = "error: %r" % (exc,)
@@ -5248,6 +5374,8 @@ def _cc_concept_reactivate(graph, cid, params, journal):
     _cc_concept_journal_add(journal, ("volt", cid, float(cnode.voltage)))
     # [2026-12-04] regulation follows cause: the experience stimulates this on purpose, by this much
     cc_cause_seed(graph, [cid], [params["reactivate"] * need])
+    if cid.startswith("cc:concept::"):      # [2026-12-06] the replay tag: the turns under this concept are revisited
+        _cc_replay_tag_revisit(graph, cid)
     graph.stimulate(cid, params["reactivate"] * need)
 
 
