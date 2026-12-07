@@ -4648,8 +4648,9 @@ def _cc_growth_sync(graph, mark) -> bool:
         if len(have) < 2 or (want and not hasattr(mark, "sources")):
             if p["on"] and not _CC_CAUSE_WARNED[4]:
                 _CC_CAUSE_WARNED[4] = True
-                logger.error("CC_NG_GROWTH_CAUSE is on but the installed ng_tract has no growth setting or no mark "
-                             "sources: the growth rules count every firing, as before")
+                logger.error("CC_NG_GROWTH_CAUSE is on but %s: the growth rules count every firing, as before",
+                             "the synapse store and the hyperedge store are not both native stores with a growth setting"
+                             if len(have) < 2 else "the installed ng_tract's mark has no sources")
             return False
         if p["on"] and mark is None and not _CC_CAUSE_WARNED[4]:
             _CC_CAUSE_WARNED[4] = True

@@ -564,3 +564,50 @@ def test_the_drive_names_its_source_while_the_observer_runs_and_puts_the_key_bac
     g.__dict__["_evoked_source"] = "cc:conv::t1"                 # a replay left its turn there
     tonic_unified_drive(g, ["a"], [1.0], 1, None, source="tonic")
     assert seen[-1] == "tonic" and g.__dict__["_evoked_source"] == "cc:conv::t1"
+
+
+# ---- [2026-12-07] growth follows cause on the real engine: a caused pair strengthens, a background pair does not ----
+def _growth_run(monkeypatch, growth):
+    import ng_tract
+    if not hasattr(ng_tract.SynapseStore, "set_growth_cause"):
+        pytest.skip("ng_tract without growth follows cause")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_CAUSE_GROUPS", "CC_NG_HE_FOLLOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1" if growth else "0")
+    # seed -> t1 and bgx -> t2, three-factor on by default; both stores native (the switch asks for both)
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True}
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("seed", "bgx", "t1", "t2"):
+        g.create_node(node_id=nid)
+    g.create_synapse("seed", "t1", weight=0.3, delay=1)
+    g.create_synapse("bgx", "t2", weight=0.3, delay=1)
+    if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()):
+        pytest.skip("this build does not run the native step with both native stores")
+    assert org.cc_enable_cause(g) is True
+    assert bool(g.synapses.growth_cause()) is growth and bool(g.hyperedges.growth_cause()) is growth
+    g.step()
+    for nid in ("seed", "bgx"):
+        cur = 2.0 * float(g.nodes[nid].threshold)
+        if nid == "seed":
+            org.cc_cause_seed(g, [nid], [cur], source="cc:conv::turn-1")
+        g.stimulate(nid, cur)
+    g.step()                                                 # seed and bgx fire
+    for nid in ("t1", "t2"):
+        g.stimulate(nid, 2.0 * float(g.nodes[nid].threshold))
+    g.step()                                                 # t1 (fed by the seeded node) and t2 (fed by background) fire
+    tr = {}
+    for syn in g.synapses.values():
+        tr[(syn.pre_node_id, syn.post_node_id)] = float(syn.eligibility_trace)
+    return tr, g
+
+
+def test_a_real_step_strengthens_only_the_caused_pair_with_the_switch(monkeypatch):
+    off, _g = _growth_run(monkeypatch, False)
+    assert off[("seed", "t1")] > 0 and off[("bgx", "t2")] > 0            # without the switch every pair is traced
+    on, g = _growth_run(monkeypatch, True)
+    assert on[("seed", "t1")] == pytest.approx(off[("seed", "t1")])      # the caused pair: as before
+    assert on[("bgx", "t2")] == 0.0                                      # the background pair: nothing
+    kept, held = g.synapses.growth_counts()[:2]
+    assert kept >= 1 and held >= 1
