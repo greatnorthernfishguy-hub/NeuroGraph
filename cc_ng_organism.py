@@ -3,6 +3,17 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- growth follows cause (TRIAL, CC_NG_GROWTH_CAUSE, off)
+# What: (1) a cause has a source: _cc_source_id; cc_cause_seed(source=) and graph.__dict__["_evoked_source"] (left by
+#       tonic_unified_drive for the Tonic's thread, by _cc_replay_drive for the replayed turn); recognition passes the
+#       depositing turn. (2) cc_growth_params / _cc_growth_sync: CC_NG_GROWTH_CAUSE=1 sets set_growth_cause on the
+#       synapse and hyperedge stores (ng_tract cc-laptop-growth-cause-20261207) wherever the cause mark is synced;
+#       CC_NG_TONIC_HE_BONUS sets graph.config['tonic_he_bonus'] (#1272). (3) cc_growth_caused: hyperedge discovery
+#       on a deposit's step is offered only the marked nodes of the commonest source.
+# Why:  Josh 2026-11-29: thinking, recall and replay wire, background does not; 2026-12-07: the same cause at both ends,
+#       "You are go". Design: docs superpowers/specs/2026-12-07-growth-follows-cause-design.md.
+# How:  every piece is off by default and asks the installed wheel for what it needs; an older wheel logs once and the
+#       growth rules are as before. No protected file is touched.
 # [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- hyperedge output targets by occasions (DIAGNOSTIC, CC_NG_HE_FOLLOW, off)
 # What: cc_follow_params() / _cc_follow_sync(graph): CC_NG_HE_FOLLOW=1 (any follower) or 2 (caused only) sets
 #       HyperedgeStore.set_follow_occasions (ng_tract cc-laptop-mark-through-groups-20261207); synced wherever the
@@ -4538,7 +4549,7 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 # of its firing members carry the mark; a recall sweep and CES's nudges are not seeded yet; a caused prediction's
 # pre-charge does not count; the mark is not saved, so a restart starts with none; a recognition that is rolled back
 # (the concept journal) leaves its mark and its ledger note in place for the mark's window.
-_CC_CAUSE_WARNED = [False, False, False, False]   # [cause, lived time, mark through hyperedges, follow by occasions]
+_CC_CAUSE_WARNED = [False, False, False, False, False]   # [cause, lived time, mark through hyperedges, follow by occasions, growth]
 
 
 def cc_cause_params() -> dict:
@@ -4604,6 +4615,61 @@ def _cc_follow_sync(graph) -> bool:
         return False
 
 
+def cc_growth_params() -> dict:
+    """[2026-12-07] growth follows cause (TRIAL, off; docs superpowers/specs/2026-12-07-growth-follows-cause-design.md;
+    Josh 2026-12-07: "You are go"). on = the stores' growth passes count only firing that carries the mark, with one
+    source at both ends (needs CC_NG_HOMEO_CAUSE). he_bonus = what one hyperedge membership adds to a node's score in
+    the Tonic thread's read (None = the key is left alone, 0.05 in the engine; #1272). fade = hyperedges fade from
+    disuse in sleep (cc_group_fade)."""
+    raw = os.environ.get("CC_NG_TONIC_HE_BONUS", "").strip()
+    bonus = None
+    if raw:
+        try:
+            bonus = min(1.0, max(0.0, float(raw)))
+        except ValueError:
+            bonus = None
+    return {"on": _cc_env_int("CC_NG_GROWTH_CAUSE", 0, 0, 1) == 1,
+            "he_bonus": bonus,
+            "fade": _cc_env_int("CC_NG_HE_FADE", 0, 0, 1) == 1}
+
+
+def _cc_growth_sync(graph, mark) -> bool:
+    """Bring the two stores' growth setting and the Tonic's hyperedge bonus to what the settings say. The stores are
+    asked each time (a restore may clear them). Never raises. Returns whether growth follows cause is in force."""
+    try:
+        p = cc_growth_params()
+        cfg = getattr(graph, "config", None)
+        if p["he_bonus"] is not None and isinstance(cfg, dict) and cfg.get("tonic_he_bonus") != p["he_bonus"]:
+            cfg["tonic_he_bonus"] = p["he_bonus"]
+            logger.info("the Tonic thread's hyperedge bonus: %.3f a hyperedge (CC_NG_TONIC_HE_BONUS)", p["he_bonus"])
+        want = bool(p["on"] and mark is not None)
+        stores = [getattr(graph, "synapses", None), getattr(graph, "hyperedges", None)]
+        have = [s_ for s_ in stores if hasattr(s_, "set_growth_cause") and hasattr(s_, "growth_cause")]
+        if len(have) < 2 or (want and not hasattr(mark, "sources")):
+            if p["on"] and not _CC_CAUSE_WARNED[4]:
+                _CC_CAUSE_WARNED[4] = True
+                logger.error("CC_NG_GROWTH_CAUSE is on but the installed ng_tract has no growth setting or no mark "
+                             "sources: the growth rules count every firing, as before")
+            return False
+        if p["on"] and mark is None and not _CC_CAUSE_WARNED[4]:
+            _CC_CAUSE_WARNED[4] = True
+            logger.error("CC_NG_GROWTH_CAUSE is on but regulation follows cause is not (CC_NG_HOMEO_CAUSE): "
+                         "the growth rules count every firing, as before")
+        changed = False
+        for s_ in have:
+            if bool(s_.growth_cause()) != want:
+                s_.set_growth_cause(want)
+                changed = True
+        if changed:
+            logger.info("growth follows cause: %s", "on (links and hyperedges)" if want else "off")
+        return want
+    except Exception as exc:  # noqa: BLE001
+        if not _CC_CAUSE_WARNED[4]:
+            _CC_CAUSE_WARNED[4] = True
+            logger.error("growth follows cause could not be set (%r): the growth rules count every firing", exc)
+        return False
+
+
 def _cc_lived_time_sync(graph, cause_on: bool) -> bool:
     """Bring the node store's lived-time switch to what the settings say (on only with the cause mark in force).
     The store is asked each time, because a restore clears it. Never raises."""
@@ -4666,6 +4732,7 @@ def cc_cause_mark(graph, params=None):
                 hfn(mark)
         _cc_lived_time_sync(graph, mark is not None)   # [2026-12-05] a restore clears this switch too
         _cc_follow_sync(graph)                         # [2026-12-07]
+        _cc_growth_sync(graph, mark)                   # [2026-12-07]
         return mark
     mark = None
     if p["on"]:
@@ -4717,10 +4784,24 @@ def cc_cause_mark(graph, params=None):
     graph.__dict__["_cc_cause_state"] = (key, mark)
     _cc_lived_time_sync(graph, mark is not None)       # [2026-12-05] lived time rides on the cause mark
     _cc_follow_sync(graph)                             # [2026-12-07]
+    _cc_growth_sync(graph, mark)                       # [2026-12-07]
     return mark
 
 
-def cc_cause_seed(graph, ids, currents=None) -> int:
+_CC_SRC_TONIC = 1
+
+
+def _cc_source_id(key) -> int:
+    """[2026-12-07] The number a cause is known by in the mark: 1 for the Tonic's thread, else a stable number below
+    2^31 made from the key (a turn id for a deposit, its recognition and its replay). The same key always gives the
+    same number, so a turn's replay carries the turn's own source."""
+    if key == "tonic":
+        return _CC_SRC_TONIC
+    import zlib
+    return 2 + (zlib.crc32(str(key).encode("utf-8", "replace")) % (2 ** 31 - 2))
+
+
+def cc_cause_seed(graph, ids, currents=None, source=None) -> int:
     """The mind stimulates these nodes on purpose at this step: mark them as a cause and note the stimulation in the
     regulator's ledger. `currents` (one per id) = what each is about to be given; an id with a current of 0 or less
     is left out (nothing stimulates it), and the ledger gets current x excitability, so a stimulus too small to be
@@ -4737,7 +4818,13 @@ def cc_cause_seed(graph, ids, currents=None) -> int:
             ids, cur = [i for i in ids if i], None
         if not ids:
             return 0
-        k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
+        # [2026-12-07] which cause: the caller's, else what the driver left on the graph ("_evoked_source"), else none
+        # (the mark then gives this call a source of its own). A wheel without sources is seeded as before.
+        key = source if source is not None else graph.__dict__.get("_evoked_source")
+        if key is not None and hasattr(mark, "sources"):
+            k = int(mark.seed(graph.nodes, ids, int(graph.timestep), _cc_source_id(key)))
+        else:
+            k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
         graph.nodes.cause_note(ids, cur)     # a node stimulated on purpose has received caused input
         return k
     except Exception as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
@@ -4745,6 +4832,31 @@ def cc_cause_seed(graph, ids, currents=None) -> int:
             _CC_CAUSE_WARNED[0] = True
             logger.error("cc_cause_seed failed (%r): nothing was marked", exc)
         return 0
+
+
+def cc_growth_caused(graph, fired_ids):
+    """[2026-12-07] What a growth rule outside the stores may count of a step's firing (hyperedge discovery): with
+    growth follows cause in force, the nodes that fired carrying a mark, and of those the ones of the commonest
+    source (one cause at a time). Off: the list as given. Never raises (a failure offers nothing: no growth)."""
+    try:
+        st = graph.__dict__.get("_cc_cause_state")
+        mark = st[1] if isinstance(st, tuple) and len(st) == 2 else None
+        if not (cc_growth_params()["on"] and mark is not None and hasattr(mark, "sources")):
+            return fired_ids
+        if not getattr(getattr(graph, "synapses", None), "growth_cause", lambda: False)():
+            return fired_ids
+        srcs = mark.sources(graph.nodes, list(fired_ids), int(graph.timestep))
+        tally = {}
+        for sv in srcs:
+            if sv >= 0:
+                tally[sv] = tally.get(sv, 0) + 1
+        if not tally:
+            return []
+        top = max(tally, key=lambda k_: tally[k_])
+        return [i for i, sv in zip(fired_ids, srcs) if sv == top]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("cc_growth_caused failed (%r): nothing offered", exc)
+        return []
 
 
 def cc_enable_cause(graph) -> bool:
@@ -4920,7 +5032,7 @@ def _cc_replay_concepts(graph, trees) -> list:
     return out
 
 
-def _cc_replay_drive(graph, ids, strength: float, drive_fn) -> int:
+def _cc_replay_drive(graph, ids, strength: float, drive_fn, source=None) -> int:
     """Stimulate each id to `strength` x what it still needs to reach its threshold, and take one real step, in one
     hold of the step lock. Returns how many were stimulated."""
     with graph._step_lock:
@@ -4933,7 +5045,18 @@ def _cc_replay_drive(graph, ids, strength: float, drive_fn) -> int:
             need = max(0.0, float(nd.threshold) - float(nd.voltage)) / exc
             nn.append(i)
             cc.append(strength * need)
-        drive_fn(graph, nn, cc, 1, None)
+        # [2026-12-07] the replayed turn is the cause of what this drive stimulates (the turn's own source)
+        _had, _prev = "_evoked_source" in graph.__dict__, graph.__dict__.get("_evoked_source")
+        if source is not None:
+            graph.__dict__["_evoked_source"] = source
+        try:
+            drive_fn(graph, nn, cc, 1, None)
+        finally:
+            if source is not None:
+                if _had:
+                    graph.__dict__["_evoked_source"] = _prev
+                else:
+                    graph.__dict__.pop("_evoked_source", None)
     return len(nn)
 
 
@@ -5003,7 +5126,7 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
                 for ids in ([forest], trees, concepts):                              # forward: the stored order
                     if ids:
                         floor()
-                        res["stimulated"] += _cc_replay_drive(graph, ids, float(p["strength"]), drive_fn)
+                        res["stimulated"] += _cc_replay_drive(graph, ids, float(p["strength"]), drive_fn, source=forest)
                 floor()
                 _cc_replay_commit(graph, reward, scope)         # the commit: tag (the traces just written) and capture
                 for _g in range(int(p["gap"])):                 # past the refractory gap before the next pass
@@ -5164,7 +5287,7 @@ def _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, jou
     for c2 in extra:
         _cc_concept_link(graph, tree_id, c2, params["birth_up"], params, journal)
         _cc_concept_link(graph, c2, tree_id, params["birth_down"], params, journal)
-        _cc_concept_reactivate(graph, c2, params, journal)
+        _cc_concept_reactivate(graph, c2, params, journal, source=tree_id.split("::tree::", 1)[0])
     have = [c for c in (node.metadata.get("_cc_concept_also") or []) if c != cid]
     merged = have + [c for c in extra if c not in have]
     if merged != (node.metadata.get("_cc_concept_also") or []):
@@ -5372,13 +5495,13 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
             # the deposit of an exact repeat has just re-stamped this tree's damping (_cc_deposit_memory_node); its concept exists, so
             # the exemption applies again (Grok review 2026-11-30: without this a repeated matched tree was damped anew)
             _cc_concept_lift_damping(graph, tree_id, node, journal, params)   # [2026-12-06 review] the start state holds on a repeat too
-        _cc_concept_reactivate(graph, cid, params, journal)
+        _cc_concept_reactivate(graph, cid, params, journal, source=tree_id.split("::tree::", 1)[0])
         if int(params.get("also", 0) or 0) > 0:   # TRIAL: the same idea again reaches its other concepts too
             for c2 in list(node.metadata.get("_cc_concept_also") or []):
                 if c2 != cid and c2 in graph.nodes:
                     _cc_concept_link(graph, tree_id, c2, params["birth_up"], params, journal)
                     _cc_concept_link(graph, c2, tree_id, params["birth_down"], params, journal)
-                    _cc_concept_reactivate(graph, c2, params, journal)
+                    _cc_concept_reactivate(graph, c2, params, journal, source=tree_id.split("::tree::", 1)[0])
         return "recurred"
     if mark and mark in graph.nodes:
         cid, outcome = mark, "repaired"
@@ -5430,12 +5553,12 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
     if outcome == "matched" and params.get("match_exempt"):
         _cc_concept_lift_damping(graph, tree_id, node, journal, params)
     if outcome != "repaired":
-        _cc_concept_reactivate(graph, cid, params, journal)
+        _cc_concept_reactivate(graph, cid, params, journal, source=tree_id.split("::tree::", 1)[0])
     if outcome == "matched" and int(params.get("also", 0) or 0) > 0:
         _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, journal)
     if encoding and outcome in ("matched", "created") and params.get("fire_tree", 0.0) > 0.0:
         # the experience fires its own idea (TRIAL, default off): the same stimulus the concept gets, on the tree itself
-        _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"]}, journal)
+        _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"]}, journal, source=tree_id.split("::tree::", 1)[0])
     return outcome
 
 
@@ -5472,7 +5595,7 @@ def _cc_concept_lift_damping(graph, tree_id, node, journal, params=None) -> bool
     return True
 
 
-def _cc_concept_reactivate(graph, cid, params, journal):
+def _cc_concept_reactivate(graph, cid, params, journal, source=None):
     """Make the recognised concept fire with the turn (spec §5.1): a stimulus of `reactivate` x what brings it from
     its current voltage to its own threshold (graph.stimulate scales by intrinsic_excitability)."""
     if params["reactivate"] <= 0.0:
@@ -5486,7 +5609,7 @@ def _cc_concept_reactivate(graph, cid, params, journal):
         return
     _cc_concept_journal_add(journal, ("volt", cid, float(cnode.voltage)))
     # [2026-12-04] regulation follows cause: the experience stimulates this on purpose, by this much
-    cc_cause_seed(graph, [cid], [params["reactivate"] * need])
+    cc_cause_seed(graph, [cid], [params["reactivate"] * need], source=source)   # [2026-12-07] the depositing turn
     graph.stimulate(cid, params["reactivate"] * need)
 
 
@@ -6243,7 +6366,7 @@ def cc_deposit_step(graph, ingested):
             if ingested and graph.config.get("three_factor_enabled", False):
                 graph.inject_reward(0.1)
             if result.fired_node_ids:
-                graph.discover_hyperedges(list(result.fired_node_ids))
+                graph.discover_hyperedges(cc_growth_caused(graph, list(result.fired_node_ids)))
         return result
     except Exception as exc:
         logger.debug("CC deposit step failed (non-fatal): %s", exc)

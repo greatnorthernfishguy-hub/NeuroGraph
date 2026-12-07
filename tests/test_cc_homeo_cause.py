@@ -86,7 +86,9 @@ def fake_mark(monkeypatch):
     monkeypatch.delenv("CC_NG_CAUSE_GROUPS", raising=False)
     for k in ("CC_NG_HE_FOLLOW", "CC_NG_HE_FOLLOW_MIN", "CC_NG_HE_FOLLOW_FADE", "CC_NG_HE_FOLLOW_GAP"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False, False, False, False])
+    for k in ("CC_NG_GROWTH_CAUSE", "CC_NG_TONIC_HE_BONUS", "CC_NG_HE_FADE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False, False, False, False, False])
 
 
 def test_off_by_default_nothing_is_called(fake_mark):
@@ -245,7 +247,7 @@ def test_concept_reactivation_seeds_before_it_stimulates(fake_mark, monkeypatch)
     order = []
     amounts = []
     monkeypatch.setattr(org, "cc_cause_seed",
-                        lambda graph, ids, currents=None: (order.append(("seed", list(ids))), amounts.extend(currents or [])) and 0)
+                        lambda graph, ids, currents=None, source=None: (order.append(("seed", list(ids))), amounts.extend(currents or [])) and 0)
     g = Graph()
     g.create_node(node_id="cc:concept::x")
     real = g.stimulate
@@ -431,3 +433,134 @@ def test_follow_switch_on_a_store_without_it_logs_once(fake_mark, monkeypatch, c
     with caplog.at_level("ERROR"):
         org.cc_cause_mark(g); org.cc_cause_mark(g)
     assert sum("CC_NG_HE_FOLLOW" in r.getMessage() for r in caplog.records) == 1
+
+
+# ---- [2026-12-07] growth follows cause (CC_NG_GROWTH_CAUSE): sources, the stores' switch, the discovery filter ----
+class _MarkS(_Mark):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.src = {}
+
+    def seed(self, nodes, ids, ts, source=None):
+        self.seeds.append((list(ids), ts, source))
+        for i in ids:
+            self.src[i] = -2 if source is None else source
+        return len(ids)
+
+    def sources(self, nodes, ids, ts):
+        return [self.src.get(i, -1) for i in ids]
+
+
+class _GrowStore(_FollowStore):
+    def __init__(self):
+        super().__init__()
+        self.growth = False
+        self.growth_sets = 0
+
+    def set_growth_cause(self, on=False):
+        self.growth_sets += 1
+        self.growth = bool(on)
+
+    def growth_cause(self):
+        return self.growth
+
+
+def _grow_world(monkeypatch, mark_cls=_MarkS):
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=mark_cls))
+    g = _G(_GrowStore()); g.hyperedges = _GrowStore(); g.config = {}
+    return g
+
+
+def test_a_source_number_is_stable_and_the_tonic_has_its_own():
+    a = org._cc_source_id("cc:conv::abc")
+    assert a == org._cc_source_id("cc:conv::abc") and 2 <= a < 2 ** 31
+    assert org._cc_source_id("cc:conv::abd") != a and org._cc_source_id("tonic") == 1
+
+
+def test_a_seed_carries_its_source_from_the_caller_or_from_the_driver(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _grow_world(monkeypatch)
+    m = org.cc_cause_mark(g)
+    org.cc_cause_seed(g, ["a"])                                  # nobody says: the mark's own source
+    org.cc_cause_seed(g, ["b"], source="cc:conv::t1")
+    g.__dict__["_evoked_source"] = "tonic"
+    g.__dict__["_evoked_seed"](["c"])                            # the hook the Tonic's drive calls
+    assert [x[2] for x in m.seeds] == [None, org._cc_source_id("cc:conv::t1"), 1]
+
+
+def test_a_wheel_without_sources_is_seeded_as_before(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _G(_Store())
+    m = org.cc_cause_mark(g)
+    assert org.cc_cause_seed(g, ["a"], source="cc:conv::t1") == 1 and m.seeds == [(["a"], 7)]
+
+
+def test_growth_switch_sets_both_stores_and_follows_the_settings(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _grow_world(monkeypatch)
+    org.cc_cause_mark(g)
+    assert g.synapses.growth_sets == 0 and g.hyperedges.growth_sets == 0     # off: asked, never set
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1")
+    org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert g.synapses.growth and g.hyperedges.growth and g.synapses.growth_sets == 1
+    g.synapses.growth = False                                    # a restore cleared one store
+    org.cc_cause_mark(g)
+    assert g.synapses.growth
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "0")                 # the mark goes: growth cannot follow it
+    org.cc_cause_mark(g)
+    assert not g.synapses.growth and not g.hyperedges.growth
+
+
+def test_growth_switch_without_the_mark_or_on_an_older_wheel_logs_once(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1")
+    g = _grow_world(monkeypatch)
+    with caplog.at_level("ERROR"):
+        org.cc_cause_mark(g); org.cc_cause_mark(g)               # no CC_NG_HOMEO_CAUSE
+    assert not g.synapses.growth
+    assert sum("CC_NG_GROWTH_CAUSE" in r.getMessage() for r in caplog.records) == 1
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False] * 5)
+    caplog.clear()
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g2 = _G(_Store())                                            # stores with no growth setting
+    with caplog.at_level("ERROR"):
+        org.cc_cause_mark(g2); org.cc_cause_mark(g2)
+    assert sum("CC_NG_GROWTH_CAUSE" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_the_tonic_bonus_is_set_only_when_asked(fake_mark, monkeypatch):
+    g = _grow_world(monkeypatch)
+    org.cc_cause_mark(g)
+    assert "tonic_he_bonus" not in g.config
+    monkeypatch.setenv("CC_NG_TONIC_HE_BONUS", "0")
+    org.cc_cause_mark(g)
+    assert g.config["tonic_he_bonus"] == 0.0
+    monkeypatch.setenv("CC_NG_TONIC_HE_BONUS", "junk")
+    org.cc_cause_mark(g)
+    assert g.config["tonic_he_bonus"] == 0.0                     # a bad value changes nothing
+
+
+def test_discovery_is_offered_only_the_marked_nodes_of_one_cause(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _grow_world(monkeypatch)
+    m = org.cc_cause_mark(g)
+    fired = ["a", "b", "c", "d", "e"]
+    assert org.cc_growth_caused(g, fired) == fired               # off: as given
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1")
+    org.cc_cause_mark(g)
+    assert org.cc_growth_caused(g, fired) == []                  # nothing marked: nothing offered
+    m.src.update({"a": 5, "b": 5, "c": 9})
+    assert org.cc_growth_caused(g, fired) == ["a", "b"]
+
+
+def test_the_drive_names_its_source_while_the_observer_runs_and_puts_the_key_back():
+    g = Graph(config={"tonic_unified_step": True})
+    for nid in ("a", "b"):
+        g.create_node(node_id=nid)
+    seen = []
+    g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append(g.__dict__.get("_evoked_source"))
+    tonic_unified_drive(g, ["a"], [1.0], 1)
+    tonic_unified_drive(g, ["a"], [1.0], 1, None, source="tonic")
+    assert seen == [None, "tonic"] and "_evoked_source" not in g.__dict__
+    g.__dict__["_evoked_source"] = "cc:conv::t1"                 # a replay left its turn there
+    tonic_unified_drive(g, ["a"], [1.0], 1, None, source="tonic")
+    assert seen[-1] == "tonic" and g.__dict__["_evoked_source"] == "cc:conv::t1"

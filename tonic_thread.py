@@ -26,6 +26,12 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
+# [2026-12-07] DudeMan CC (SQ11, growth follows cause) -- tonic_unified_drive(source=None): who is driving
+# What: with a source given, graph.__dict__["_evoked_source"] holds it while the "_evoked_seed" observer is called
+#       (under the drive's hold of the step lock) and is put back after. The thread's own two drives pass "tonic".
+#       No observer, or no source: nothing changes.
+# Why:  growth must ask for the SAME cause at both ends (Josh 2026-12-07), so a cause has to say which it is.
+#       Design: docs superpowers/specs/2026-12-07-growth-follows-cause-design.md s8.
 # [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- #1272: the thread's read takes its hyperedge bonus from config
 # What: _read_active_nodes adds graph.config['tonic_he_bonus'] per hyperedge a node belongs to (read live; absent =
 #       0.05, exactly as before). The CC organism sets it from CC_NG_TONIC_HE_BONUS; 0 = membership adds nothing.
@@ -219,7 +225,7 @@ def new_unified_stats() -> Dict[str, Any]:
 
 
 def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], steps: int,
-                        stats: Optional[Dict[str, Any]] = None):
+                        stats: Optional[Dict[str, Any]] = None, source: Optional[str] = None):
     """[2026-10-21] RD §2: one Tonic sweep as REAL physics — stimulate the seeds, then graph.step() `steps` times.
 
     The prime is graph.stimulate(nid, current) (voltage += current x intrinsic_excitability, the same prime the write
@@ -280,10 +286,23 @@ def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], 
                     # nodes this drive stimulates and by how much, at the step it does. Absent = nothing called (every other host).
                     _seed = graph.__dict__.get("_evoked_seed")
                     if _seed is not None:
+                        # [2026-12-07] `source` names who is driving (the thread passes "tonic"); it is left on the
+                        # graph as "_evoked_source" for the length of the observer's call, under this hold of the
+                        # step lock, so the observer can tell one cause from another. None = nothing is set.
+                        _had = "_evoked_source" in graph.__dict__
+                        _prev = graph.__dict__.get("_evoked_source")
+                        if source is not None:
+                            graph.__dict__["_evoked_source"] = source
                         try:
                             _seed(list(node_ids), list(currents))
                         except Exception:  # noqa: BLE001 -- an observer never breaks the drive
                             logger.debug("tonic_unified_drive: the _evoked_seed observer raised", exc_info=True)
+                        finally:
+                            if source is not None:
+                                if _had:
+                                    graph.__dict__["_evoked_source"] = _prev
+                                else:
+                                    graph.__dict__.pop("_evoked_source", None)
                     for nid, cur in zip(node_ids, currents):
                         try:
                             graph.stimulate(nid, cur)
@@ -594,7 +613,7 @@ class TonicThread:
         # PROPAGATE: write-mode — exploration shapes topology
         if tonic_unified_on(self._graph):   # [2026-10-21] RD §2: the real step() (switch off = the sweep below)
             result = tonic_unified_drive(self._graph, inject_ids, inject_currents,
-                                         self._config.propagation_steps, self._unified_stats)
+                                         self._config.propagation_steps, self._unified_stats, source="tonic")
         else:
             result = self._graph.prime_and_propagate(
                 node_ids=inject_ids,
@@ -658,7 +677,7 @@ class TonicThread:
             return
         try:
             if tonic_unified_on(self._graph):   # [2026-10-21] RD §2: the whisper, then one real step()
-                tonic_unified_drive(self._graph, ids, currents, 1, self._unified_stats)
+                tonic_unified_drive(self._graph, ids, currents, 1, self._unified_stats, source="tonic")
             else:
                 self._graph.prime_and_propagate(
                     node_ids=ids, currents=currents,
