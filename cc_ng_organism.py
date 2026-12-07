@@ -4716,26 +4716,34 @@ def cc_prediction_misses(graph):
         return None
 
 
+_CC_TAG_FIRST = 0.1     # what a new turn carries from its deposit until its surprise is settled (never untaggable)
+
+
 def cc_replay_tag_settle(graph) -> int:
     """Give every turn that is waiting for it its tag: its surprise when it happened (Josh 11-29 / 12-06). A turn's
     surprise shows in the steps AFTER its deposit, so the deposit only notes the mind's miss count and step
     (cc_replay_tag_note) and the tag is settled here, at the next deposit or when a sleep begins: the predictions that
     did not come true per step since the note, set against what a turn usually breaks (a running average the graph
-    keeps in memory; no fixed bar). A turn with no step behind it yet, and the first one after a start, read 0.5.
-    Returns how many turns were tagged. Never raises."""
+    keeps in memory; no fixed bar). A turn with no step behind it yet, and the first one after a start, read 0.5. A
+    note taken before a restore (its step or miss count is ahead of the mind's) is dropped: the turn keeps what its
+    deposit gave it. Returns how many turns were tagged. Never raises.
+    [2026-12-06 review, Grok 4.7] the list is taken and the counters are read inside the step lock (a deposit and a
+    sleep could both settle the same turn, and one could drop the other's note)."""
     try:
-        pend = graph.__dict__.get("_cc_tag_pending") or []
-        if not pend:
-            return 0
-        now, ts = cc_prediction_misses(graph), int(graph.timestep)
-        if now is None:
-            graph.__dict__["_cc_tag_pending"] = []
-            return 0
-        ids, amounts = [], []
         with graph._step_lock:
+            pend = graph.__dict__.get("_cc_tag_pending") or []
+            graph.__dict__["_cc_tag_pending"] = []
+            if not pend:
+                return 0
+            now, ts = cc_prediction_misses(graph), int(graph.timestep)
+            if now is None:
+                return 0
+            ids, amounts = [], []
             for forest, m0, t0 in pend:
                 steps = ts - int(t0)
-                rate = (max(0.0, float(now - int(m0))) / steps) if steps > 0 else None
+                if steps < 0 or now < int(m0):
+                    continue
+                rate = (float(now - int(m0)) / steps) if steps > 0 else None
                 avg = graph.__dict__.get("_cc_deposit_miss_avg")
                 if rate is None or avg is None:
                     sv = 0.5
@@ -4743,9 +4751,8 @@ def cc_replay_tag_settle(graph) -> int:
                     sv = rate / (rate + float(avg)) if (rate + float(avg)) > 0.0 else 0.0
                 if rate is not None:
                     graph.__dict__["_cc_deposit_miss_avg"] = rate if avg is None else 0.9 * float(avg) + 0.1 * rate
-                if sv > 0.0:
-                    ids.append(str(forest)); amounts.append(float(sv))
-            graph.__dict__["_cc_tag_pending"] = []
+                if sv > _CC_TAG_FIRST:          # the deposit already gave _CC_TAG_FIRST
+                    ids.append(str(forest)); amounts.append(float(sv) - _CC_TAG_FIRST)
             return int(graph.nodes.replay_tag_add(ids, amounts)) if ids else 0
     except Exception as exc:  # noqa: BLE001 -- a tag must never break a deposit or a sleep
         logger.debug("cc_replay_tag_settle failed (%r)", exc)
@@ -4753,16 +4760,20 @@ def cc_replay_tag_settle(graph) -> int:
 
 
 def cc_replay_tag_note(graph, forest_id) -> bool:
-    """A turn was just deposited: settle the turns before it, then note this one's starting point. Off, or no turn
-    id: nothing. Never raises."""
+    """A turn was deposited and kept: settle the turns before it, raise the older turns it revisited
+    (_cc_replay_tag_revisit queued them during recognition), give this turn its first small tag (so a restart before
+    the settle cannot leave it untaggable), and note its starting point. Off, or no turn id: nothing. Never raises."""
     try:
         if not forest_id or not cc_replay_tag_on(graph):
-            return False
-        cc_replay_tag_settle(graph)
-        m = cc_prediction_misses(graph)
-        if m is None:
+            cc_replay_tag_drop(graph)
             return False
         with graph._step_lock:
+            cc_replay_tag_settle(graph)
+            _cc_replay_tag_revisit_apply(graph, str(forest_id))
+            graph.nodes.replay_tag_add([str(forest_id)], [_CC_TAG_FIRST])
+            m = cc_prediction_misses(graph)
+            if m is None:
+                return False
             graph.__dict__.setdefault("_cc_tag_pending", []).append((str(forest_id), int(m), int(graph.timestep)))
         return True
     except Exception as exc:  # noqa: BLE001
@@ -4770,32 +4781,50 @@ def cc_replay_tag_note(graph, forest_id) -> bool:
         return False
 
 
-def _cc_replay_tag_revisit(graph, cid) -> int:
-    """A waking experience brought concept `cid` up again: the stored turns whose phrases hang under it are revisited.
-    The amount is shared among those phrases (the fan effect: a concept with a hundred instances gives each a
-    hundredth), so a line that ends every report cannot tag everything. Returns how many turns were raised."""
+def cc_replay_tag_drop(graph) -> None:
+    """A deposit failed or was rolled back: the revisits it queued are forgotten (review 12-06: a rolled-back turn
+    must not leave tags on the turns it touched)."""
     try:
-        if not cc_replay_tag_on(graph):
-            return 0
-        amount = float(cc_replay_params()["tag_revisit"])
-        if amount <= 0.0:
-            return 0
-        turns = {}
-        n = 0
+        graph.__dict__.pop("_cc_tag_revisits", None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _cc_replay_tag_revisit(graph, cid) -> None:
+    """A waking experience brought concept `cid` up again. Queued only: the turn's deposit may still be rolled back, so
+    the tags are raised when the deposit is kept (cc_replay_tag_note)."""
+    try:
+        if cc_replay_tag_on(graph):
+            graph.__dict__.setdefault("_cc_tag_revisits", []).append(str(cid))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _cc_replay_tag_revisit_apply(graph, own_forest) -> int:
+    """Raise the stored turns whose phrases hang under the concepts this deposit brought up. Per concept the amount is
+    shared among its phrases (the fan effect: a concept with a hundred instances gives each a hundredth), so a line
+    that ends every report cannot tag everything. The depositing turn's own phrases are left out of both the count
+    and the raise (review 12-06: a new turn was being revisited by its own deposit). Returns how many turn tags were
+    raised."""
+    cids = graph.__dict__.pop("_cc_tag_revisits", None) or []
+    amount = float(cc_replay_params()["tag_revisit"])
+    if not cids or amount <= 0.0:
+        return 0
+    own = str(own_forest) + "::tree::"
+    k = 0
+    for cid in cids:
+        turns, n = {}, 0
         for sid in list(getattr(graph, "_outgoing", {}).get(cid, ()) or ()):
             syn = graph.synapses.get(sid)
             post = getattr(syn, "post_node_id", None) if syn is not None else None
-            if post and "::tree::" in post:
+            if post and "::tree::" in post and not post.startswith(own):
                 n += 1
                 t = post.split("::tree::", 1)[0]
                 turns[t] = turns.get(t, 0) + 1
-        if not turns:
-            return 0
-        ids = list(turns)
-        return int(graph.nodes.replay_tag_add(ids, [amount * turns[t] / n for t in ids]))
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("_cc_replay_tag_revisit failed (%r)", exc)
-        return 0
+        if turns:
+            ids = list(turns)
+            k += int(graph.nodes.replay_tag_add(ids, [amount * turns[t] / n for t in ids]))
+    return k
 
 
 def _cc_replay_concepts(graph, trees) -> list:
@@ -5369,13 +5398,13 @@ def _cc_concept_reactivate(graph, cid, params, journal):
     cnode = graph.nodes[cid]
     exc = max(float(getattr(cnode, "intrinsic_excitability", 1.0) or 1.0), 1e-6)
     need = max(0.0, float(cnode.threshold) - float(cnode.voltage)) / exc
+    if cid.startswith("cc:concept::"):      # [2026-12-06] the replay tag: the turns under this concept are revisited
+        _cc_replay_tag_revisit(graph, cid)  # (queued; also when the concept is already at threshold: review 12-06)
     if need <= 0.0:
         return
     _cc_concept_journal_add(journal, ("volt", cid, float(cnode.voltage)))
     # [2026-12-04] regulation follows cause: the experience stimulates this on purpose, by this much
     cc_cause_seed(graph, [cid], [params["reactivate"] * need])
-    if cid.startswith("cc:concept::"):      # [2026-12-06] the replay tag: the turns under this concept are revisited
-        _cc_replay_tag_revisit(graph, cid)
     graph.stimulate(cid, params["reactivate"] * need)
 
 

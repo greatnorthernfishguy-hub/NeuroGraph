@@ -282,37 +282,71 @@ def test_the_tag_switch_off_is_the_12_05_chooser_and_nothing_is_tagged(monkeypat
     g, c = _tag_graph(monkeypatch)
     monkeypatch.delenv("CC_NG_SLEEP_REPLAY_TAG", raising=False)
     assert org.cc_replay_tag_on(g) is False
+    org._cc_replay_tag_revisit(g, c)
+    assert "_cc_tag_revisits" not in g.__dict__                 # nothing is even queued
     assert org.cc_replay_tag_note(g, "cc:conv::t1") is False and org.cc_replay_tag_settle(g) == 0
-    assert org._cc_replay_tag_revisit(g, c) == 0
     assert g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2"]) == [0.0, 0.0]
-    assert "tags_left" not in org.cc_sleep_replay(g, -1)
+    asked = []
+    real = g.nodes.replay_candidates
+    monkeypatch.setattr(org, "cc_replay_tag_settle", lambda graph: asked.append("settle") or 0)
+    res = org.cc_sleep_replay(g, -1)
+    assert res["ran"] and res["episodes"] >= 1 and "tags_left" not in res and asked == []   # the 12-05 chooser ran
+    assert list(real(-1, 20, 0.0))
 
 
 def test_a_turn_is_tagged_by_its_surprise_after_its_deposit(monkeypatch):
     g, c = _tag_graph(monkeypatch)
     monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    assert isinstance(org.cc_prediction_misses(g), int)         # the engine's own counter is there
     monkeypatch.setattr(org, "cc_prediction_misses", lambda graph: graph.__dict__.get("_misses", 0))
     assert org.cc_replay_tag_note(g, "cc:conv::t1") is True
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [0.1]     # taggable from the deposit on
     g.step(); g.step()
     g.__dict__["_misses"] = 4                                   # 2 a step: the first turn has no average yet -> 0.5
     assert org.cc_replay_tag_note(g, "cc:conv::t2") is True     # settles t1, notes t2
-    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [0.5]
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.5)]
     g.step(); g.step()
     g.__dict__["_misses"] = 16                                  # 6 a step against the usual 2 -> 0.75
     assert org.cc_replay_tag_note(g, "cc:conv::t3") is True
     assert g.nodes.replay_tag_get(["cc:conv::t2"]) == [pytest.approx(0.75)]
     assert org.cc_replay_tag_settle(g) == 1                     # no step behind t3 yet: the neutral 0.5
-    assert g.nodes.replay_tag_get(["cc:conv::t3"]) == [0.5]
+    assert g.nodes.replay_tag_get(["cc:conv::t3"]) == [pytest.approx(0.5)]
+    assert org.cc_replay_tag_settle(g) == 0                     # settled once, not twice
+
+
+def test_a_note_from_before_a_restore_is_dropped_and_the_turn_keeps_its_first_tag(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setattr(org, "cc_prediction_misses", lambda graph: graph.__dict__.get("_misses", 50))
+    assert org.cc_replay_tag_note(g, "cc:conv::t1") is True
+    g.__dict__["_misses"] = 10                                  # the mind's counter is now behind the note
     assert org.cc_replay_tag_settle(g) == 0
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [0.1] and g.__dict__["_cc_tag_pending"] == []
 
 
-def test_a_revisit_is_shared_among_the_concepts_phrases(monkeypatch):
+def test_a_revisit_waits_for_the_deposit_is_shared_and_leaves_the_turns_own_phrases_out(monkeypatch):
     g, c = _tag_graph(monkeypatch)
     monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
     monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG_REVISIT", "0.4")
-    assert org._cc_replay_tag_revisit(g, c) == 2
-    t1, t2, t3 = g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"])
-    assert t1 == pytest.approx(0.3) and t2 == pytest.approx(0.1) and t3 == 0.0     # 3 of the 4 phrases, 1 of 4, none
+    monkeypatch.setattr(org, "cc_prediction_misses", lambda graph: 0)
+    org._cc_replay_tag_revisit(g, c)
+    assert g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2"]) == [0.0, 0.0]     # queued, nothing raised yet
+    org.cc_replay_tag_drop(g)                                                        # the deposit was rolled back
+    assert org.cc_replay_tag_note(g, "cc:conv::t3") is True
+    assert g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2"]) == [0.0, 0.0]
+    org._cc_replay_tag_revisit(g, c)                                                 # t2's own deposit brings c up
+    assert org.cc_replay_tag_note(g, "cc:conv::t2") is True
+    t1, t2 = g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2"])
+    assert t1 == pytest.approx(0.4)             # all of it to the OTHER turn under the concept (3 of 3 phrases)
+    assert t2 == pytest.approx(0.1)             # the depositing turn gets its first tag only, no revisit of itself
+
+
+def test_a_concept_already_at_threshold_still_counts_as_a_revisit(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    g.nodes[c].voltage = float(g.nodes[c].threshold) + 1.0
+    org._cc_concept_reactivate(g, c, {"reactivate": 1.1}, [])
+    assert g.__dict__.get("_cc_tag_revisits") == [c]
 
 
 def test_replay_takes_the_largest_tags_spends_them_and_fades_the_rest(monkeypatch):
