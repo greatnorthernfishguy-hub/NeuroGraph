@@ -157,7 +157,8 @@ class TestHandleWiring(unittest.TestCase):
 
     def test_handle_after_turn_skips_outbound_check_for_autonomous_source(self):
         """_check_outbound_intent must NOT be called when source is syl_outbound."""
-        with patch.object(rpc, '_memory', MagicMock()):
+        with patch.object(rpc, '_COMMONS_CHECKPOINT_PATH', __import__('os').path.join(__import__('tempfile').mkdtemp(), 'commons.msgpack')), \
+                patch.object(rpc, '_memory', MagicMock()):   # [2026-12-07] #1273: the turn's Commons save goes to a temp file, never the real one
             with patch.object(rpc, '_check_outbound_intent') as mock_check:
                 with patch.object(rpc, '_surface_wants', MagicMock()):
                     with patch.object(rpc, '_drain_tract', MagicMock()):
@@ -166,7 +167,10 @@ class TestHandleWiring(unittest.TestCase):
                                 with patch.object(rpc, '_deposit_topology_to_river', MagicMock()):
                                     with patch.object(rpc, '_deposit_experience_to_river', MagicMock()):
                                         with patch.object(rpc, '_deposit_surfacing_outcome', MagicMock()):
-                                            rpc._memory.graph.step.return_value = MagicMock(fired_node_ids=[])
+                                            # [2026-12-07] #1273: the step result carries the two prediction counts #255 (c32cc9e) reads; a bare
+                                            # MagicMock made `_pc_total > 0` raise, so this test had failed since then
+                                            rpc._memory.graph.step.return_value = MagicMock(fired_node_ids=[], predictions_confirmed=0,
+                                                                                            predictions_surprised=0)
                                             rpc._memory.graph.config.get.return_value = False
                                             rpc._memory._surfacing_monitor = None
                                             rpc._memory._message_count = 1
