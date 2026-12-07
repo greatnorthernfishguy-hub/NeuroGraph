@@ -88,7 +88,7 @@ def fake_mark(monkeypatch):
         monkeypatch.delenv(k, raising=False)
     for k in ("CC_NG_GROWTH_CAUSE", "CC_NG_TONIC_HE_BONUS", "CC_NG_HE_FADE"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False, False, False, False, False])
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False] * 6)
 
 
 def test_off_by_default_nothing_is_called(fake_mark):
@@ -518,7 +518,7 @@ def test_growth_switch_without_the_mark_or_on_an_older_wheel_logs_once(fake_mark
         org.cc_cause_mark(g); org.cc_cause_mark(g)               # no CC_NG_HOMEO_CAUSE
     assert not g.synapses.growth
     assert sum("CC_NG_GROWTH_CAUSE" in r.getMessage() for r in caplog.records) == 1
-    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False] * 5)
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False] * 6)
     caplog.clear()
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
     g2 = _G(_Store())                                            # stores with no growth setting
@@ -611,3 +611,52 @@ def test_a_real_step_strengthens_only_the_caused_pair_with_the_switch(monkeypatc
     assert on[("bgx", "t2")] == 0.0                                      # the background pair: nothing
     kept, held = g.synapses.growth_counts()[:2]
     assert kept >= 1 and held >= 1
+
+
+# ---- [2026-12-07] a hyperedge fades from disuse (CC_NG_HE_FADE) ----
+def _fade_mind():
+    import ng_tract
+    if not hasattr(ng_tract.HyperedgeStore, "fade_members"):
+        pytest.skip("ng_tract without fade_members")
+    g = Graph(config={"sleep_downscale_d0": 0.1, "sleep_downscale_h": 0.05}, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("a", "b", "c", "d"):
+        g.create_node(node_id=nid)
+    g.create_synapse("a", "b", weight=0.3)
+    g.create_hyperedge({"a", "b", "c"}, hyperedge_id="kept")
+    g.create_hyperedge({"b", "c", "d"}, member_weights={"b": 0.02, "c": 0.02, "d": 0.015}, hyperedge_id="faded")
+    if not getattr(g, "_native_he", False):
+        pytest.skip("this build has no native hyperedge store")
+    return g
+
+
+def test_fade_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("CC_NG_HE_FADE", raising=False)
+    g = _fade_mind()
+    assert org.cc_group_fade(g) == {"ran": False, "hyperedges": 0, "members": 0, "removed": 0}
+    assert set(g.hyperedges.keys()) == {"kept", "faded"} and g.hyperedges["kept"].member_weights["a"] == 1.0
+
+
+def test_fade_scales_every_group_and_removes_the_one_with_nothing_left(monkeypatch):
+    monkeypatch.setenv("CC_NG_HE_FADE", "1")
+    g = _fade_mind()
+    res = org.cc_group_fade(g)
+    assert res["ran"] and res["hyperedges"] == 2 and res["removed"] == 1
+    assert set(g.hyperedges.keys()) == {"kept"}
+    assert g.hyperedges["kept"].member_weights["a"] == pytest.approx(1.0 * (1 - 0.1 * 0.05 / 1.05))
+    assert set(g.nodes.keys()) >= {"a", "b", "c", "d"} and len(list(g.synapses.keys())) == 1     # nodes and links stay
+    assert "faded" not in g._node_hyperedges.get("d", set())
+
+
+def test_fade_does_nothing_when_the_sleep_does_not_scale_links(monkeypatch):
+    monkeypatch.setenv("CC_NG_HE_FADE", "1")
+    g = _fade_mind()
+    g.config["sleep_downscale_d0"] = 0.0
+    assert org.cc_group_fade(g)["ran"] is False and set(g.hyperedges.keys()) == {"kept", "faded"}
+
+
+def test_fade_on_a_store_without_it_logs_once(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HE_FADE", "1")
+    g = _G(_Store())
+    with caplog.at_level("ERROR"):
+        assert org.cc_group_fade(g)["ran"] is False and org.cc_group_fade(g)["ran"] is False
+    assert sum("CC_NG_HE_FADE" in r.getMessage() for r in caplog.records) == 1

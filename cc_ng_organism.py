@@ -12,6 +12,8 @@
 #       on a deposit's step is offered only the marked nodes of the commonest source.
 # Why:  Josh 2026-11-29: thinking, recall and replay wire, background does not; 2026-12-07: the same cause at both ends,
 #       "You are go". Design: docs superpowers/specs/2026-12-07-growth-follows-cause-design.md.
+#       (4) cc_group_fade (CC_NG_HE_FADE): one sleep's fade of every hyperedge's member weights by the sleep's own
+#       link form (HyperedgeStore.fade_members), and a hyperedge with nothing left above the shed floor is removed.
 # How:  every piece is off by default and asks the installed wheel for what it needs; an older wheel logs once and the
 #       growth rules are as before. No protected file is touched.
 # [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- hyperedge output targets by occasions (DIAGNOSTIC, CC_NG_HE_FOLLOW, off)
@@ -4549,7 +4551,7 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 # of its firing members carry the mark; a recall sweep and CES's nudges are not seeded yet; a caused prediction's
 # pre-charge does not count; the mark is not saved, so a restart starts with none; a recognition that is rolled back
 # (the concept journal) leaves its mark and its ledger note in place for the mark's window.
-_CC_CAUSE_WARNED = [False, False, False, False, False]   # [cause, lived time, mark through hyperedges, follow by occasions, growth]
+_CC_CAUSE_WARNED = [False, False, False, False, False, False]   # [cause, lived time, mark through hyperedges, follow by occasions, growth, fade]
 
 
 def cc_cause_params() -> dict:
@@ -4858,6 +4860,57 @@ def cc_growth_caused(graph, fired_ids):
     except Exception as exc:  # noqa: BLE001
         logger.debug("cc_growth_caused failed (%r): nothing offered", exc)
         return []
+
+
+def cc_group_fade(graph) -> dict:
+    """[2026-12-07] One sleep's fade of the hyperedges (TRIAL, CC_NG_HE_FADE, off; growth-follows-cause design s10 /
+    s11). Every member weight of every learnable hyperedge is scaled by the strength-aware form the sleep applies to
+    links, with the sleep's own two settings (sleep_downscale_d0 / _h: no new number); a hyperedge whose every member
+    is at or below the dream pass's shed floor (he_shed_weight_threshold) is REMOVED (Josh 2026-12-07: forgetting is
+    how the mind stays clear; "archive, never delete" was Syl's choice for her mind, not a rule for this one). Its
+    nodes, their content and their links are untouched. Firing with a hyperedge earns the weight back.
+    The host's sleep calls this before the engine's own sleep cycle. Returns what it did. Never raises."""
+    res = {"ran": False, "hyperedges": 0, "members": 0, "removed": 0}
+    try:
+        if not cc_growth_params()["fade"]:
+            return res
+        hes = getattr(graph, "hyperedges", None)
+        fn = getattr(hes, "fade_members", None)
+        if fn is None:
+            if not _CC_CAUSE_WARNED[5]:
+                _CC_CAUSE_WARNED[5] = True
+                logger.error("CC_NG_HE_FADE is on but the hyperedge store has no fade_members: hyperedges do not fade")
+            return res
+        cfg = getattr(graph, "config", None) or {}
+        d0 = float(cfg.get("sleep_downscale_d0", 0.0) or 0.0)
+        h = float(cfg.get("sleep_downscale_h", 0.05) or 0.05)
+        gone_at = float(cfg.get("he_shed_weight_threshold", 0.02))
+        if d0 <= 0.0:
+            return res                       # the sleep does not scale links either: nothing fades
+        with graph._step_lock:
+            out = fn(d0, h, gone_at)
+            if out is None:
+                res["declined"] = True
+                return res
+            n_he, n_mem, gone = out
+            removed = 0
+            for hid in gone:
+                try:
+                    graph.remove_hyperedge(hid)
+                    removed += 1
+                except KeyError:
+                    pass
+        res.update(ran=True, hyperedges=int(n_he), members=int(n_mem), removed=removed)
+        if removed:
+            logger.info("CC sleep: %d hyperedge(s) had faded away and were removed (%d scaled, %d member weights)",
+                        removed, int(n_he), int(n_mem))
+        return res
+    except Exception as exc:  # noqa: BLE001 -- a fade must never break a sleep
+        if not _CC_CAUSE_WARNED[5]:
+            _CC_CAUSE_WARNED[5] = True
+            logger.error("cc_group_fade failed (%r): hyperedges did not fade this sleep", exc)
+        res["error"] = repr(exc)
+        return res
 
 
 def cc_enable_cause(graph) -> bool:
