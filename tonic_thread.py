@@ -26,6 +26,15 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
+# [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- #1272: the thread's read takes its hyperedge bonus from config
+# What: _read_active_nodes adds graph.config['tonic_he_bonus'] per hyperedge a node belongs to (read live; absent =
+#       0.05, exactly as before). The CC organism sets it from CC_NG_TONIC_HE_BONUS; 0 = membership adds nothing.
+# Why:  the bonus is a raw, uncapped count: a node in 70 hyperedges got +3.5 against about 1.4 for every other term
+#       together, and fatigue (#89) could not move the thread off the 160 nodes in 30 to 74 hyperedges (measured
+#       2026-12-07: 50 nodes took 86.5 % of 8,700 picks in ALLON1_1206). The thread drove them every tick and their
+#       hyperedges fired and took in whatever was active (#1271). Josh 2026-12-07 on dropping the count: "I suppose";
+#       2026-07-13 principle: "Compete, don't sum." Design: docs superpowers/specs/2026-12-07-growth-follows-cause-design.md s9.
+# How:  one config read per call; key absent = byte-identical scores. Tests: tests/test_tonic_habituation.py.
 # [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the Tonic gives way to a sleep replay
 # What: tonic_unified_drive returns an empty result (no stimulation, no step) while another thread's replay holds the
 #       floor (graph.__dict__["_cc_replay_floor"], set and renewed by cc_ng_organism.cc_sleep_replay). Absent = unchanged.
@@ -180,6 +189,10 @@ _UNIFIED_MAX_STEPS_KEY = "tonic_unified_max_steps"   # RD §7 hard cap on step()
 _UNIFIED_MAX_STEPS_PER_DRIVE = 8  # its default when the key is absent (OOM backstop)
 _UNIFIED_LOCK_YIELD_KEY = "tonic_unified_lock_yield_ms"   # [2026-10-22] #1160 pause between per-step holds (read live)
 _UNIFIED_LOCK_YIELD_MS_DEFAULT = 1.0
+
+
+_HE_BONUS_KEY = "tonic_he_bonus"       # [2026-12-07] #1272
+_HE_BONUS_DEFAULT = 0.05
 
 
 def tonic_unified_on(graph: Any) -> bool:
@@ -681,6 +694,15 @@ class TonicThread:
         This is what CES surfacing would see — the graph's own salience.
         """
         scored: List[Tuple[str, float]] = []
+        # [2026-12-07] #1272: what one hyperedge membership adds to a node's score (graph.config['tonic_he_bonus'],
+        # read live; absent = 0.05, the value this read has always used). 0 = membership adds nothing.
+        _he_bonus = _HE_BONUS_DEFAULT
+        try:
+            _cfg = getattr(self._graph, "config", None)
+            if _cfg is not None:
+                _he_bonus = float(_cfg.get(_HE_BONUS_KEY, _HE_BONUS_DEFAULT))
+        except Exception:
+            _he_bonus = _HE_BONUS_DEFAULT
 
         # [2026-10-06] P2a: (nid, voltage, resting_potential, last_spike_time) per node, in node order —
         # one native column copy when the store has it, else read from each node (the original reads).
@@ -695,7 +717,8 @@ class TonicThread:
                 activity += recency * 0.3
 
             # Hyperedge membership bonus — O(1) via pre-built index (#347)
-            activity += he_index.get(nid, 0) * 0.05
+            if _he_bonus:
+                activity += he_index.get(nid, 0) * _he_bonus
 
             # Exploration bias — add noise to prevent attractor collapse
             if self._config.exploration_bias > 0:

@@ -197,3 +197,39 @@ def test_fatigue_catches_a_pinned_attractor():
             flipped = True
             break
     assert flipped  # a hard weld eventually breaks, not only a marginal one
+
+
+# --- [2026-12-07] #1272: the hyperedge bonus is a live setting (graph.config['tonic_he_bonus']) ---
+# What: absent = 0.05 a hyperedge, as the read has always scored; 0 = membership adds nothing.
+# Why:  a node in 70 hyperedges got +3.5 and the thread could not leave it (design 2026-12-07 s9).
+def _he_graph(config=None):
+    nodes = {"hub": _node(voltage=0.2), "live": _node(voltage=0.9), "quiet": _node(voltage=0.05)}
+    g = SimpleNamespace(nodes=nodes, hyperedges={}, _outgoing={}, timestep=100)
+    if config is not None:
+        g.config = config
+    return TonicThread(graph=g, vector_db={}, config=TonicConfig(exploration_bias=0.0))
+
+
+def test_he_bonus_absent_is_the_old_score():
+    t = _he_graph()                                   # no config at all
+    scored = dict(t._read_active_nodes({"hub": 70}))
+    assert abs(scored["hub"] - (0.2 + 70 * 0.05)) < 1e-9 and abs(scored["live"] - 0.9) < 1e-9
+    t = _he_graph({})                                 # a config without the key
+    assert t._read_active_nodes({"hub": 70})[0][0] == "hub"
+
+
+def test_he_bonus_zero_lets_what_is_active_lead():
+    t = _he_graph({"tonic_he_bonus": 0.0})
+    scored = t._read_active_nodes({"hub": 70})
+    assert [n for n, _ in scored] == ["live", "hub", "quiet"]
+    assert abs(dict(scored)["hub"] - 0.2) < 1e-9
+
+
+def test_he_bonus_is_read_live_and_a_bad_value_falls_back():
+    cfg = {"tonic_he_bonus": 0.0}
+    t = _he_graph(cfg)
+    assert t._read_active_nodes({"hub": 70})[0][0] == "live"
+    cfg["tonic_he_bonus"] = 0.01
+    assert abs(dict(t._read_active_nodes({"hub": 70}))["hub"] - 0.9) < 1e-9
+    cfg["tonic_he_bonus"] = "not a number"
+    assert abs(dict(t._read_active_nodes({"hub": 70}))["hub"] - 3.7) < 1e-9
