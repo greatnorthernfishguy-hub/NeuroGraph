@@ -84,7 +84,9 @@ def fake_mark(monkeypatch):
               "CC_NG_HOMEO_TIME", "CC_NG_HOMEO_TIME_STEP_SECS", "CC_NG_HOMEO_TIME_GAP_SECS", "CC_NG_HOMEO_TIME_ADD_CAP"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.delenv("CC_NG_CAUSE_GROUPS", raising=False)
-    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False, False, False])
+    for k in ("CC_NG_HE_FOLLOW", "CC_NG_HE_FOLLOW_MIN", "CC_NG_HE_FOLLOW_FADE", "CC_NG_HE_FOLLOW_GAP"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False, False, False, False])
 
 
 def test_off_by_default_nothing_is_called(fake_mark):
@@ -388,3 +390,44 @@ def test_a_real_step_marks_what_a_caused_group_brings_up_only_with_the_switch(mo
     assert org.cc_enable_cause(g) is True
     d = _group_run(g)
     assert d["m1"] == 0 and d["m2"] == 0 and d["tgt"] == 1 and d["other"] == -1
+
+
+# ---- [2026-12-07] hyperedge output targets by occasions (CC_NG_HE_FOLLOW) ----
+class _FollowStore(_Store):
+    def __init__(self):
+        super().__init__()
+        self.follow = None
+        self.sets = 0
+
+    def set_follow_occasions(self, *a):
+        self.sets += 1
+        self.follow = tuple(a) if a else None
+
+    def follow_occasions(self):
+        return self.follow
+
+
+def test_follow_switch_sets_the_store_once_and_follows_a_change(fake_mark, monkeypatch):
+    g = _G(_Store()); g.hyperedges = _FollowStore()
+    org.cc_cause_mark(g)
+    assert g.hyperedges.sets == 0                             # off: the store is asked, never set
+    monkeypatch.setenv("CC_NG_HE_FOLLOW", "1")
+    org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert g.hyperedges.follow == (3.0, 20000.0, 50, False) and g.hyperedges.sets == 1
+    monkeypatch.setenv("CC_NG_HE_FOLLOW", "2"); monkeypatch.setenv("CC_NG_HE_FOLLOW_MIN", "2")
+    org.cc_cause_mark(g)
+    assert g.hyperedges.follow == (2.0, 20000.0, 50, True) and g.hyperedges.sets == 2
+    g.hyperedges.follow = None                                # a restore cleared the store: put back
+    org.cc_cause_mark(g)
+    assert g.hyperedges.follow == (2.0, 20000.0, 50, True)
+    monkeypatch.setenv("CC_NG_HE_FOLLOW", "0")
+    org.cc_cause_mark(g)
+    assert g.hyperedges.follow is None
+
+
+def test_follow_switch_on_a_store_without_it_logs_once(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HE_FOLLOW", "1")
+    g = _G(_Store())
+    with caplog.at_level("ERROR"):
+        org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert sum("CC_NG_HE_FOLLOW" in r.getMessage() for r in caplog.records) == 1

@@ -3,6 +3,13 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- hyperedge output targets by occasions (DIAGNOSTIC, CC_NG_HE_FOLLOW, off)
+# What: cc_follow_params() / _cc_follow_sync(graph): CC_NG_HE_FOLLOW=1 (any follower) or 2 (caused only) sets
+#       HyperedgeStore.set_follow_occasions (ng_tract cc-laptop-mark-through-groups-20261207); synced wherever the
+#       cause mark is (cc_cause_mark), so no host change is needed.
+# Why:  #1269: the original rule cannot be met on a quiet mind and counts coincidence. Josh 2026-12-07: "what about
+#       the possibility that the original rule is just a bad rule?" ... "it all sounds good, at least for diagnostics."
+# How:  the store is asked and set only when it differs. Off = the store is never touched beyond being asked.
 # [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the mark passes through hyperedges (TRIAL, CC_NG_CAUSE_GROUPS, off)
 # What: cc_cause_params()["groups"] (CC_NG_CAUSE_GROUPS=1) builds the cause mark with through_groups=True (ng_tract
 #       cc-laptop-mark-through-groups-20261207): a caused hyperedge firing marks what it drives, so the queue's
@@ -4531,7 +4538,7 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 # of its firing members carry the mark; a recall sweep and CES's nudges are not seeded yet; a caused prediction's
 # pre-charge does not count; the mark is not saved, so a restart starts with none; a recognition that is rolled back
 # (the concept journal) leaves its mark and its ledger note in place for the mark's window.
-_CC_CAUSE_WARNED = [False, False, False]   # [cause, lived time, mark through hyperedges]
+_CC_CAUSE_WARNED = [False, False, False, False]   # [cause, lived time, mark through hyperedges, follow by occasions]
 
 
 def cc_cause_params() -> dict:
@@ -4553,6 +4560,48 @@ def cc_lived_time_params() -> dict:
             "step_secs": _cc_env_float("CC_NG_HOMEO_TIME_STEP_SECS", 3.0, 0.01, 3600.0),
             "gap_secs": _cc_env_float("CC_NG_HOMEO_TIME_GAP_SECS", 1200.0, 1.0, 86400.0),
             "add_cap": _cc_env_float("CC_NG_HOMEO_TIME_ADD_CAP", 8.0, 1.0, 1000.0)}
+
+
+def cc_follow_params() -> dict:
+    """[2026-12-07] output-target learning by occasions (DIAGNOSTIC, CC_NG_HE_FOLLOW, off; #1269). mode 0 = the
+    original rule; 1 = a node that followed separate firings of a hyperedge; 2 = the same, caused firings and marked
+    followers only (needs CC_NG_HOMEO_CAUSE). min = occasions asked; fade = steps over which a count fades to 1/e;
+    gap = the fewest steps between two occasions."""
+    return {"mode": _cc_env_int("CC_NG_HE_FOLLOW", 0, 0, 2),
+            "min": _cc_env_float("CC_NG_HE_FOLLOW_MIN", 3.0, 1.0, 100.0),
+            "fade": _cc_env_float("CC_NG_HE_FOLLOW_FADE", 20000.0, 1.0, 1.0e9),
+            "gap": _cc_env_int("CC_NG_HE_FOLLOW_GAP", 50, 0, 1000000)}
+
+
+def _cc_follow_sync(graph) -> bool:
+    """Bring the hyperedge store's output-target learning to what CC_NG_HE_FOLLOW says. The store is asked each time
+    (a restore may clear it). Never raises. Returns whether learning by occasions is in force."""
+    try:
+        hes = getattr(graph, "hyperedges", None)
+        setf, getf = getattr(hes, "set_follow_occasions", None), getattr(hes, "follow_occasions", None)
+        p = cc_follow_params()
+        want = None if p["mode"] == 0 else (float(p["min"]), float(p["fade"]), int(p["gap"]), p["mode"] == 2)
+        if setf is None or getf is None:
+            if want is not None and not _CC_CAUSE_WARNED[3]:
+                _CC_CAUSE_WARNED[3] = True
+                logger.error("CC_NG_HE_FOLLOW is on but the hyperedge store has no set_follow_occasions: "
+                             "output targets are learned by the original rule")
+            return False
+        cur = getf()
+        if (None if cur is None else tuple(cur)) != want:
+            if want is None:
+                setf()
+            else:
+                setf(*want)
+            logger.info("hyperedge output targets: %s", "the original rule" if want is None else
+                        "by occasions (min %.1f, fade %.0f steps, gap %d steps, %s)" % (
+                            want[0], want[1], want[2], "caused only" if want[3] else "any follower"))
+        return want is not None
+    except Exception as exc:  # noqa: BLE001
+        if not _CC_CAUSE_WARNED[3]:
+            _CC_CAUSE_WARNED[3] = True
+            logger.error("CC_NG_HE_FOLLOW could not be set (%r): output targets are learned by the original rule", exc)
+        return False
 
 
 def _cc_lived_time_sync(graph, cause_on: bool) -> bool:
@@ -4616,6 +4665,7 @@ def cc_cause_mark(graph, params=None):
             if hfn is not None and not getattr(hes, "cause_mark_on", lambda: True)():
                 hfn(mark)
         _cc_lived_time_sync(graph, mark is not None)   # [2026-12-05] a restore clears this switch too
+        _cc_follow_sync(graph)                         # [2026-12-07]
         return mark
     mark = None
     if p["on"]:
@@ -4666,6 +4716,7 @@ def cc_cause_mark(graph, params=None):
         graph.__dict__.pop("_evoked_seed", None)
     graph.__dict__["_cc_cause_state"] = (key, mark)
     _cc_lived_time_sync(graph, mark is not None)       # [2026-12-05] lived time rides on the cause mark
+    _cc_follow_sync(graph)                             # [2026-12-07]
     return mark
 
 
