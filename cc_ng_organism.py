@@ -3,6 +3,14 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the mark passes through hyperedges (TRIAL, CC_NG_CAUSE_GROUPS, off)
+# What: cc_cause_params()["groups"] (CC_NG_CAUSE_GROUPS=1) builds the cause mark with through_groups=True (ng_tract
+#       cc-laptop-mark-through-groups-20261207): a caused hyperedge firing marks what it drives, so the queue's
+#       admission (surfacing_mark_admit) and the regulator's cause ledger see what a group brings up.
+# Why:  ALLON1_1206 ran with the queue's admission blind to hyperedges (evoked.rs declared limit 2). Josh 2026-12-06:
+#       "There is more to work from with the topology than just fired together."
+# How:  one keyword to EvokedMark, asked of the installed wheel; an older wheel logs one ERROR and the mark is as
+#       before. The setting is part of the mark's key, so changing it rebuilds the mark. Off = no change.
 # [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a matched phrase's low start as engine code (TRIAL, off)
 # What: CC_NG_CONCEPT_START_THR / CC_NG_CONCEPT_START_EXC (0 = off): in _cc_concept_lift_damping (so only with
 #       CC_NG_CONCEPT_MATCH_EXEMPT, and only for a phrase that matched an existing concept) the phrase is left at this
@@ -4523,14 +4531,16 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 # of its firing members carry the mark; a recall sweep and CES's nudges are not seeded yet; a caused prediction's
 # pre-charge does not count; the mark is not saved, so a restart starts with none; a recognition that is rolled back
 # (the concept journal) leaves its mark and its ledger note in place for the mark's window.
-_CC_CAUSE_WARNED = [False, False]   # [cause, lived time]
+_CC_CAUSE_WARNED = [False, False, False]   # [cause, lived time, mark through hyperedges]
 
 
 def cc_cause_params() -> dict:
     return {"on": _cc_env_int("CC_NG_HOMEO_CAUSE", 0, 0, 1) == 1,
             "depth": _cc_env_int("CC_NG_HOMEO_CAUSE_DEPTH", 2, 1, 8),
             "window": _cc_env_int("CC_NG_HOMEO_CAUSE_WINDOW", 20, 1, 100000),
-            "reset": _cc_env_int("CC_NG_HOMEO_CAUSE_RESET", 0, 0, 1) == 1}
+            "reset": _cc_env_int("CC_NG_HOMEO_CAUSE_RESET", 0, 0, 1) == 1,
+            # [2026-12-07] the mark passes through hyperedges: a caused hyperedge firing marks what it drives
+            "groups": _cc_env_int("CC_NG_CAUSE_GROUPS", 0, 0, 1) == 1}
 
 
 def cc_lived_time_params() -> dict:
@@ -4584,7 +4594,8 @@ def cc_cause_mark(graph, params=None):
     p = params or cc_cause_params()
     store = getattr(graph, "synapses", None)
     hes = getattr(graph, "hyperedges", None)
-    key = (id(store), id(hes), id(getattr(graph, "nodes", None)), bool(p["on"]), int(p["depth"]), int(p["window"]))
+    key = (id(store), id(hes), id(getattr(graph, "nodes", None)), bool(p["on"]), int(p["depth"]), int(p["window"]),
+           bool(p.get("groups")))
     st = graph.__dict__.get("_cc_cause_state")
     fn = getattr(store, "set_cause_mark", None)
     lfn = getattr(getattr(graph, "nodes", None), "set_cause_ledger", None)
@@ -4615,14 +4626,26 @@ def cc_cause_mark(graph, params=None):
                              "regulation is unchanged")
         else:
             import ng_tract as _ngt
-            mark = _ngt.EvokedMark(max_depth=int(p["depth"]), min_inputs=1, min_share=0.0, window=int(p["window"]), lookback=3)
+            _kw = dict(max_depth=int(p["depth"]), min_inputs=1, min_share=0.0, window=int(p["window"]), lookback=3)
+            _groups = False
+            if p.get("groups"):
+                # [2026-12-07] asked of the wheel itself: an older one has no through_groups and says so, once
+                if hasattr(_ngt.EvokedMark, "through_groups"):
+                    _kw["through_groups"] = True
+                    _groups = True
+                elif not _CC_CAUSE_WARNED[2]:
+                    _CC_CAUSE_WARNED[2] = True
+                    logger.error("CC_NG_CAUSE_GROUPS is on but the installed ng_tract's mark has no through_groups: "
+                                 "what a hyperedge brings up is not marked")
+            mark = _ngt.EvokedMark(**_kw)
             fn(mark)
             lfn(True)                                        # the regulator's sensor now counts caused drive only
             hfn = getattr(hes, "set_cause_mark", None)       # the hyperedge half (a native hyperedge store only)
             if hfn is not None:
                 hfn(mark)
-            logger.info("regulation follows cause: mark set (depth %d, window %d, hyperedges %s)", int(p["depth"]),
-                        int(p["window"]), "covered" if hfn is not None else "NOT covered")
+            logger.info("regulation follows cause: mark set (depth %d, window %d, hyperedges %s, mark through hyperedges %s)",
+                        int(p["depth"]), int(p["window"]), "covered" if hfn is not None else "NOT covered",
+                        "on" if (_groups and hfn is not None) else "off")
             if p.get("reset") and not graph.__dict__.get("_cc_cause_reset_done"):
                 rfn = getattr(getattr(graph, "nodes", None), "input_ledger_reset", None)
                 if rfn is None:

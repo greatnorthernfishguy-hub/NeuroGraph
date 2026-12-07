@@ -83,11 +83,12 @@ def fake_mark(monkeypatch):
     for k in ("CC_NG_HOMEO_CAUSE", "CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_HOMEO_CAUSE_RESET",
               "CC_NG_HOMEO_TIME", "CC_NG_HOMEO_TIME_STEP_SECS", "CC_NG_HOMEO_TIME_GAP_SECS", "CC_NG_HOMEO_TIME_ADD_CAP"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False, False])
+    monkeypatch.delenv("CC_NG_CAUSE_GROUPS", raising=False)
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False, False, False])
 
 
 def test_off_by_default_nothing_is_called(fake_mark):
-    assert org.cc_cause_params() == {"on": False, "depth": 2, "window": 20, "reset": False}
+    assert org.cc_cause_params() == {"on": False, "depth": 2, "window": 20, "reset": False, "groups": False}
     st = _Store(); g = _G(st)
     assert org.cc_cause_mark(g) is None and org.cc_enable_cause(g) is False
     assert org.cc_cause_seed(g, ["a"]) == 0
@@ -310,3 +311,80 @@ def test_a_real_step_leaves_background_out_of_the_regulators_input(monkeypatch):
     assert on_v == off_v                                     # what the nodes received is the same
     assert on_ema["seed"] > 0                                # the stimulation itself is caused input
     assert g.nodes.cause_state()["events_total"] >= 2
+
+
+# ---- [2026-12-07] the mark passes through hyperedges (CC_NG_CAUSE_GROUPS) ----
+class _MarkG(_Mark):
+    through_groups = False
+
+
+def test_groups_switch_builds_the_mark_with_through_groups_and_a_change_rebuilds_it(fake_mark, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkG))
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    st = _Store(); g = _G(st)
+    m0 = org.cc_cause_mark(g)
+    assert "through_groups" not in m0.kw                     # off: the call as before
+    monkeypatch.setenv("CC_NG_CAUSE_GROUPS", "1")
+    m1 = org.cc_cause_mark(g)
+    assert m1 is not m0 and m1.kw["through_groups"] is True
+    assert st.calls[-1] is m1 and g.hyperedges.calls[-1] is m1
+    assert org.cc_cause_mark(g) is m1                        # idempotent
+
+
+def test_groups_switch_on_an_older_wheel_logs_once_and_the_mark_is_as_before(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_CAUSE_GROUPS", "1")
+    g = _G(_Store())
+    with caplog.at_level("ERROR"):
+        m = org.cc_cause_mark(g)
+        monkeypatch.setenv("CC_NG_HOMEO_CAUSE_DEPTH", "3")
+        org.cc_cause_mark(g)
+    assert m.kw == dict(max_depth=2, min_inputs=1, min_share=0.0, window=20, lookback=3)
+    assert sum("CC_NG_CAUSE_GROUPS" in r.getMessage() for r in caplog.records) == 1
+
+
+def _group_mind():
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "through_groups"):
+        pytest.skip("ng_tract without through_groups")
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True}
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("m1", "m2", "tgt", "other"):
+        g.create_node(node_id=nid)
+    he = g.create_hyperedge({"m1", "m2"}, output_targets=["tgt"], hyperedge_id="h0")
+    he.activation_count = 100                                # an experienced group: its output is at full strength
+    if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()
+            and hasattr(g.hyperedges, "set_cause_mark")):
+        pytest.skip("this build does not run the native step with a native hyperedge store")
+    return g
+
+
+def _group_run(g):
+    g.step()
+    for nid in ("m1", "m2"):
+        cur = 2.0 * float(g.nodes[nid].threshold)
+        org.cc_cause_seed(g, [nid], [cur])
+        g.stimulate(nid, cur)
+    g.step()                                                 # the members fire and the group with them
+    for nid in ("tgt", "other"):
+        g.stimulate(nid, 2.0 * float(g.nodes[nid].threshold))    # both then fire; only tgt was driven by the group
+    g.step(); g.step()
+    mark = g.__dict__["_cc_cause_state"][1]
+    return dict(zip(("m1", "m2", "tgt", "other"), mark.depths(g.nodes, ["m1", "m2", "tgt", "other"], int(g.timestep))))
+
+
+def test_a_real_step_marks_what_a_caused_group_brings_up_only_with_the_switch(monkeypatch):
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_CAUSE_GROUPS"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _group_mind()
+    assert org.cc_enable_cause(g) is True
+    d = _group_run(g)
+    assert g.hyperedges.cause_counts()[1] >= 1               # the group fired caused
+    assert d["m1"] == 0 and d["m2"] == 0 and d["tgt"] == -1 and d["other"] == -1
+    monkeypatch.setenv("CC_NG_CAUSE_GROUPS", "1")
+    g = _group_mind()
+    assert org.cc_enable_cause(g) is True
+    d = _group_run(g)
+    assert d["m1"] == 0 and d["m2"] == 0 and d["tgt"] == 1 and d["other"] == -1
