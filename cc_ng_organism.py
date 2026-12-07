@@ -5250,6 +5250,14 @@ def _cc_concept_complete(graph, tree_id, cid) -> bool:
         if x is not None and x.pre_node_id == cid and _cc_is_bind_tree_synapse(x):
             down = True
             break
+    if up and not down:
+        # [2026-12-06 review, Grok 4.7; #1267] a phrase that was laid down weakly because its concept was habituated
+        # is complete without the concept's link back: sleep cleared that faint link as it should, and "repairing" it
+        # would lay it down again at full weight.
+        nd = graph.nodes.get(tree_id)
+        f = (getattr(nd, "metadata", None) or {}).get("_cc_habit_f") if nd is not None else None
+        if f is not None and float(f) < 1.0:
+            return True
     return up and down
 
 
@@ -5363,6 +5371,11 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
     # which the concept would bring it back to mind, and the firing of the new phrase itself); the concept is touched
     # as always, and the phrase still evokes its concept.
     _hab = _cc_concept_habit(graph, cid, tree_id, params, journal) if (encoding and outcome == "matched") else 1.0
+    if outcome == "matched" and _hab < 1.0:
+        _cc_concept_set_meta(node, tree_id, "_cc_habit_f", float(_hab), journal)   # how strongly it was laid down
+    elif outcome == "repaired" and params.get("habit"):
+        # [2026-12-06 review] a repair lays the link down as strongly as the phrase was laid down, not at full weight
+        _hab = min(1.0, max(0.0, float(node.metadata.get("_cc_habit_f", 1.0) or 0.0)))
     _cc_concept_link(graph, tree_id, cid, params["birth_up"], params, journal)
     _cc_concept_link(graph, cid, tree_id, params["birth_down"] * _hab, params, journal)
     if node.metadata.get("_cc_concept_id") != cid:

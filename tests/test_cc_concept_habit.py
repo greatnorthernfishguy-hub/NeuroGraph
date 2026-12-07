@@ -87,3 +87,35 @@ def test_the_trace_fades_with_the_minds_own_steps(monkeypatch, concepts_on):
     g.timestep += 200                                           # a long quiet: the concept recovers
     assert S1._turn(g, vdb, st, "much later")
     assert _down(g, cid, S1._tree("much later", "lenia2")) == pytest.approx(birth, rel=0.01)
+
+
+def test_a_cleared_weak_link_is_not_repaired_at_full_weight(monkeypatch, concepts_on):
+    """Review 12-06 (blocker): sleep clears the faint concept-to-phrase link; the phrase must then count as complete,
+    and a repair must never lay the link down again at birth weight."""
+    from cc_topology_merge import find_synapse_id
+    monkeypatch.setenv("CC_NG_CONCEPT_HABIT", "1")
+    monkeypatch.setenv("CC_NG_CONCEPT_HABIT_HALF", "1")
+    g, cid, trees = _run(monkeypatch, 10)
+    weak, first = trees[-1], trees[0]
+    birth = cc_ng_organism.cc_concept_params()["birth_down"]
+    assert _down(g, cid, weak) < 0.05 * birth and g.nodes[weak].metadata["_cc_habit_f"] < 0.05
+    assert "_cc_habit_f" not in g.nodes[first].metadata                       # a full-strength instance carries no mark
+    for t in (weak, first):                                                   # what a sleep's clearing would do
+        g.remove_synapse(find_synapse_id(g, cid, t, match=cc_ng_organism._cc_is_bind_tree_synapse))
+    assert cc_ng_organism._cc_concept_complete(g, weak, cid) is True          # complete without the link back
+    assert cc_ng_organism._cc_concept_complete(g, first, cid) is False        # an ordinary instance still needs it
+    vdb = SimpleVectorDB()
+    params = cc_ng_organism.cc_concept_params()
+    assert cc_ng_organism._cc_concept_recognize_tree(g, vdb, weak, params, [], encoding=False) == "skipped"
+    assert _down(g, cid, weak) is None                                        # nothing was put back
+
+
+def test_a_rolled_back_turn_leaves_the_trace_as_it_was(monkeypatch, concepts_on):
+    monkeypatch.setenv("CC_NG_CONCEPT_HABIT", "1")
+    g, cid, trees = _run(monkeypatch, 3)
+    before = {k: v for k, v in g.nodes[cid].metadata.items() if k.startswith("_cc_habit")}
+    journal = []
+    cc_ng_organism._cc_concept_habit(g, cid, "cc:conv::another::tree::x", cc_ng_organism.cc_concept_params(), journal)
+    assert g.nodes[cid].metadata["_cc_habit"] == pytest.approx(before["_cc_habit"] + 1.0)
+    assert cc_ng_organism._cc_concept_undo(g, SimpleVectorDB(), journal) is True
+    assert {k: v for k, v in g.nodes[cid].metadata.items() if k.startswith("_cc_habit")} == before
