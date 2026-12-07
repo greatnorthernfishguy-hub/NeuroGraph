@@ -670,3 +670,42 @@ def test_the_tonic_engines_drive_names_the_tonic_too():
     g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append(g.__dict__.get("_evoked_source"))
     tonic_engine._tonic_unified_drive(g, ["a"], [1.0], 1, None)
     assert seen == ["tonic"] and "_evoked_source" not in g.__dict__
+
+
+# ---- [2026-12-07] CC_NG_GROWTH_CAUSE=2: both ways ----
+class _GrowStore2(_GrowStore):
+    def __init__(self):
+        super().__init__()
+        self.both = False
+
+    def set_growth_cause(self, on=False, both_ways=False):
+        self.growth_sets += 1
+        self.growth, self.both = bool(on), bool(on and both_ways)
+
+    def growth_both_ways(self):
+        return self.both
+
+
+def test_growth_value_two_sets_the_both_ways_form_and_a_change_is_followed(fake_mark, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkS))
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _G(_GrowStore2()); g.hyperedges = _GrowStore2(); g.config = {}
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "2")
+    org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert g.synapses.growth and g.synapses.both and g.hyperedges.both and g.synapses.growth_sets == 1
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1")
+    org.cc_cause_mark(g)
+    assert g.synapses.growth and not g.synapses.both and not g.hyperedges.both
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "0")
+    org.cc_cause_mark(g)
+    assert not g.synapses.growth and not g.synapses.both
+
+
+def test_growth_value_two_on_a_wheel_without_it_logs_once_and_runs_the_plain_form(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "2")
+    g = _grow_world(monkeypatch)                                # stores with growth but no both-ways form
+    with caplog.at_level("ERROR"):
+        org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert g.synapses.growth and g.hyperedges.growth
+    assert sum("CC_NG_GROWTH_CAUSE=2" in r.getMessage() for r in caplog.records) == 1

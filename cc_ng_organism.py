@@ -4630,7 +4630,12 @@ def cc_growth_params() -> dict:
             bonus = min(1.0, max(0.0, float(raw)))
         except ValueError:
             bonus = None
-    return {"on": _cc_env_int("CC_NG_GROWTH_CAUSE", 0, 0, 1) == 1,
+    # [2026-12-07] CC_NG_GROWTH_CAUSE: 0 off; 1 = growth needs one cause at both ends, weakening as before; 2 = BOTH
+    # WAYS: background firing changes nothing in either direction (a weakening pair and an absent member lose only on
+    # caused firing; disuse is the sleep's work). Josh 2026-11-29: background "does not wire".
+    mode = _cc_env_int("CC_NG_GROWTH_CAUSE", 0, 0, 2)
+    return {"on": mode >= 1,
+            "both": mode == 2,
             "he_bonus": bonus,
             "fade": _cc_env_int("CC_NG_HE_FADE", 0, 0, 1) == 1}
 
@@ -4658,13 +4663,24 @@ def _cc_growth_sync(graph, mark) -> bool:
             _CC_CAUSE_WARNED[4] = True
             logger.error("CC_NG_GROWTH_CAUSE is on but regulation follows cause is not (CC_NG_HOMEO_CAUSE): "
                          "the growth rules count every firing, as before")
+        both = bool(want and p.get("both"))
+        if both and not all(hasattr(s_, "growth_both_ways") for s_ in have):
+            if not _CC_CAUSE_WARNED[4]:
+                _CC_CAUSE_WARNED[4] = True
+                logger.error("CC_NG_GROWTH_CAUSE=2 but the installed ng_tract has no both-ways form: weakening is as before")
+            both = False
         changed = False
         for s_ in have:
-            if bool(s_.growth_cause()) != want:
-                s_.set_growth_cause(want)
+            cur_both = bool(getattr(s_, "growth_both_ways", lambda: False)())
+            if bool(s_.growth_cause()) != want or cur_both != both:
+                if both or hasattr(s_, "growth_both_ways"):
+                    s_.set_growth_cause(want, both)
+                else:
+                    s_.set_growth_cause(want)
                 changed = True
         if changed:
-            logger.info("growth follows cause: %s", "on (links and hyperedges)" if want else "off")
+            logger.info("growth follows cause: %s", ("on (links and hyperedges; %s)" % (
+                "background changes nothing either way" if both else "weakening as before")) if want else "off")
         return want
     except Exception as exc:  # noqa: BLE001
         if not _CC_CAUSE_WARNED[4]:
