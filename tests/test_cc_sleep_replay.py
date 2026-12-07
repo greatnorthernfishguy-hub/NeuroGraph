@@ -67,7 +67,8 @@ CANDS = [("t1", ["t1::tree::a", "t1::tree::b"], 0, 90, 0.0, 0.8), ("t2", ["t2::t
 def rig(monkeypatch):
     for k in ("CC_NG_SLEEP_REPLAY", "CC_NG_SLEEP_REPLAY_EPISODES", "CC_NG_SLEEP_REPLAY_PASSES", "CC_NG_SLEEP_REPLAY_GAP",
               "CC_NG_SLEEP_REPLAY_GAIN", "CC_NG_SLEEP_REPLAY_STRENGTH", "CC_NG_SLEEP_REPLAY_MAX_SECS",
-              "CC_NG_NODE_HOMEO_INPUT_RATE_MIN"):
+              "CC_NG_NODE_HOMEO_INPUT_RATE_MIN", "CC_NG_SLEEP_REPLAY_TAG", "CC_NG_SLEEP_REPLAY_TAG_SPEND",
+              "CC_NG_SLEEP_REPLAY_TAG_FADE", "CC_NG_SLEEP_REPLAY_TAG_REVISIT"):
         monkeypatch.delenv(k, raising=False)
     drives = []
 
@@ -81,7 +82,8 @@ def rig(monkeypatch):
 
 def test_off_by_default_and_the_settings(rig):
     assert org.cc_replay_params() == {"on": False, "episodes": 20, "passes": 4, "gap": 2, "gain": 1.0, "strength": 1.1,
-                                      "stir": 0.0005, "max_secs": 900.0}
+                                      "stir": 0.0005, "max_secs": 900.0,
+                                      "tag": False, "tag_spend": 0.3, "tag_fade": 0.7, "tag_revisit": 0.25}   # 12-06
     g = _G(CANDS)
     assert org.cc_sleep_replay(g, 50)["stopped"] == "off" and rig == [] and g.nodes.asked == []
 
@@ -241,3 +243,123 @@ def test_end_to_end_on_the_real_stores(monkeypatch):
     after = {k: float(g.synapses.get_weight(getattr(v, "synapse_id", v))) for k, v in links.items()}
     assert after[(turn, a)] > before[(turn, a)] and after[(a, c)] > before[(a, c)], (before, after)   # forward links earned weight
 
+
+
+# ---- [2026-12-06] the replay tag (CC_NG_SLEEP_REPLAY_TAG) ----
+def _tag_graph(monkeypatch):
+    import ng_tract
+    from neuro_foundation import Graph
+    if not (hasattr(ng_tract.NodeStore, "replay_by_tag") and hasattr(ng_tract.SynapseStore, "set_cause_mark")):
+        pytest.skip("ng_tract without the replay tag")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_HOMEO_TIME", "CC_NG_SLEEP_REPLAY_EPISODES",
+              "CC_NG_SLEEP_REPLAY_TAG_SPEND", "CC_NG_SLEEP_REPLAY_TAG_FADE", "CC_NG_SLEEP_REPLAY_TAG_REVISIT"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_PASSES", "1")
+    g = Graph(config={"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+                      "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True},
+              native_node_store=True)
+    if not (getattr(g, "_native_nodes", False) and g._prop_native()):
+        pytest.skip("this build does not run the native step")
+    c = "cc:concept::x"
+    g.create_node(node_id=c)
+    for t, phs in (("cc:conv::t1", ("a", "b", "c")), ("cc:conv::t2", ("d",)), ("cc:conv::t3", ("e",))):
+        g.create_node(node_id=t)
+        for ph in phs:
+            pid = t + "::tree::" + ph
+            g.create_node(node_id=pid, metadata={"_cc_concept_id": c} if t != "cc:conv::t3" else {})
+            g.create_synapse(t, pid, weight=0.2, delay=1)
+            if t != "cc:conv::t3":
+                g.create_synapse(pid, c, weight=0.2, delay=1)
+                g.create_synapse(c, pid, weight=0.15, delay=1)
+    assert org.cc_enable_cause(g) is True
+    g.step(); g.step()
+    return g, c
+
+
+def test_the_tag_switch_off_is_the_12_05_chooser_and_nothing_is_tagged(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.delenv("CC_NG_SLEEP_REPLAY_TAG", raising=False)
+    assert org.cc_replay_tag_on(g) is False
+    org._cc_replay_tag_revisit(g, c)
+    assert "_cc_tag_revisits" not in g.__dict__                 # nothing is even queued
+    assert org.cc_replay_tag_note(g, "cc:conv::t1") is False and org.cc_replay_tag_settle(g) == 0
+    assert g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2"]) == [0.0, 0.0]
+    asked = []
+    real = g.nodes.replay_candidates
+    monkeypatch.setattr(org, "cc_replay_tag_settle", lambda graph: asked.append("settle") or 0)
+    res = org.cc_sleep_replay(g, -1)
+    assert res["ran"] and res["episodes"] >= 1 and "tags_left" not in res and asked == []   # the 12-05 chooser ran
+    assert list(real(-1, 20, 0.0))
+
+
+def test_a_turn_is_tagged_by_its_surprise_after_its_deposit(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    assert isinstance(org.cc_prediction_misses(g), int)         # the engine's own counter is there
+    monkeypatch.setattr(org, "cc_prediction_misses", lambda graph: graph.__dict__.get("_misses", 0))
+    assert org.cc_replay_tag_note(g, "cc:conv::t1") is True
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [0.1]     # taggable from the deposit on
+    g.step(); g.step()
+    g.__dict__["_misses"] = 4                                   # 2 a step: the first turn has no average yet -> 0.5
+    assert org.cc_replay_tag_note(g, "cc:conv::t2") is True     # settles t1, notes t2
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.5)]
+    g.step(); g.step()
+    g.__dict__["_misses"] = 16                                  # 6 a step against the usual 2 -> 0.75
+    assert org.cc_replay_tag_note(g, "cc:conv::t3") is True
+    assert g.nodes.replay_tag_get(["cc:conv::t2"]) == [pytest.approx(0.75)]
+    assert org.cc_replay_tag_settle(g) == 1                     # no step behind t3 yet: the neutral 0.5
+    assert g.nodes.replay_tag_get(["cc:conv::t3"]) == [pytest.approx(0.5)]
+    assert org.cc_replay_tag_settle(g) == 0                     # settled once, not twice
+
+
+def test_a_note_from_before_a_restore_is_dropped_and_the_turn_keeps_its_first_tag(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setattr(org, "cc_prediction_misses", lambda graph: graph.__dict__.get("_misses", 50))
+    assert org.cc_replay_tag_note(g, "cc:conv::t1") is True
+    g.__dict__["_misses"] = 10                                  # the mind's counter is now behind the note
+    assert org.cc_replay_tag_settle(g) == 0
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [0.1] and g.__dict__["_cc_tag_pending"] == []
+
+
+def test_a_revisit_waits_for_the_deposit_is_shared_and_leaves_the_turns_own_phrases_out(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG_REVISIT", "0.4")
+    monkeypatch.setattr(org, "cc_prediction_misses", lambda graph: 0)
+    org._cc_replay_tag_revisit(g, c)
+    assert g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2"]) == [0.0, 0.0]     # queued, nothing raised yet
+    org.cc_replay_tag_drop(g)                                                        # the deposit was rolled back
+    assert org.cc_replay_tag_note(g, "cc:conv::t3") is True
+    assert g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2"]) == [0.0, 0.0]
+    org._cc_replay_tag_revisit(g, c)                                                 # t2's own deposit brings c up
+    assert org.cc_replay_tag_note(g, "cc:conv::t2") is True
+    t1, t2 = g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2"])
+    assert t1 == pytest.approx(0.4)             # all of it to the OTHER turn under the concept (3 of 3 phrases)
+    assert t2 == pytest.approx(0.1)             # the depositing turn gets its first tag only, no revisit of itself
+
+
+def test_a_concept_already_at_threshold_still_counts_as_a_revisit(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    g.nodes[c].voltage = float(g.nodes[c].threshold) + 1.0
+    org._cc_concept_reactivate(g, c, {"reactivate": 1.1}, [])
+    assert g.__dict__.get("_cc_tag_revisits") == [c]
+
+
+def test_replay_takes_the_largest_tags_spends_them_and_fades_the_rest(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "2")
+    g.nodes.replay_tag_add(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"], [0.2, 0.9, 0.6])
+    res = org.cc_sleep_replay(g, -1)
+    assert res["stopped"] is None and res["episodes"] == 2 and res["tags_left"] == 3, res
+    t1, t2, t3 = g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"])
+    assert t2 == pytest.approx(0.9 * 0.3 * 0.7) and t3 == pytest.approx(0.6 * 0.3 * 0.7)    # replayed: spent, then faded
+    assert t1 == pytest.approx(0.2 * 0.7)                                                  # not replayed: faded only
+    assert [x[0] for x in g.nodes.replay_by_tag(1)] == ["cc:conv::t2"]
+    res = org.cc_sleep_replay(g, -1, should_stop=lambda: True)                             # a night cut short fades nothing
+    assert res["stopped"] == "a turn arrived" and "tags_left" not in res
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.2 * 0.7)]
