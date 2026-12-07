@@ -539,17 +539,17 @@ def test_the_tonic_bonus_is_set_only_when_asked(fake_mark, monkeypatch):
     assert g.config["tonic_he_bonus"] == 0.0                     # a bad value changes nothing
 
 
-def test_discovery_is_offered_only_the_marked_nodes_of_one_cause(fake_mark, monkeypatch):
+def test_discovery_is_offered_marked_nodes_one_cause_at_a_time(fake_mark, monkeypatch):
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
     g = _grow_world(monkeypatch)
     m = org.cc_cause_mark(g)
     fired = ["a", "b", "c", "d", "e"]
-    assert org.cc_growth_caused(g, fired) == fired               # off: as given
+    assert org.cc_growth_groups(g, fired) == [fired]             # off: as given
     monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1")
     org.cc_cause_mark(g)
-    assert org.cc_growth_caused(g, fired) == []                  # nothing marked: nothing offered
+    assert org.cc_growth_groups(g, fired) == []                  # nothing marked: nothing offered
     m.src.update({"a": 5, "b": 5, "c": 9})
-    assert org.cc_growth_caused(g, fired) == ["a", "b"]
+    assert org.cc_growth_groups(g, fired) == [["a", "b"], ["c"]] # every cause, each apart (review 12-07)
 
 
 def test_the_drive_names_its_source_while_the_observer_runs_and_puts_the_key_back():
@@ -660,3 +660,13 @@ def test_fade_on_a_store_without_it_logs_once(fake_mark, monkeypatch, caplog):
     with caplog.at_level("ERROR"):
         assert org.cc_group_fade(g)["ran"] is False and org.cc_group_fade(g)["ran"] is False
     assert sum("CC_NG_HE_FADE" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_the_tonic_engines_drive_names_the_tonic_too():
+    import tonic_engine
+    g = Graph(config={"tonic_unified_step": True})
+    g.create_node(node_id="a")
+    seen = []
+    g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append(g.__dict__.get("_evoked_source"))
+    tonic_engine._tonic_unified_drive(g, ["a"], [1.0], 1, None)
+    assert seen == ["tonic"] and "_evoked_source" not in g.__dict__

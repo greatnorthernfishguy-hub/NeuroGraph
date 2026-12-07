@@ -8,8 +8,8 @@
 #       tonic_unified_drive for the Tonic's thread, by _cc_replay_drive for the replayed turn); recognition passes the
 #       depositing turn. (2) cc_growth_params / _cc_growth_sync: CC_NG_GROWTH_CAUSE=1 sets set_growth_cause on the
 #       synapse and hyperedge stores (ng_tract cc-laptop-growth-cause-20261207) wherever the cause mark is synced;
-#       CC_NG_TONIC_HE_BONUS sets graph.config['tonic_he_bonus'] (#1272). (3) cc_growth_caused: hyperedge discovery
-#       on a deposit's step is offered only the marked nodes of the commonest source.
+#       CC_NG_TONIC_HE_BONUS sets graph.config['tonic_he_bonus'] (#1272). (3) cc_growth_groups: hyperedge discovery
+#       on a deposit's step is offered only marked nodes, one source at a time.
 # Why:  Josh 2026-11-29: thinking, recall and replay wire, background does not; 2026-12-07: the same cause at both ends,
 #       "You are go". Design: docs superpowers/specs/2026-12-07-growth-follows-cause-design.md.
 #       (4) cc_group_fade (CC_NG_HE_FADE): one sleep's fade of every hyperedge's member weights by the sleep's own
@@ -4837,28 +4837,29 @@ def cc_cause_seed(graph, ids, currents=None, source=None) -> int:
         return 0
 
 
-def cc_growth_caused(graph, fired_ids):
+def cc_growth_groups(graph, fired_ids):
     """[2026-12-07] What a growth rule outside the stores may count of a step's firing (hyperedge discovery): with
-    growth follows cause in force, the nodes that fired carrying a mark, and of those the ones of the commonest
-    source (one cause at a time). Off: the list as given. Never raises (a failure offers nothing: no growth)."""
+    growth follows cause in force, the nodes that fired carrying a mark, as one list per source (one cause at a
+    time; review 2026-12-07: every source is offered, not only the commonest, as the stores' own tally does). Off: one
+    list, the firing as given. Never raises (a failure offers nothing: no growth)."""
     try:
         st = graph.__dict__.get("_cc_cause_state")
         mark = st[1] if isinstance(st, tuple) and len(st) == 2 else None
         if not (cc_growth_params()["on"] and mark is not None and hasattr(mark, "sources")):
-            return fired_ids
+            return [fired_ids]
         if not getattr(getattr(graph, "synapses", None), "growth_cause", lambda: False)():
-            return fired_ids
+            return [fired_ids]
         srcs = mark.sources(graph.nodes, list(fired_ids), int(graph.timestep))
-        tally = {}
-        for sv in srcs:
+        groups, order = {}, []
+        for i, sv in zip(fired_ids, srcs):
             if sv >= 0:
-                tally[sv] = tally.get(sv, 0) + 1
-        if not tally:
-            return []
-        top = max(tally, key=lambda k_: tally[k_])
-        return [i for i, sv in zip(fired_ids, srcs) if sv == top]
+                if sv not in groups:
+                    groups[sv] = []
+                    order.append(sv)
+                groups[sv].append(i)
+        return [groups[sv] for sv in order]
     except Exception as exc:  # noqa: BLE001
-        logger.debug("cc_growth_caused failed (%r): nothing offered", exc)
+        logger.debug("cc_growth_groups failed (%r): nothing offered", exc)
         return []
 
 
@@ -6420,7 +6421,9 @@ def cc_deposit_step(graph, ingested):
             if ingested and graph.config.get("three_factor_enabled", False):
                 graph.inject_reward(0.1)
             if result.fired_node_ids:
-                graph.discover_hyperedges(cc_growth_caused(graph, list(result.fired_node_ids)))
+                for _grp in cc_growth_groups(graph, list(result.fired_node_ids)):   # [2026-12-07] one cause at a time
+                    if _grp:
+                        graph.discover_hyperedges(_grp)
         return result
     except Exception as exc:
         logger.debug("CC deposit step failed (non-fatal): %s", exc)

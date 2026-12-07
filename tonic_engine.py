@@ -293,7 +293,9 @@ def _tonic_unified_on(graph) -> bool:
 def _tonic_unified_drive(graph, node_ids, currents, steps, stats):
     """[2026-10-21] RD §2: stimulate + real step() — the one function both Tonic sweeps use (tonic_thread)."""
     from tonic_thread import tonic_unified_drive
-    return tonic_unified_drive(graph, node_ids, currents, steps, stats)
+    # [2026-12-07 review, Grok 4.7] the engine's drive is the Tonic too: the same source as the thread's own drives
+    # (growth follows cause asks for one cause at both ends). No observer installed = nothing changes.
+    return tonic_unified_drive(graph, node_ids, currents, steps, stats, source="tonic")
 
 # Try to import torch — the engine is a no-op without it
 _TORCH_AVAILABLE = False
