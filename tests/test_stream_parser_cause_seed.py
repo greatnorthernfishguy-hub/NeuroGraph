@@ -51,3 +51,70 @@ def test_nothing_nudged_means_no_call_and_a_raising_observer_costs_nothing():
     p, g = _parser(nodes, boom)
     StreamParser._nudge_nodes(p, [("a", 1.0)])
     assert nodes["a"].voltage == 0.5 and p._nudges_applied == 1
+
+
+# ---- [2026-12-07] a fed piece may say which turn it belongs to (feed / feed_items source=) ----
+# What: the source travels with the queued piece and is on the graph ("_evoked_source") while that piece's nudges are
+#       reported to the observer; with no source the queue entries and the observer call are as before.
+# Why:  growth follows cause asks for the same cause at both ends (Josh 2026-12-07: "Yes, make the edit.").
+import queue  # noqa: E402
+
+
+def _q_parser():
+    return types.SimpleNamespace(_stopped=False, _queue=queue.Queue())
+
+
+def test_without_a_source_the_queue_entries_are_as_before():
+    p = _q_parser()
+    StreamParser.feed(p, "hello")
+    StreamParser.feed_items(p, [("x", [1.0])], exclude={"n1"})
+    assert p._queue.get_nowait() == "hello"
+    assert p._queue.get_nowait() == ("items", [("x", [1.0])], frozenset({"n1"}))
+
+
+def test_with_a_source_it_travels_with_the_piece():
+    p = _q_parser()
+    StreamParser.feed(p, "hello", source="cc:conv::t1")
+    StreamParser.feed_items(p, [("x", [1.0])], source="cc:conv::t1")
+    assert p._queue.get_nowait() == ("text", "hello", "cc:conv::t1")
+    assert p._queue.get_nowait() == ("items", [("x", [1.0])], frozenset(), "cc:conv::t1")
+
+
+def test_the_source_is_on_the_graph_only_while_the_observer_runs():
+    seen = []
+    nodes = {"a": _N()}
+    p, g = _parser(nodes, None)
+    g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append(g.__dict__.get("_evoked_source"))
+    StreamParser._nudge_nodes(p, [("a", 0.8)])                    # no source on the parser: nothing is set
+    p._cur_source = "cc:conv::t1"
+    nodes["a"].voltage = 0.0
+    StreamParser._nudge_nodes(p, [("a", 0.8)])
+    assert seen == [None, "cc:conv::t1"] and "_evoked_source" not in g.__dict__
+    g.__dict__["_evoked_source"] = "tonic"                        # someone else's is put back
+    nodes["a"].voltage = 0.0
+    StreamParser._nudge_nodes(p, [("a", 0.8)])
+    assert seen[-1] == "cc:conv::t1" and g.__dict__["_evoked_source"] == "tonic"
+
+
+def test_a_raising_observer_still_puts_the_source_back():
+    def boom(ids, currents=None):
+        raise RuntimeError("x")
+    nodes = {"a": _N()}
+    p, g = _parser(nodes, boom)
+    p._cur_source = "cc:conv::t1"
+    StreamParser._nudge_nodes(p, [("a", 1.0)])
+    assert "_evoked_source" not in g.__dict__ and nodes["a"].voltage == 0.5
+
+
+def test_the_loop_gives_each_piece_its_own_source_and_clears_it():
+    order = []
+    p = types.SimpleNamespace(_stopped=False, _queue=queue.Queue(), _lock=__import__("threading").Lock(), _paused=False,
+                              _cur_source=None)
+    p._process_text = lambda t: order.append(("text", t, p._cur_source))
+    p._process_items = lambda pairs, ex: order.append(("items", len(pairs), p._cur_source))
+    for item in ("plain", ("text", "with", "S1"), ("items", [("x", [1.0])], frozenset()),
+                 ("items", [("y", [1.0])], frozenset(), "S2"), None):
+        p._queue.put_nowait(item)
+    StreamParser._process_loop(p)
+    assert order == [("text", "plain", None), ("text", "with", "S1"), ("items", 1, None), ("items", 1, "S2")]
+    assert p._cur_source is None

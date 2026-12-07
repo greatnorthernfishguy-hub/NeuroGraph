@@ -86,6 +86,17 @@ Usage::
 #         called, or enter a surfacing queue that admits by the mark. Josh 2026-12-06, to this edit as its own commit
 #         on the queue branch: "Yes, thank you."
 #   How:  the same optional-observer shape tonic_thread.tonic_unified_drive uses. Laptop line only.
+# [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- a fed piece may say which turn it belongs to
+#   What: feed(text, source=None) and feed_items(items, exclude=None, source=None). A source travels with the queued
+#         piece; while that piece's nudges are reported to the cause observer, graph.__dict__["_evoked_source"] holds
+#         it (set and put back inside the step lock the nudge already holds), as tonic_thread.tonic_unified_drive does
+#         for the Tonic's drives. No source given: the queue entries, the nudges and the observer call are exactly as
+#         before, so every existing caller (Syl's line included) is unchanged.
+#   Why:  growth follows cause asks for the SAME cause at both ends of anything that grows (Josh 2026-12-07: "or it's
+#         just more meaningless connections"). A nudge named no cause, so what a turn warmed through this parser could
+#         never wire to the turn itself. Josh 2026-12-07, to this edit: "Yes, make the edit."
+#   How:  one optional argument on each feed, one attribute read in _nudge_nodes. Laptop line only; its own commit.
+#         Design: docs superpowers/specs/2026-12-07-growth-follows-cause-design.md s12 / s13.
 # -------------------
 """
 
@@ -146,6 +157,7 @@ class StreamParser:
         # State
         self._paused = False
         self._stopped = False
+        self._cur_source: Any = None   # [2026-12-07] the source of the piece being processed (worker thread only)
         self._lock = threading.Lock()
 
         # Stats
@@ -161,7 +173,7 @@ class StreamParser:
 
     # ── Public API ─────────────────────────────────────────────────────
 
-    def feed(self, text: str) -> None:
+    def feed(self, text: str, source: Any = None) -> None:
         """Queue text for asynchronous processing.
 
         Non-blocking.  If the queue is full, the oldest item is NOT
@@ -171,11 +183,12 @@ class StreamParser:
         if self._stopped:
             return
         try:
-            self._queue.put_nowait(text)
+            # [2026-12-07] with a source the piece is queued with it; without one the entry is the bare text, as before
+            self._queue.put_nowait(text if source is None else ("text", text, source))
         except queue.Full:
             logger.debug("Stream parser queue full, dropping text")
 
-    def feed_items(self, items: Any, exclude: Any = None) -> None:
+    def feed_items(self, items: Any, exclude: Any = None, source: Any = None) -> None:
         """[2026-12-01] Queue pieces that are already cut and embedded: ``items`` is a list of ``(text, vector)``.
 
         Each is nudged as one piece (no chunking, no embedding here). ``exclude`` is a set of node ids that are never
@@ -193,7 +206,10 @@ class StreamParser:
         if not pairs:
             return
         try:
-            self._queue.put_nowait(("items", pairs, frozenset(exclude or ())))
+            if source is None:
+                self._queue.put_nowait(("items", pairs, frozenset(exclude or ())))
+            else:   # [2026-12-07] the turn these items belong to travels with them
+                self._queue.put_nowait(("items", pairs, frozenset(exclude or ()), source))
         except queue.Full:
             logger.debug("Stream parser queue full, dropping items")
 
@@ -252,12 +268,19 @@ class StreamParser:
                     continue
 
             try:
-                if isinstance(text, tuple):     # [2026-12-01] feed_items: ("items", [(text, vector)], exclude)
+                if isinstance(text, tuple) and text and text[0] == "text":   # [2026-12-07] feed(text, source)
+                    self._cur_source = text[2]
+                    self._process_text(text[1])
+                elif isinstance(text, tuple):   # [2026-12-01] feed_items: ("items", [(text, vector)], exclude[, source])
+                    self._cur_source = text[3] if len(text) > 3 else None
                     self._process_items(text[1], text[2])
                 else:
+                    self._cur_source = None
                     self._process_text(text)
             except Exception as exc:
                 logger.debug("Stream parser error: %s", exc)
+            finally:
+                self._cur_source = None
 
     def _process_text(self, text: str) -> None:
         """Process a single text through the full pipeline."""
@@ -445,10 +468,22 @@ class StreamParser:
         # drive already calls): told which nodes were nudged and by how much, so a nudge counts as a cause.
         _seed = self._graph.__dict__.get("_evoked_seed") if _nudged and hasattr(self._graph, "__dict__") else None
         if _seed is not None:
+            # [2026-12-07] the piece's own source (when its feeder named one) is on the graph while the observer runs
+            _src = getattr(self, "_cur_source", None)
+            _gd = self._graph.__dict__
+            _had, _prev = "_evoked_source" in _gd, _gd.get("_evoked_source")
+            if _src is not None:
+                _gd["_evoked_source"] = _src
             try:
                 _seed([i for i, _ in _nudged], [c for _, c in _nudged])
             except Exception:  # noqa: BLE001 -- an observer must never cost a nudge
                 logger.debug("Stream parser: the _evoked_seed observer raised", exc_info=True)
+            finally:
+                if _src is not None:
+                    if _had:
+                        _gd["_evoked_source"] = _prev
+                    else:
+                        _gd.pop("_evoked_source", None)
 
     def _trigger_completions(self) -> None:
         """Evaluate hyperedges after nudging to trigger pattern completion.
