@@ -1023,3 +1023,65 @@ def test_recognition_at_encoding_and_the_sleep_pass_both_apply_the_share(monkeyp
     fn = getattr(g2.synapses, "share_out", None)
     if callable(fn):                              # a wheel with set_share_out: the store really holds the budget
         assert fn() == ("cc:concept::", 3.0) and g.synapses.share_out() == ("cc:concept::", 3.0)
+
+
+# ---- [2026-12-08] the mind's first response to a prompt (CC_NG_PROMPT_EVOKED): recognise now, remember after ----
+def _evoked_setup(monkeypatch):
+    _fake_embedder(monkeypatch, {"proto hits lenia": ["lenia"]})
+    g, vdb, st = Graph(), SimpleVectorDB(), {}
+    assert _turn(g, vdb, st, "proto hits lenia")
+    cid = _concepts(g)[0]
+    for _ in range(3):          # the founding turn left the concept charged: let it fire and settle
+        g.step()
+    seeds = []
+    mark = types.SimpleNamespace(settings=(2, 1, 0.0, 20, 3))
+    monkeypatch.setattr(cc_ng_organism, "cc_cause_mark", lambda graph, params=None: mark)
+    monkeypatch.setattr(cc_ng_organism, "cc_cause_seed",
+                        lambda graph, ids, currents=None, source=None: seeds.append((list(ids), source)) or len(ids))
+    return g, vdb, cid, seeds
+
+
+def test_prompt_evoked_off_does_nothing(monkeypatch, concepts_on):
+    g, vdb, cid, seeds = _evoked_setup(monkeypatch)
+    t0 = g.timestep
+    res = cc_ng_organism.cc_prompt_evoked(g, vdb, "back to lenia later", lambda t: [t], lambda c: VEC["lenia2"])
+    assert res["ran"] is False and g.timestep == t0 and seeds == [] and "_surfacing_cause" not in g.__dict__
+
+
+def test_prompt_evoked_recognises_reactivates_steps_and_writes_no_structure(monkeypatch, concepts_on):
+    g, vdb, cid, seeds = _evoked_setup(monkeypatch)
+    monkeypatch.setenv("CC_NG_PROMPT_EVOKED", "1")
+    text = "back to lenia later. and something the mind has never met"
+    before = (len(g.nodes), len(g.synapses), len(vdb.embeddings), dict(g.nodes[cid].metadata))
+    t0 = g.timestep
+    fired = []
+    real = g.step
+    monkeypatch.setattr(g, "step", lambda: fired.append(real()) or fired[-1])
+    vec = {"back to lenia later": VEC["lenia2"], "and something the mind has never met": _unit(0, 0, 1, 0)}
+    res = cc_ng_organism.cc_prompt_evoked(g, vdb, text, lambda t: [c.strip() for c in t.split(".")], lambda c: vec.get(c))
+    turn = "cc:conv::" + hashlib.sha1(text.encode()).hexdigest()
+    assert res["ran"] and res["turn"] == turn and res["chunks"] == 2 and res["embedded"] == 2 and res["concepts"] == 1
+    assert res["steps"] == 3 and g.timestep == t0 + 3                      # the mark's depth + 1
+    assert g.__dict__["_surfacing_cause"] == cc_ng_organism._cc_source_id(turn)
+    assert seeds == [([cid], turn)]                                        # reactivated as THIS turn's cause
+    assert any(cid in (getattr(r, "fired_node_ids", None) or ()) for r in fired)   # and it fired in the burst
+    after = (len(g.nodes), len(g.synapses), len(vdb.embeddings))
+    assert after == before[:3]                                             # no node, no link, no vector row
+    assert {k: v for k, v in g.nodes[cid].metadata.items() if k in before[3]} == before[3]
+
+
+def test_prompt_evoked_with_nothing_recognised_names_the_cause_and_takes_no_step(monkeypatch, concepts_on):
+    g, vdb, cid, seeds = _evoked_setup(monkeypatch)
+    monkeypatch.setenv("CC_NG_PROMPT_EVOKED", "1")
+    t0 = g.timestep
+    res = cc_ng_organism.cc_prompt_evoked(g, vdb, "nothing known", lambda t: [t], lambda c: _unit(0, 0, 1, 0))
+    assert res["ran"] and res["concepts"] == 0 and res["steps"] == 0 and g.timestep == t0 and seeds == []
+    assert "_surfacing_cause" in g.__dict__
+    # past its wait it stops recognising and says so; a failing embedder never breaks the prompt
+    monkeypatch.setenv("CC_NG_PROMPT_EVOKED_WAIT_S", "0.2")
+    import time as _t
+    slow = cc_ng_organism.cc_prompt_evoked(g, vdb, "a. b. c", lambda t: t.split(". "),
+                                           lambda c: (_t.sleep(0.3), VEC["lenia2"])[1])
+    assert slow["late"] is True and slow["chunks"] == 1
+    bad = cc_ng_organism.cc_prompt_evoked(g, vdb, "x", lambda t: [t], lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert bad.get("error") == "RuntimeError"
