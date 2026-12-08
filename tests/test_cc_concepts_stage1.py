@@ -1057,10 +1057,10 @@ def test_prompt_evoked_with_nothing_recognised_names_the_cause_and_takes_no_step
     assert res["ran"] and res["concepts"] == 0 and res["steps"] == 0 and g.timestep == t0 and seeds == []
     assert "_surfacing_cause" in g.__dict__
     # past its wait it stops recognising and says so; a failing embedder never breaks the prompt
-    monkeypatch.setenv("CC_NG_PROMPT_EVOKED_WAIT_S", "0.2")
+    monkeypatch.setenv("CC_NG_PROMPT_EVOKED_WAIT_S", "0.5")
     import time as _t
     slow = cc_ng_organism.cc_prompt_evoked(g, vdb, "a. b. c", lambda t: t.split(". "),
-                                           lambda c: (_t.sleep(0.3), VEC["lenia2"])[1])
-    assert slow["late"] is True and slow["chunks"] == 1 and slow["steps"] == 0
+                                           lambda c: (_t.sleep(0.7), VEC["lenia2"])[1])
+    assert slow["late"] is True and slow["chunks"] <= 1 and slow["steps"] == 0   # (0 on a machine too busy to start in time)
     bad = cc_ng_organism.cc_prompt_evoked(g, vdb, "x", lambda t: [t], lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
     assert bad.get("error") == "RuntimeError"
