@@ -709,3 +709,51 @@ def test_growth_value_two_on_a_wheel_without_it_logs_once_and_runs_the_plain_for
         org.cc_cause_mark(g); org.cc_cause_mark(g)
     assert g.synapses.growth and g.hyperedges.growth
     assert sum("CC_NG_GROWTH_CAUSE=2" in r.getMessage() for r in caplog.records) == 1
+
+
+# ---- [2026-12-07] growth follows cause on the real engine: SPROUTING, by both of the engine's paths into the tally ----
+# Why: GROWTH1_1207's first two hours showed "tally fed 0, left out 0": the native step reaches the tally through
+#      PredictionBook.sprout_tally_feed, which the gate did not cover, so links sprouted from background as before.
+def _sprout_run(monkeypatch, growth, native_feed):
+    import ng_tract
+    if not hasattr(ng_tract.SynapseStore, "growth_both_ways"):
+        pytest.skip("ng_tract without growth follows cause")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_CAUSE_GROUPS", "CC_NG_HE_FOLLOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "2" if growth else "0")
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True,
+           "sprout_tally_enabled": True, "sprout_tally_slots": 8, "sprout_tally_theta": 2.0,
+           "sprout_tally_horizon_steps": 50, "native_sprout_feed_enabled": bool(native_feed)}
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("a", "e", "c", "d"):
+        g.create_node(node_id=nid)
+    if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()):
+        pytest.skip("this build does not run the native step with both native stores")
+    assert org.cc_enable_cause(g) is True
+    g.step()
+    for _occasion in range(3):                               # three occasions, more than the co-activation gap apart
+        for first, second in ((("a", "c"), ("e", "d")),):
+            org.cc_cause_seed(g, ["a", "e"], [1.0, 1.0], source="cc:conv::turn-1")     # a and e: one cause; c, d: none
+            for nid in first:
+                g.stimulate(nid, 2.0 * float(g.nodes[nid].threshold))
+            g.step()
+            for nid in second:
+                g.stimulate(nid, 2.0 * float(g.nodes[nid].threshold))
+            g.step()
+        for _ in range(8):
+            g.step()
+    pairs = {(s.pre_node_id, s.post_node_id) for s in g.synapses.values()}
+    return pairs, g
+
+
+@pytest.mark.parametrize("native_feed", [False, True])
+def test_a_real_step_sprouts_only_between_nodes_of_one_cause_with_the_switch(monkeypatch, native_feed):
+    off, _g = _sprout_run(monkeypatch, False, native_feed)
+    assert ("a", "e") in off and ("c", "d") in off           # without the switch any repeated co-firing sprouts
+    on, g = _sprout_run(monkeypatch, True, native_feed)
+    assert ("a", "e") in on                                  # one cause at both ends
+    assert not ({("c", "d"), ("a", "d"), ("c", "e")} & on)   # background, and a cause on one side only
+    fed, left = g.synapses.growth_counts()[2:]
+    assert fed >= 1 and left >= 1
