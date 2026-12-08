@@ -3,6 +3,12 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-08] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the present cause for the surfacing queue
+# What: cc_surfacing_present(graph, turn_id): the host names the turn it just deposited; the queue (SurfacingMonitor,
+#       graph.config['surfacing_by_cause']) puts what that turn brought to mind first. The number is _cc_source_id's.
+# Why:  GROWTH1_1207: by the cue's own cause the queue held 55 related of 59, by the shared mark 5 of 140. Josh
+#       2026-12-08: "yes". Design: docs superpowers/specs/2026-12-08-queue-reads-by-cause-design.md.
+# How:  one value on the graph object; nothing reads it with the switch off.
 # [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- growth follows cause (TRIAL, CC_NG_GROWTH_CAUSE, off)
 # What: (1) a cause has a source: _cc_source_id; cc_cause_seed(source=) and graph.__dict__["_evoked_source"] (left by
 #       tonic_unified_drive for the Tonic's thread, by _cc_replay_drive for the replayed turn); recognition passes the
@@ -4818,6 +4824,24 @@ def _cc_source_id(key) -> int:
         return _CC_SRC_TONIC
     import zlib
     return 2 + (zlib.crc32(str(key).encode("utf-8", "replace")) % (2 ** 31 - 2))
+
+
+def cc_surfacing_present(graph, turn_id) -> int:
+    """[2026-12-08] The host deposited this turn: it is the PRESENT cause for the surfacing queue (SurfacingMonitor
+    reads graph.__dict__['_surfacing_cause'] when graph.config['surfacing_by_cause'] is on, and puts what this turn
+    brought to mind first; docs superpowers/specs/2026-12-08-queue-reads-by-cause-design.md). The number is the one
+    the turn's recognition, hand-off and replay seed the mark with (_cc_source_id). None / empty clears it. Costs
+    nothing when the switch is off. Never raises. Returns the number (0 = cleared)."""
+    try:
+        if not turn_id:
+            graph.__dict__.pop("_surfacing_cause", None)
+            return 0
+        k = _cc_source_id(str(turn_id))
+        graph.__dict__["_surfacing_cause"] = k
+        return k
+    except Exception as exc:  # noqa: BLE001 -- naming the cause must never break a deposit
+        logger.debug("cc_surfacing_present failed (%r)", exc)
+        return 0
 
 
 def cc_cause_seed(graph, ids, currents=None, source=None) -> int:

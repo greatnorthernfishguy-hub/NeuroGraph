@@ -757,3 +757,13 @@ def test_a_real_step_sprouts_only_between_nodes_of_one_cause_with_the_switch(mon
     assert not ({("c", "d"), ("a", "d"), ("c", "e")} & on)   # background, and a cause on one side only
     fed, left = g.synapses.growth_counts()[2:]
     assert fed >= 1 and left >= 1
+
+
+def test_the_present_cause_for_the_queue_is_the_turns_own_source_number():
+    """[2026-12-08] cc_surfacing_present leaves the number the turn's recognition seeds the mark with."""
+    import types
+    import cc_ng_organism as O
+    g = types.SimpleNamespace()
+    k = O.cc_surfacing_present(g, "cc:conv::abc")
+    assert k == O._cc_source_id("cc:conv::abc") and g.__dict__["_surfacing_cause"] == k and k >= 2
+    assert O.cc_surfacing_present(g, None) == 0 and "_surfacing_cause" not in g.__dict__

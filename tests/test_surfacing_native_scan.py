@@ -349,3 +349,84 @@ def test_the_self_tuned_reading_is_filtered_by_the_mark(monkeypatch):
     got = [r["node_id"] for r in mon.get_surfaced(ALL)]
     assert not set(got) & set(plain)
     assert set(deep[:2]) <= set(got)
+
+
+# ---- [2026-12-08] the queue read by cause, and one place per idea (surfacing_by_cause / surfacing_one_place) ----
+def _two_cause_graph(seed, steps=8):
+    """As _marked_graph, with every step's seeds given source 5 on even steps and 9 on odd ones."""
+    import ng_tract
+    g = _graph(seed)
+    g.config["native_propagation_enabled"] = True
+    mon = SurfacingMonitor(g, _Vdb(), _cfg())
+    mark = ng_tract.EvokedMark(max_depth=2, min_inputs=1, min_share=0.0, window=20, lookback=3)
+    g.synapses.set_cause_mark(mark)
+    g.__dict__["_cc_cause_state"] = (None, mark)
+    rng = random.Random(seed)
+    ids = sorted(g.nodes.keys())
+    side = H2.Side(g, seed)
+    for i in range(steps):
+        def op(gr, i=i):
+            seeds = rng.sample(ids, 6)
+            mark.seed(gr.nodes, seeds, int(gr.timestep), 5 if i % 2 == 0 else 9)
+            for nid in seeds:
+                gr.nodes[nid].voltage += 2.0
+            return gr.step()
+        mon.after_step(side(op))
+    return g, mon, mark
+
+
+_BY_CAUSE = pytest.mark.skipif("one_place" not in (getattr(getattr(NF.ng_tract, "surfacing_scan", None), "__text_signature__", None) or ""),
+                               reason="ng_tract without surfacing_scan(source=, one_place=)")
+
+
+@_BY_CAUSE
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_read_by_cause_puts_the_present_causes_items_first_and_changes_nothing_else(seed):
+    g, mon, mark = _two_cause_graph(seed)
+    g.config[KEY] = True
+    g.config["surfacing_mark_admit"] = True
+    before = [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)]
+    src = dict(zip([i for i, _ in before], mark.sources(g.nodes, [i for i, _ in before], int(g.timestep))))
+    assert {5, 9} <= set(src.values())                     # both causes are in the queue
+    g.config["surfacing_by_cause"] = True
+    assert [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)] == before      # no present cause: as before
+    for cause in (5, 9):
+        g.__dict__["_surfacing_cause"] = cause
+        got = [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)]
+        assert sorted(got) == sorted(before)               # the same items and scores
+        mine = [src[i] == cause for i, _ in got]
+        assert mine == sorted(mine, reverse=True) and any(mine) and not all(mine)     # the present cause first
+        assert [x for x in got if src[x[0]] == cause] == [x for x in before if src[x[0]] == cause]
+        assert [x for x in got if src[x[0]] != cause] == [x for x in before if src[x[0]] != cause]
+    g.__dict__["_surfacing_cause"] = 77                    # a cause nothing carries: as before
+    assert [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)] == before
+    g.config["surfacing_by_cause"] = False
+    g.__dict__["_surfacing_cause"] = 5
+    assert [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)] == before      # key off: as before
+
+
+@_BY_CAUSE
+def test_read_by_cause_without_the_mark_says_so_once_and_reads_as_before(caplog):
+    g, mon, mark = _two_cause_graph(0)
+    g.config[KEY] = True
+    before = [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)]
+    g.config["surfacing_by_cause"] = True
+    g.__dict__["_surfacing_cause"] = 5
+    with caplog.at_level("ERROR"):
+        assert [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)] == before
+        assert [(r["node_id"], r["score"]) for r in mon.get_surfaced(ALL)] == before
+    assert sum("surfacing_by_cause is on but no cause mark is in force" in r.message for r in caplog.records) == 1
+
+
+@_BY_CAUSE
+def test_one_place_gives_a_turn_one_entry():
+    g, mon, mark = _two_cause_graph(1)
+    g.config[KEY] = True
+    before = mon.get_surfaced(ALL)
+    assert len(before) >= 5
+    g.config["surfacing_one_place"] = True
+    got = mon.get_surfaced(ALL)
+    assert [r["node_id"] for r in got] == [r["node_id"] for r in before]   # these ids are each their own thing
+    assert SurfacingMonitor._turn_of("cc:conv::ab::tree::x y") == "cc:conv::ab"
+    assert SurfacingMonitor._turn_of("cc:conv::ab::window::3") == "cc:conv::ab"
+    assert SurfacingMonitor._turn_of("cc:concept::12") == "cc:concept::12"
