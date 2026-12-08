@@ -162,8 +162,8 @@ Usage::
 # What: _native_surfaced passes source= (graph.config['surfacing_by_cause'], with the mark in force and a present
 #       cause on the graph: graph.__dict__['_surfacing_cause'], the number the host's deposit left) and one_place=
 #       (graph.config['surfacing_one_place']) to ng_tract.surfacing_scan. get_surfaced orders its merged reading the
-#       same way (the present cause's items first; with one_place, a turn already shown is not shown again from the
-#       warm reading). Keys absent / off: every call exactly as before. A wheel without them: one ERROR line, as before.
+#       same way: with either key in force the fired reading keeps the scan's order and the warm reading follows it
+#       (the present cause's items first; a turn already shown is not shown again). Keys absent / off: every call exactly as before. A wheel without them: one ERROR line, as before.
 # Why:  GROWTH1_1207: admitted by the cue's own cause the queue held 55 related of 59; by the shared mark 5 of 140.
 #       Josh 2026-12-08: "yes" to both. Design: docs superpowers/specs/2026-12-08-queue-reads-by-cause-design.md.
 # How:  two keywords to the Rust scan, which does the ordering; get_surfaced / format_context keep their signatures.
@@ -597,6 +597,12 @@ class SurfacingMonitor:
                 if _want_one:
                     shape_kw["one_place"] = True
                     self._one_place_in_force = True
+                    # [2026-12-08 review, Grok 4.7] without a mark a turn is still one entry, but nothing says which
+                    # node an entry came through, so nothing shares out: said once
+                    if not mark_kw and not getattr(self, "_one_warned", False):
+                        self._one_warned = True
+                        logger.error("surfacing_one_place is on but no cause mark is in force (surfacing_mark_admit "
+                                     "off?): a turn takes one place, turns through one concept do not share out")
                     if not caps:
                         caps = (2.0, 10.0)
         results: List[Dict[str, Any]] = []
@@ -690,29 +696,41 @@ class SurfacingMonitor:
                 return tuned
             merged: List[Dict[str, Any]] = []
             seen: set = set()
-            # [2026-12-08] one place per idea: a turn the fired reading shows is not shown again from the warm one
             _one = bool(getattr(self, "_one_place_in_force", False))
-            turns: set = {self._turn_of(e["node_id"]) for e in native} if _one else set()
+            _cause = getattr(self, "_cause_in_force", None)
+            if _one or _cause is not None:
+                # [2026-12-08] read by cause / one place per idea: the fired reading keeps the order the scan gave
+                # it (review, Grok 4.7: a pooled turn's place is the scan's to say; asking the mark about the one
+                # member shown can put it in the wrong part). The warm reading follows it, the present cause's
+                # items first; with one place per idea a turn already shown is not shown again.
+                merged = list(native)
+                seen = {e["node_id"] for e in merged}
+                turns: set = {self._turn_of(i) for i in seen} if _one else set()
+                warm: List[Dict[str, Any]] = []
+                for e in tuned:
+                    if e["node_id"] in seen:
+                        continue
+                    if _one:
+                        _t = self._turn_of(e["node_id"])
+                        if _t in turns:
+                            continue
+                        turns.add(_t)
+                    seen.add(e["node_id"])
+                    warm.append(e)
+                if _cause is not None and _mk is not None and warm:
+                    try:
+                        _s = _mk.sources(self._graph.nodes, [e["node_id"] for e in warm],
+                                         int(getattr(self._graph, "timestep", 0)))
+                        warm = [e for e, x in zip(warm, _s) if int(x) == _cause] + \
+                               [e for e, x in zip(warm, _s) if int(x) != _cause]
+                    except Exception as exc:  # noqa: BLE001 -- the mark is busy: the warm order stands
+                        logger.debug("surfacing: the mark could not be asked for sources (%s)", type(exc).__name__)
+                return (merged + warm)[:max_items]
             for k in range(max(len(native), len(tuned))):
                 for src in (native, tuned):
                     if k < len(src) and src[k]["node_id"] not in seen:
-                        if _one and src is tuned:
-                            _t = self._turn_of(src[k]["node_id"])
-                            if _t in turns:
-                                continue
-                            turns.add(_t)
                         seen.add(src[k]["node_id"])
                         merged.append(src[k])
-            # [2026-12-08] read by cause: the present cause's items first, each part in the order it has
-            _cause = getattr(self, "_cause_in_force", None)
-            if _cause is not None and _mk is not None and merged:
-                try:
-                    _s = _mk.sources(self._graph.nodes, [e["node_id"] for e in merged],
-                                     int(getattr(self._graph, "timestep", 0)))
-                    merged = [e for e, x in zip(merged, _s) if int(x) == _cause] + \
-                             [e for e, x in zip(merged, _s) if int(x) != _cause]
-                except Exception as exc:  # noqa: BLE001 -- the mark is busy: the merged order stands
-                    logger.debug("surfacing: the mark could not be asked for sources (%s)", type(exc).__name__)
             return merged[:max_items]
         if native is not None:
             return native

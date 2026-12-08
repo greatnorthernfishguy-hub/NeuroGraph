@@ -418,15 +418,75 @@ def test_read_by_cause_without_the_mark_says_so_once_and_reads_as_before(caplog)
     assert sum("surfacing_by_cause is on but no cause mark is in force" in r.message for r in caplog.records) == 1
 
 
+def _turn_graph():
+    """[2026-12-08 review, Grok 4.7] Real ids: cause 5 reactivates concept k, which holds a phrase of turns t1, t2
+    and t3; t1 has a second phrase, louder, stirred by cause 9 (through `o`). Returns (graph, monitor, mark, ids)."""
+    import ng_tract
+    g = _graph(0)
+    for nid in list(g.nodes.keys()):
+        g.nodes[nid].threshold = 50.0                       # the random nodes stay silent
+    g.config["native_propagation_enabled"] = True
+    mon = SurfacingMonitor(g, _Vdb(), _cfg())
+    mark = ng_tract.EvokedMark(max_depth=2, min_inputs=1, min_share=0.0, window=20, lookback=3)
+    g.synapses.set_cause_mark(mark)
+    g.__dict__["_cc_cause_state"] = (None, mark)
+    T = ["cc:conv::t%d" % i for i in (1, 2, 3)]
+    ids = dict(k="cc:concept::k", o="o", p=[t + "::tree::p" for t in T], q=T[0] + "::tree::q")
+    for nid in [ids["k"], ids["o"], ids["q"]] + ids["p"]:
+        g.create_node(node_id=nid)
+    g.nodes[ids["q"]].intrinsic_excitability = 2.0          # t1's louder phrase belongs to the other cause
+    for a_, b_ in [(ids["k"], x) for x in ids["p"]] + [(ids["o"], ids["q"])]:
+        g.create_synapse(a_, b_, weight=1.5)
+    side = H2.Side(g, 0)
+    def op(gr):
+        mark.seed(gr.nodes, [ids["k"]], int(gr.timestep), 5)
+        mark.seed(gr.nodes, [ids["o"]], int(gr.timestep), 9)
+        gr.nodes[ids["k"]].voltage += 2.0
+        gr.nodes[ids["o"]].voltage += 2.0
+        return gr.step()
+    mon.after_step(side(op))
+    for _ in range(3):
+        mon.after_step(side(lambda gr: gr.step()))
+    return g, mon, mark, ids
+
+
 @_BY_CAUSE
-def test_one_place_gives_a_turn_one_entry():
-    g, mon, mark = _two_cause_graph(1)
+@pytest.mark.parametrize("selftune_empty", [False, True])
+def test_one_place_gives_a_turn_one_entry_pooled_and_keeps_a_mixed_turn_in_the_first_part(selftune_empty, monkeypatch):
+    g, mon, mark, ids = _turn_graph()
     g.config[KEY] = True
-    before = mon.get_surfaced(ALL)
-    assert len(before) >= 5
+    g.config["surfacing_mark_admit"] = True
+    if selftune_empty:                                      # the self-tuning queue running and holding nothing
+        monkeypatch.setattr(mon, "_selftune_surfaced", lambda n: [])
+    before = {r["node_id"]: r["score"] for r in mon.get_surfaced(ALL)}
+    assert set(before) == set(ids["p"]) | {ids["q"]}        # the four phrases fired carrying a mark
+    assert before[ids["q"]] > before[ids["p"][0]]
+    g.config["surfacing_by_cause"] = True
     g.config["surfacing_one_place"] = True
+    g.__dict__["_surfacing_cause"] = 5
     got = mon.get_surfaced(ALL)
-    assert [r["node_id"] for r in got] == [r["node_id"] for r in before]   # these ids are each their own thing
-    assert SurfacingMonitor._turn_of("cc:conv::ab::tree::x y") == "cc:conv::ab"
+    order = [r["node_id"] for r in got]
+    assert len(got) == 3                                    # t1's two phrases are one entry
+    # t1 is shown by its louder phrase (the other cause's) and still leads: a member carries the present cause
+    assert order[0] == ids["q"]
+    assert got[0]["score"] == pytest.approx(before[ids["q"]] + before[ids["p"][0]] / 2, abs=2e-4)
+    # t1 is entered through its louder phrase's parent (`o`), so t2 is the first taken through the concept and t3
+    # the second: whole, and a half
+    by = {r["node_id"]: r["score"] for r in got}
+    assert sorted(by[i] for i in ids["p"][1:]) == pytest.approx(sorted([before[ids["p"][1]], before[ids["p"][2]] / 2]), abs=2e-4)
+    # the keys off again: the four rows as before
+    g.config["surfacing_by_cause"] = g.config["surfacing_one_place"] = False
+    assert {r["node_id"]: r["score"] for r in mon.get_surfaced(ALL)} == before
     assert SurfacingMonitor._turn_of("cc:conv::ab::window::3") == "cc:conv::ab"
     assert SurfacingMonitor._turn_of("cc:concept::12") == "cc:concept::12"
+
+
+@_BY_CAUSE
+def test_one_place_without_a_mark_says_once_that_nothing_shares_out(caplog):
+    g, mon, mark = _two_cause_graph(1)
+    g.config[KEY] = True
+    g.config["surfacing_one_place"] = True
+    with caplog.at_level("ERROR"):
+        assert len(mon.get_surfaced(ALL)) >= 5
+        mon.get_surfaced(ALL)
+    assert sum("surfacing_one_place is on but no cause mark is in force" in r.message for r in caplog.records) == 1
