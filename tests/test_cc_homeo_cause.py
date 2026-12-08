@@ -767,3 +767,61 @@ def test_the_present_cause_for_the_queue_is_the_turns_own_source_number():
     k = O.cc_surfacing_present(g, "cc:conv::abc")
     assert k == O._cc_source_id("cc:conv::abc") and g.__dict__["_surfacing_cause"] == k and k >= 2
     assert O.cc_surfacing_present(g, None) == 0 and "_surfacing_cause" not in g.__dict__
+
+
+def test_the_prompts_first_response_on_the_real_engine_reaches_the_queue_and_writes_nothing(monkeypatch):
+    """[2026-12-08 review, Grok 4.7] the real mark, the real seed, the real driver and a real read of the queue."""
+    import hashlib
+    import numpy as np
+    from universal_ingestor import SimpleVectorDB
+    from ces_config import CESConfig
+    from surfacing import SurfacingMonitor
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_CONCEPTS", "1")
+    monkeypatch.setattr(org, "_cc_concept_centre", lambda dim: np.zeros(dim, dtype=np.float32))
+    g = _native_mind()
+    g.config["surfacing_native_scan"] = True
+    cid, phrase = "cc:concept::k", "cc:conv::old::tree::p"
+    g.create_node(node_id=cid)
+    g.create_node(node_id=phrase)
+    g.create_synapse(cid, phrase, weight=1.5, delay=1)
+    vdb = SimpleVectorDB()
+    vec = np.asarray([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    vdb.insert(cid, vec, "the idea", {"cc": True, "_cc_concept": True})
+    vdb.insert(phrase, np.asarray([0.0, 1.0, 0.0, 0.0], dtype=np.float32), "what was said about the idea", {"cc": True})
+    text = "the idea again"
+    off = org.cc_prompt_evoked(g, vdb, text, lambda t: [t], lambda c: vec)
+    assert off["ran"] is False
+    monkeypatch.setenv("CC_NG_PROMPT_EVOKED", "1")
+    before = (len(g.nodes), len(g.synapses), len(vdb.embeddings), dict(g.nodes[cid].metadata or {}), dict(g.nodes[phrase].metadata or {}))
+    t0 = int(g.timestep)
+    res = org.cc_prompt_evoked(g, vdb, text, lambda t: [t], lambda c: vec)
+    turn = "cc:conv::" + hashlib.sha1(text.encode()).hexdigest()
+    assert res.get("error") is None and res["ran"] and res["concepts"] == 1 and res["steps"] == 3, res
+    assert int(g.timestep) == t0 + 3
+    mark = org.cc_cause_mark(g)
+    src = org._cc_source_id(turn)
+    assert mark.sources(g.nodes, [cid, phrase], int(g.timestep)) == [src, src]        # the real seed, this turn's cause
+    assert mark.depths(g.nodes, [cid, phrase], int(g.timestep)) == [0, 1]
+    # nothing written: no node, link, vector row, metadata key or replay tag
+    assert (len(g.nodes), len(g.synapses), len(vdb.embeddings)) == before[:3]
+    assert dict(g.nodes[cid].metadata or {}) == before[3] and dict(g.nodes[phrase].metadata or {}) == before[4]
+    assert "_cc_tag_revisits" not in g.__dict__
+    # and the host's read, by cause, holds what the prompt brought to mind (the concept itself is the cue: out)
+    c = CESConfig()
+    mon = SurfacingMonitor(g, vdb, c)
+    g.config["surfacing_mark_admit"] = True
+    g.config["surfacing_by_cause"] = True
+    assert [r["node_id"] for r in mon.get_surfaced(10)] == [phrase]
+    # without the native scan the burst cannot be seen: the cause is named, no step is taken
+    g.config["surfacing_native_scan"] = False
+    t1 = int(g.timestep)
+    quiet = org.cc_prompt_evoked(g, vdb, text, lambda t: [t], lambda c: vec)
+    assert quiet["ran"] and quiet["steps"] == 0 and int(g.timestep) == t1
+    # a recognition in progress, or a sleep replay holding the floor: the index is left alone / nothing is driven
+    g.config["surfacing_native_scan"] = True
+    monkeypatch.setattr(org, "_CC_CONCEPT_HOLD", [object()])
+    held = org.cc_prompt_evoked(g, vdb, text, lambda t: [t], lambda c: vec)
+    assert held["gave_way"] and held["steps"] == 0 and int(g.timestep) == t1

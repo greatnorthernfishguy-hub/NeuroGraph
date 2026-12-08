@@ -4860,20 +4860,29 @@ def cc_prompt_evoked_params() -> dict:
             "wait_s": _cc_env_float("CC_NG_PROMPT_EVOKED_WAIT_S", 4.0, 0.2, 9.0)}
 
 
+_CC_EVOKED_WARNED = [False]
+
+
 def cc_prompt_evoked(graph, vector_db, text, chunker, embedder) -> dict:
     """[2026-12-08] A prompt has arrived: recognise now, remember after (docs superpowers/specs/
     2026-12-08-prompt-evoked-response-design.md; Josh 2026-12-08: the context a turn late "sounds like an issue and
     not brain-like"). In order: (1) the prompt's turn is named the present cause (its id is the hash of its text, the
-    id its deposit will give it); (2) each clause of the prompt (`chunker`, the stream parser's own) is embedded
-    (`embedder`) and the concept it is recognised as, if any, is collected, until wait_s is used up; (3) under the
-    step lock the recognised concepts are reactivated as this turn's cause (the function recognition at encoding
-    uses) and the mind takes as many real steps as the cause mark travels (its depth) plus one. The host then reads
-    the queue. NOTHING is written to the mind's structure here: no node, no link, no metadata; the deposit that follows
-    does the remembering. Needs concepts runnable and the cause mark; without either it names the cause and does no
-    more. Never raises. Returns what it did, with the seconds each part took."""
+    id its deposit will give it); (2) each clause of the prompt (`chunker`) is embedded (`embedder`), outside every
+    lock, until wait_s is used up; (3) in ONE short hold of the step lock the clauses are matched to concepts (the
+    function recognition at encoding uses) and what each needs to reach its threshold is read; (4) the mind's own
+    driver (tonic_unified_drive) stimulates those concepts as this turn's cause and takes as many real steps as the
+    cause mark travels (its depth) plus one: one step a hold, giving way to a sleep replay, as every drive does.
+    The host then reads the queue. NOTHING is written to the mind's structure here: no node, no link, no metadata, no
+    replay tag; the deposit that follows does the remembering.
+    Review 2026-12-08 (Grok 4.7): the concept index is asked only under the step lock and never while a deposit's
+    recognition holds it (an index rebuilt beside a writing deposit lost the concept just founded); the lock is
+    waited for only inside wait_s; the steps are taken only when the queue can see them (the native scan and the
+    native propagation the mark travels in).
+    Needs concepts runnable and the cause mark; without either it names the cause and does no more. Never raises.
+    Returns what it did, with the seconds each part took."""
     import time as _time
     res = {"ran": False, "turn": None, "chunks": 0, "embedded": 0, "concepts": 0, "steps": 0, "late": False,
-           "s_recognise": 0.0, "s_steps": 0.0}
+           "gave_way": False, "s_recognise": 0.0, "s_steps": 0.0}
     try:
         p = cc_prompt_evoked_params()
         if not p["on"] or not text or graph is None:
@@ -4887,32 +4896,62 @@ def cc_prompt_evoked(graph, vector_db, text, chunker, embedder) -> dict:
         mark = cc_cause_mark(graph)
         if mark is None or not _cc_concepts_runnable() or vector_db is None:
             return res
+        cfg = getattr(graph, "config", None) or {}
+        if not (cfg.get("surfacing_native_scan") and cfg.get("native_propagation_enabled")):
+            if not _CC_EVOKED_WARNED[0]:
+                _CC_EVOKED_WARNED[0] = True
+                logger.error("CC_NG_PROMPT_EVOKED is on but the queue cannot see a burst (it needs CC_NG_SURFACING_NATIVE "
+                             "and CC_NG_NATIVE_PROPAGATION): the prompt's cause is named and no step is taken")
+            return res
         cp = cc_concept_params()
-        cids = []
+        vecs = []
         for chunk in (chunker(text) or ()):
             if _time.monotonic() - t0 > p["wait_s"]:
                 res["late"] = True
                 break
             res["chunks"] += 1
             vec = embedder(chunk)
-            if vec is None:
-                continue
-            res["embedded"] += 1
-            hit = _cc_concept_nearest(vector_db, vec, cp["match"])
-            cid = hit[0] if isinstance(hit, (tuple, list)) and hit else hit
-            if isinstance(cid, str) and cid not in cids and cid in graph.nodes:
-                cids.append(cid)
+            if vec is not None:
+                vecs.append(vec)
+        res["embedded"] = len(vecs)
+        left = p["wait_s"] - (_time.monotonic() - t0)
+        if not vecs or left <= 0.0:
+            res["late"] = res["late"] or bool(vecs)
+            res["s_recognise"] = round(_time.monotonic() - t0, 3)
+            return res
+        cids, currents = [], []
+        if not graph._step_lock.acquire(timeout=left):
+            res["late"] = True
+            res["s_recognise"] = round(_time.monotonic() - t0, 3)
+            return res
+        try:
+            if _CC_CONCEPT_HOLD[0] is not None:        # a recognition is in progress: leave the index alone
+                res["gave_way"] = True
+            else:
+                for vec in vecs:
+                    hit = _cc_concept_nearest(vector_db, vec, cp["match"])
+                    cid = hit[0] if isinstance(hit, (tuple, list)) and hit else None
+                    if not isinstance(cid, str) or cid in cids:
+                        continue
+                    cnode = graph.nodes.get(cid)
+                    if cnode is None:
+                        continue
+                    exc = max(float(getattr(cnode, "intrinsic_excitability", 1.0) or 1.0), 1e-6)
+                    need = max(0.0, float(cnode.threshold) - float(cnode.voltage)) / exc
+                    if need > 0.0:                         # as _cc_concept_reactivate: one already there is left alone
+                        cids.append(cid)
+                        currents.append(cp["reactivate"] * need)
+        finally:
+            graph._step_lock.release()
         res["s_recognise"] = round(_time.monotonic() - t0, 3)
         if not cids:
             return res
+        from tonic_thread import tonic_unified_drive
         t1 = _time.monotonic()
-        with graph._step_lock:
-            for cid in cids:
-                _cc_concept_reactivate(graph, cid, cp, None, source=turn)
-            for _ in range(int(mark.settings[0]) + 1):
-                graph.step()
-                res["steps"] += 1
-        res["concepts"] = len(cids)
+        out = tonic_unified_drive(graph, cids, currents, int(mark.settings[0]) + 1, source=turn)
+        res["steps"] = int(getattr(out, "steps_run", 0) or 0)
+        res["gave_way"] = res["steps"] == 0               # a sleep replay holds the floor: nothing was driven
+        res["concepts"] = len(cids) if res["steps"] else 0
         res["s_steps"] = round(_time.monotonic() - t1, 3)
         return res
     except Exception as exc:  # noqa: BLE001 -- the first response must never break a prompt
