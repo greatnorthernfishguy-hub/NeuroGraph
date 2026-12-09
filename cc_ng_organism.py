@@ -4914,11 +4914,14 @@ def cc_prompt_evoked(graph, vector_db, text, chunker, embedder) -> dict:
             if vec is not None:
                 vecs.append(vec)
         res["embedded"] = len(vecs)
-        left = p["wait_s"] - (_time.monotonic() - t0)
-        if not vecs or left <= 0.0:
-            res["late"] = res["late"] or bool(vecs)
+        if not vecs:
             res["s_recognise"] = round(_time.monotonic() - t0, 3)
             return res
+        # [2026-12-09] EVOKED1_1208: every long prompt used its whole wait embedding (about 0.2 s a clause, 12 to 23
+        # clauses) and what it had embedded was then dropped, so the prompts with memories recognised nothing. The
+        # wait bounds the EMBEDDING; what was embedded by then is always matched (milliseconds), with a short wait
+        # of its own for the lock.
+        left = max(0.5, p["wait_s"] - (_time.monotonic() - t0))
         cids, currents = [], []
         if not graph._step_lock.acquire(timeout=left):
             res["late"] = True

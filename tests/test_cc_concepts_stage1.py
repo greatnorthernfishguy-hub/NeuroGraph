@@ -1061,6 +1061,8 @@ def test_prompt_evoked_with_nothing_recognised_names_the_cause_and_takes_no_step
     import time as _t
     slow = cc_ng_organism.cc_prompt_evoked(g, vdb, "a. b. c", lambda t: t.split(". "),
                                            lambda c: (_t.sleep(0.7), VEC["lenia2"])[1])
-    assert slow["late"] is True and slow["chunks"] <= 1 and slow["steps"] == 0   # (0 on a machine too busy to start in time)
+    assert slow["late"] is True and slow["chunks"] <= 1                  # (0 on a machine too busy to start in time)
+    # [2026-12-09] what was embedded before the wait ran out is still recognised and driven (EVOKED1: it was dropped)
+    assert slow["chunks"] == 0 or (slow["embedded"] == 1 and slow["concepts"] == 1 and slow["steps"] == 3)
     bad = cc_ng_organism.cc_prompt_evoked(g, vdb, "x", lambda t: [t], lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
     assert bad.get("error") == "RuntimeError"
