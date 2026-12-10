@@ -3,14 +3,12 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
-# [2026-12-08] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the mind's first response to a prompt (TRIAL, CC_NG_PROMPT_EVOKED, off)
-# What: cc_prompt_evoked(graph, vector_db, text, chunker, embedder): names the prompt's turn the present cause,
-#       recognises the prompt's clauses as concepts (nothing written), reactivates them as that cause and takes the
-#       mark's depth + 1 real steps, so the host's read of the queue comes AFTER the prompt has stirred the mind.
-# Why:  the live prompt hook read the context before the prompt's deposit; Josh 2026-12-08: "not brain-like. By the
-#       time you get the associated context, you'll have already moved on". Design: docs superpowers/specs/
-#       2026-12-08-prompt-evoked-response-design.md.
-# How:  existing functions only (_cc_concept_nearest, _cc_concept_reactivate, graph.step); bounded by wait_s.
+# [2026-12-09] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- cc_prompt_evoked REMOVED (CC_NG_PROMPT_EVOKED, never live)
+# What: the clause-lookup first response to a prompt (built 12-08, three copy runs) is taken out whole, with its tests.
+# Why:  Josh 2026-12-09: "recognition as it currently is doesn't belong... don't leave code shrapnel laying around."
+#       FIRSTWHY_1209: it reached 7 to 21 of a long prompt's 49 to 86 clauses and matched different concepts from the
+#       deposit's. Recognising and remembering are to be ONE path (docs 2026-12-08-prompt-evoked-response-design s5c).
+# How:  git revert of 0e1b30c, 47946c3, 59600db, 6de02df. cc_surfacing_present (the queue's present cause) stays.
 # [2026-12-08] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the present cause for the surfacing queue
 # What: cc_surfacing_present(graph, turn_id): the host names the turn it just deposited; the queue (SurfacingMonitor,
 #       graph.config['surfacing_by_cause']) puts what that turn brought to mind first. The number is _cc_source_id's.
@@ -4867,117 +4865,6 @@ def cc_surfacing_present(graph, turn_id) -> int:
     except Exception as exc:  # noqa: BLE001 -- naming the cause must never break a deposit
         logger.debug("cc_surfacing_present failed (%r)", exc)
         return 0
-
-
-def cc_prompt_evoked_params() -> dict:
-    """[2026-12-08] CC_NG_PROMPT_EVOKED (TRIAL, off for testing; on by default once measured on copies and watched
-    live): the mind answers a prompt BEFORE the host reads the queue. wait_s = the longest the recognising part may
-    take (the host's hook has its own limit; what is not recognised by then comes with the deposit, as before)."""
-    return {"on": _cc_env_int("CC_NG_PROMPT_EVOKED", 0, 0, 1) == 1,
-            "wait_s": _cc_env_float("CC_NG_PROMPT_EVOKED_WAIT_S", 4.0, 0.2, 9.0)}
-
-
-_CC_EVOKED_WARNED = [False]
-
-
-def cc_prompt_evoked(graph, vector_db, text, chunker, embedder) -> dict:
-    """[2026-12-08] A prompt has arrived: recognise now, remember after (docs superpowers/specs/
-    2026-12-08-prompt-evoked-response-design.md; Josh 2026-12-08: the context a turn late "sounds like an issue and
-    not brain-like"). In order: (1) the prompt's turn is named the present cause (its id is the hash of its text, the
-    id its deposit will give it); (2) each clause of the prompt (`chunker`) is embedded (`embedder`), outside every
-    lock, until wait_s is used up; (3) in ONE short hold of the step lock the clauses are matched to concepts (the
-    function recognition at encoding uses) and what each needs to reach its threshold is read; (4) the mind's own
-    driver (tonic_unified_drive) stimulates those concepts as this turn's cause and takes as many real steps as the
-    cause mark travels (its depth) plus one: one step a hold, giving way to a sleep replay, as every drive does.
-    The host then reads the queue. NOTHING is written to the mind's structure here: no node, no link, no metadata, no
-    replay tag; the deposit that follows does the remembering.
-    Review 2026-12-08 (Grok 4.7): the concept index is asked only under the step lock and never while a deposit's
-    recognition holds it (an index rebuilt beside a writing deposit lost the concept just founded); the lock is
-    waited for only inside wait_s; the steps are taken only when the queue can see them (the native scan and the
-    native propagation the mark travels in).
-    Needs concepts runnable and the cause mark; without either it names the cause and does no more. Never raises.
-    Returns what it did, with the seconds each part took."""
-    import time as _time
-    res = {"ran": False, "turn": None, "chunks": 0, "embedded": 0, "concepts": 0, "steps": 0, "late": False,
-           "gave_way": False, "s_recognise": 0.0, "s_steps": 0.0}
-    try:
-        p = cc_prompt_evoked_params()
-        if not p["on"] or not text or graph is None:
-            return res
-        import hashlib
-        t0 = _time.monotonic()
-        turn = "cc:conv::" + hashlib.sha1(str(text).encode()).hexdigest()
-        res["turn"] = turn
-        cc_surfacing_present(graph, turn)
-        res["ran"] = True
-        mark = cc_cause_mark(graph)
-        if mark is None or not _cc_concepts_runnable() or vector_db is None:
-            return res
-        cfg = getattr(graph, "config", None) or {}
-        if not (cfg.get("surfacing_native_scan") and cfg.get("native_propagation_enabled")):
-            if not _CC_EVOKED_WARNED[0]:
-                _CC_EVOKED_WARNED[0] = True
-                logger.error("CC_NG_PROMPT_EVOKED is on but the queue cannot see a burst (it needs CC_NG_SURFACING_NATIVE "
-                             "and CC_NG_NATIVE_PROPAGATION): the prompt's cause is named and no step is taken")
-            return res
-        cp = cc_concept_params()
-        vecs = []
-        for chunk in (chunker(text) or ()):
-            if _time.monotonic() - t0 > p["wait_s"]:
-                res["late"] = True
-                break
-            res["chunks"] += 1
-            vec = embedder(chunk)
-            if vec is not None:
-                vecs.append(vec)
-        res["embedded"] = len(vecs)
-        if not vecs:
-            res["s_recognise"] = round(_time.monotonic() - t0, 3)
-            return res
-        # [2026-12-09] EVOKED1_1208: every long prompt used its whole wait embedding (about 0.2 s a clause, 12 to 23
-        # clauses) and what it had embedded was then dropped, so the prompts with memories recognised nothing. The
-        # wait bounds the EMBEDDING; what was embedded by then is always matched (milliseconds), with a short wait
-        # of its own for the lock.
-        left = max(0.5, p["wait_s"] - (_time.monotonic() - t0))
-        cids, currents = [], []
-        if not graph._step_lock.acquire(timeout=left):
-            res["late"] = True
-            res["s_recognise"] = round(_time.monotonic() - t0, 3)
-            return res
-        try:
-            if _CC_CONCEPT_HOLD[0] is not None:        # a recognition is in progress: leave the index alone
-                res["gave_way"] = True
-            else:
-                for vec in vecs:
-                    hit = _cc_concept_nearest(vector_db, vec, cp["match"])
-                    cid = hit[0] if isinstance(hit, (tuple, list)) and hit else None
-                    if not isinstance(cid, str) or cid in cids:
-                        continue
-                    cnode = graph.nodes.get(cid)
-                    if cnode is None:
-                        continue
-                    exc = max(float(getattr(cnode, "intrinsic_excitability", 1.0) or 1.0), 1e-6)
-                    need = max(0.0, float(cnode.threshold) - float(cnode.voltage)) / exc
-                    if need > 0.0:                         # as _cc_concept_reactivate: one already there is left alone
-                        cids.append(cid)
-                        currents.append(cp["reactivate"] * need)
-        finally:
-            graph._step_lock.release()
-        res["s_recognise"] = round(_time.monotonic() - t0, 3)
-        if not cids:
-            return res
-        from tonic_thread import tonic_unified_drive
-        t1 = _time.monotonic()
-        out = tonic_unified_drive(graph, cids, currents, int(mark.settings[0]) + 1, source=turn)
-        res["steps"] = int(getattr(out, "steps_run", 0) or 0)
-        res["gave_way"] = res["steps"] == 0               # a sleep replay holds the floor: nothing was driven
-        res["concepts"] = len(cids) if res["steps"] else 0
-        res["s_steps"] = round(_time.monotonic() - t1, 3)
-        return res
-    except Exception as exc:  # noqa: BLE001 -- the first response must never break a prompt
-        logger.error("cc_prompt_evoked failed (%r): the prompt is read as before", exc)
-        res["error"] = type(exc).__name__
-        return res
 
 
 def cc_cause_seed(graph, ids, currents=None, source=None) -> int:
