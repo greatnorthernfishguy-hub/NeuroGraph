@@ -47,7 +47,7 @@ def test_params_defaults():
     p = cc_ng_organism.cc_concept_params()
     assert p == {"match": 0.60, "drift": 0.05, "eta": 0.2, "ceiling": 1.0, "birth_up": 0.2, "birth_down": 0.15,
                  "reactivate": 1.1, "backlog": 200, "batch": 10, "match_exempt": False,
-                 "fire_tree": 0.0, "also": 0, "share": 0.0, "start_thr": 0.0, "start_exc": 0.0}
+                 "fire_tree": 0.0, "also": 0, "share": 0.0, "start_thr": 0.0, "start_exc": 0.0, "habit": False, "habit_steps": 3000.0, "habit_half": 10.0}
     assert isinstance(p["backlog"], int) and isinstance(p["batch"], int)
 
 
