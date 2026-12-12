@@ -8850,7 +8850,7 @@ class Graph:
 
         [2026-12-12] With config sprout_tally_sleep_keep set (0 < keep < 1; absent = everything above, unchanged):
         the sleep SETTLES the tally instead of emptying it -- native cofire_tally_scale multiplies every held score
-        by keep and drops what falls under the floor (design 2026-12-12-two-corrections-to-the-pending-pair-count;
+        by keep and drops what falls under the floor or names a removed node (design 2026-12-12-two-corrections-to-the-pending-pair-count;
         the 10-06 sleep design s7: "multiplies all scores by a factor or drops sub-eps slots"). Native only: with the
         key set and no native cofire_tally_scale this RAISES (no Python copy of the rule, and never a silent
         emptying). Returns the slots dropped; the slots kept are counted in kept_in_sleep."""
@@ -8863,10 +8863,13 @@ class Graph:
                 raise RuntimeError("sprout tally: sprout_tally_sleep_keep is set but the installed ng_tract has no "
                                    "cofire_tally_scale (native only; unset the key or install the wheel)")
             prm = self._sprout_tally_params()
-            kept, n = _scale(int(self.timestep), float(keep), prm["lam"], prm["floor"])
-            st = self._sprout_tally_stats_dict()
-            st["retracted_in_sleep"] += int(n)
-            st["kept_in_sleep"] = st.get("kept_in_sleep", 0) + int(kept)
+            # self.nodes: a slot whose owner or partner was removed (this sleep collects orphans first) is dropped too
+            kept, n = _scale(int(self.timestep), float(keep), prm["lam"], prm["floor"], self.nodes)
+            st = self.__dict__.get("_sprout_tally_stats")   # as below: never created here (an observe shadow shares it)
+            if st is not None:
+                st["retracted_in_sleep"] += int(n)
+                if kept:
+                    st["kept_in_sleep"] = st.get("kept_in_sleep", 0) + int(kept)
             logger.log(self._sleep_log_level(), "sprout tally: sleep kept %d held slots at %.3f, dropped %d",
                        int(kept), float(keep), int(n))
             return int(n)
