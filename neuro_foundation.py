@@ -1,3 +1,12 @@
+# [2026-12-12] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-12-12 "Yes, write up the two corrections",
+#   and on the laptop line "This isn't Syl")
+#   What: _sprout_tally_sleep_retract: with config sprout_tally_sleep_keep set (0 < keep < 1) the sleep settles the
+#     sprouting tally through native cofire_tally_scale (scores x keep, drop under the floor) instead of emptying it;
+#     counter kept_in_sleep. Native only: the key set without the native function raises. Key absent = unchanged.
+#   Why: design docs superpowers/specs/2026-12-12-two-corrections-to-the-pending-pair-count.md. The 10-06 sleep design
+#     s7 said sleep scales or drops the weak; the build emptied everything, so a pair one meeting short of the bar
+#     was lost like a pair seen once (3 to 6 new links a night in three all-on runs).
+#   How: one branch at the top of the function; the rule itself is in ng-tract-rs store.rs (CofireTally::scale).
 # [2026-11-26] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1131; Josh 2026-11-26 "You have my proceed.")
 #   What: prime_and_propagate(evoked=False) and _native_recall(evoked=False). With evoked=True on a read-mode sweep the
 #     native call is ng_tract.recall_sweep(evoked=True): only nodes the cue drove above their own stimulus-free
@@ -8837,7 +8846,30 @@ class Graph:
         """#1050 (spec §2 step 6, §7): at a sleep, unconsolidated filopodia retract -- the whole tally is emptied
         (a pair must reach theta within one wake). The Python fallback's table is REBOUND, not cleared in place, so a
         sleep_observe shadow (which shares the attribute) never empties the live tally. Returns the slots dropped.
-        Caller holds _step_lock; only called with sprout_tally_enabled on."""
+        Caller holds _step_lock; only called with sprout_tally_enabled on.
+
+        [2026-12-12] With config sprout_tally_sleep_keep set (0 < keep < 1; absent = everything above, unchanged):
+        the sleep SETTLES the tally instead of emptying it -- native cofire_tally_scale multiplies every held score
+        by keep and drops what falls under the floor (design 2026-12-12-two-corrections-to-the-pending-pair-count;
+        the 10-06 sleep design s7: "multiplies all scores by a factor or drops sub-eps slots"). Native only: with the
+        key set and no native cofire_tally_scale this RAISES (no Python copy of the rule, and never a silent
+        emptying). Returns the slots dropped; the slots kept are counted in kept_in_sleep."""
+        keep = self.config.get("sprout_tally_sleep_keep")
+        if keep is not None:
+            if isinstance(keep, bool) or not isinstance(keep, (int, float)) or not (0.0 < float(keep) < 1.0):
+                raise ValueError("sprout tally: config sprout_tally_sleep_keep must be in (0, 1) (got %r)" % (keep,))
+            _scale = getattr(self.synapses, "cofire_tally_scale", None)
+            if _scale is None or _cofire_tally_native(self.synapses) is None:
+                raise RuntimeError("sprout tally: sprout_tally_sleep_keep is set but the installed ng_tract has no "
+                                   "cofire_tally_scale (native only; unset the key or install the wheel)")
+            prm = self._sprout_tally_params()
+            kept, n = _scale(int(self.timestep), float(keep), prm["lam"], prm["floor"])
+            st = self._sprout_tally_stats_dict()
+            st["retracted_in_sleep"] += int(n)
+            st["kept_in_sleep"] = st.get("kept_in_sleep", 0) + int(kept)
+            logger.log(self._sleep_log_level(), "sprout tally: sleep kept %d held slots at %.3f, dropped %d",
+                       int(kept), float(keep), int(n))
+            return int(n)
         _native = getattr(self.synapses, "cofire_tally_clear", None)
         if _native is not None and _cofire_tally_native(self.synapses) is not None:
             n = int(_native())
