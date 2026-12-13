@@ -762,7 +762,7 @@ def test_a_real_step_sprouts_only_between_nodes_of_one_cause_with_the_switch(mon
 # ---- [2026-12-12] the Tonic cycle's sprout damper follows the pair's cause (config sprout_keep_source) ----
 # Why: since 10-21 the Tonic's drive runs the whole mind's step, so the RD s5 (B) damper was halving every pair that
 #      reached the bar in a step the Tonic ran, a turn's included (Josh 2026-12-12: "You can begin it").
-def _damped_run(monkeypatch, source, keep_source):
+def _damped_run(monkeypatch, source, keep_source, native_feed=True):
     import ng_tract
     if not hasattr(ng_tract.SynapseStore, "cofire_tally_last_sources"):
         pytest.skip("ng_tract without cofire_tally_last_sources")
@@ -773,7 +773,7 @@ def _damped_run(monkeypatch, source, keep_source):
     cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
            "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True,
            "sprout_tally_enabled": True, "sprout_tally_slots": 8, "sprout_tally_theta": 2.0,
-           "sprout_tally_horizon_steps": 50, "native_sprout_feed_enabled": True}
+           "sprout_tally_horizon_steps": 50, "native_sprout_feed_enabled": bool(native_feed)}
     if keep_source is not None:
         cfg["sprout_keep_source"] = keep_source
     g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
@@ -796,20 +796,34 @@ def _damped_run(monkeypatch, source, keep_source):
     return pairs, g._sprout_tally_stats_dict()
 
 
-def test_without_the_key_the_damper_is_drawn_for_every_pair_as_before(monkeypatch):
-    pairs, st = _damped_run(monkeypatch, "cc:conv::turn-1", None)
+# [review 2026-12-12, Codex] both of the engine's paths into the tally (the daemon's default is the candidate-list one)
+@pytest.mark.parametrize("native_feed", [False, True])
+def test_without_the_key_the_damper_is_drawn_for_every_pair_as_before(monkeypatch, native_feed):
+    import neuro_foundation as NFm
+    draws = []
+    real = NFm.random.random
+    monkeypatch.setattr(NFm.random, "random", lambda: (draws.append(1), real())[1])
+    pairs, st = _damped_run(monkeypatch, "cc:conv::turn-1", None, native_feed)
     assert ("a", "e") not in pairs and st.get("damped_dropped", 0) >= 1 and "damped_spared" not in st
+    assert len(draws) == st["damped_dropped"]                # one draw per accepted pair, as before
 
 
-def test_with_the_key_a_turns_pair_is_kept_whole_in_a_damped_step(monkeypatch):
-    pairs, st = _damped_run(monkeypatch, "cc:conv::turn-1", org._CC_SRC_TONIC)
+@pytest.mark.parametrize("native_feed", [False, True])
+def test_with_the_key_a_turns_pair_is_kept_whole_in_a_damped_step(monkeypatch, native_feed):
+    import neuro_foundation as NFm
+    draws = []
+    real = NFm.random.random
+    monkeypatch.setattr(NFm.random, "random", lambda: (draws.append(1), real())[1])
+    pairs, st = _damped_run(monkeypatch, "cc:conv::turn-1", org._CC_SRC_TONIC, native_feed)
     assert ("a", "e") in pairs
-    assert st.get("damped_spared", 0) >= 1 and st.get("damped_dropped", 0) == 0
+    assert st.get("damped_spared", 0) >= 1 and st.get("damped_dropped", 0) == 0 and draws == []
     assert st.get("sprouted_src_other", 0) >= 1 and st.get("sprouted_src_keep", 0) == 0
+    assert st.get("sprouted_src_unknown", 0) == 0
 
 
-def test_with_the_key_the_threads_own_pair_is_still_drawn(monkeypatch):
-    pairs, st = _damped_run(monkeypatch, "tonic", org._CC_SRC_TONIC)
+@pytest.mark.parametrize("native_feed", [False, True])
+def test_with_the_key_the_threads_own_pair_is_still_drawn(monkeypatch, native_feed):
+    pairs, st = _damped_run(monkeypatch, "tonic", org._CC_SRC_TONIC, native_feed)
     assert ("a", "e") not in pairs
     assert st.get("damped_dropped", 0) >= 1 and st.get("damped_spared", 0) == 0
 
