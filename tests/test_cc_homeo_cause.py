@@ -759,6 +759,61 @@ def test_a_real_step_sprouts_only_between_nodes_of_one_cause_with_the_switch(mon
     assert fed >= 1 and left >= 1
 
 
+# ---- [2026-12-12] the Tonic cycle's sprout damper follows the pair's cause (config sprout_keep_source) ----
+# Why: since 10-21 the Tonic's drive runs the whole mind's step, so the RD s5 (B) damper was halving every pair that
+#      reached the bar in a step the Tonic ran, a turn's included (Josh 2026-12-12: "You can begin it").
+def _damped_run(monkeypatch, source, keep_source):
+    import ng_tract
+    if not hasattr(ng_tract.SynapseStore, "cofire_tally_last_sources"):
+        pytest.skip("ng_tract without cofire_tally_last_sources")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_CAUSE_GROUPS", "CC_NG_HE_FOLLOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "2")
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True,
+           "sprout_tally_enabled": True, "sprout_tally_slots": 8, "sprout_tally_theta": 2.0,
+           "sprout_tally_horizon_steps": 50, "native_sprout_feed_enabled": True}
+    if keep_source is not None:
+        cfg["sprout_keep_source"] = keep_source
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("a", "e", "c", "d"):
+        g.create_node(node_id=nid)
+    if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()):
+        pytest.skip("this build does not run the native step with both native stores")
+    assert org.cc_enable_cause(g) is True
+    damp = (1.5, 0.0)                                        # the damper at its hardest: every drawn pair is dropped
+    g.step(structural_damping=damp)
+    for _occasion in range(3):
+        org.cc_cause_seed(g, ["a", "e"], [1.0, 1.0], source=source)
+        g.stimulate("a", 2.0 * float(g.nodes["a"].threshold))
+        g.step(structural_damping=damp)
+        g.stimulate("e", 2.0 * float(g.nodes["e"].threshold))
+        g.step(structural_damping=damp)
+        for _ in range(8):
+            g.step(structural_damping=damp)
+    pairs = {(s.pre_node_id, s.post_node_id) for s in g.synapses.values()}
+    return pairs, g._sprout_tally_stats_dict()
+
+
+def test_without_the_key_the_damper_is_drawn_for_every_pair_as_before(monkeypatch):
+    pairs, st = _damped_run(monkeypatch, "cc:conv::turn-1", None)
+    assert ("a", "e") not in pairs and st.get("damped_dropped", 0) >= 1 and "damped_spared" not in st
+
+
+def test_with_the_key_a_turns_pair_is_kept_whole_in_a_damped_step(monkeypatch):
+    pairs, st = _damped_run(monkeypatch, "cc:conv::turn-1", org._CC_SRC_TONIC)
+    assert ("a", "e") in pairs
+    assert st.get("damped_spared", 0) >= 1 and st.get("damped_dropped", 0) == 0
+    assert st.get("sprouted_src_other", 0) >= 1 and st.get("sprouted_src_keep", 0) == 0
+
+
+def test_with_the_key_the_threads_own_pair_is_still_drawn(monkeypatch):
+    pairs, st = _damped_run(monkeypatch, "tonic", org._CC_SRC_TONIC)
+    assert ("a", "e") not in pairs
+    assert st.get("damped_dropped", 0) >= 1 and st.get("damped_spared", 0) == 0
+
+
 def test_the_present_cause_for_the_queue_is_the_turns_own_source_number():
     """[2026-12-08] cc_surfacing_present leaves the number the turn's recognition seeds the mark with."""
     import types
