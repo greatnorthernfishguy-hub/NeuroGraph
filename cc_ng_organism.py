@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-13] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- cc_cause_carries + the graph observer '_evoked_carries'
+#   (which nodes carry a given cause now), for the Tonic's Ouroboros read (tonic_thread.py, config tonic_read_own).
+#   Draft: docs/superpowers/specs/2026-12-13-quiet-mind-and-taking-in-redesign-draft.md s3.4. Absent key = unchanged.
 # [2026-12-09] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- cc_prompt_evoked REMOVED (CC_NG_PROMPT_EVOKED, never live)
 # What: the clause-lookup first response to a prompt (built 12-08, three copy runs) is taken out whole, with its tests.
 # Why:  Josh 2026-12-09: "recognition as it currently is doesn't belong... don't leave code shrapnel laying around."
@@ -4829,6 +4832,12 @@ def cc_cause_mark(graph, params=None):
         graph.__dict__["_evoked_seed"] = lambda ids, currents=None, _g=graph: cc_cause_seed(_g, ids, currents)
     else:
         graph.__dict__.pop("_evoked_seed", None)
+    # [2026-12-13] a second observer beside the seed: "which of these nodes carry this cause now" (one bool per id).
+    # Read by the Tonic's Ouroboros when graph.config['tonic_read_own'] is on. Only with a mark that knows sources.
+    if mark is not None and hasattr(mark, "sources"):
+        graph.__dict__["_evoked_carries"] = lambda ids, source, _g=graph, _m=mark: cc_cause_carries(_g, _m, ids, source)
+    else:
+        graph.__dict__.pop("_evoked_carries", None)
     graph.__dict__["_cc_cause_state"] = (key, mark)
     _cc_lived_time_sync(graph, mark is not None)       # [2026-12-05] lived time rides on the cause mark
     _cc_follow_sync(graph)                             # [2026-12-07]
@@ -4847,6 +4856,14 @@ def _cc_source_id(key) -> int:
         return _CC_SRC_TONIC
     import zlib
     return 2 + (zlib.crc32(str(key).encode("utf-8", "replace")) % (2 ** 31 - 2))
+
+
+def cc_cause_carries(graph, mark, ids, source) -> list:
+    """[2026-12-13] One bool per id: does the node carry the cause `source` ("tonic" or a turn id) at this step.
+    Raises on failure: the caller (the Tonic's read) counts it and logs it, and goes on without narrowing."""
+    ids = list(ids)
+    want = _cc_source_id(source)
+    return [int(sv) == want for sv in mark.sources(graph.nodes, ids, int(graph.timestep))]
 
 
 def cc_surfacing_present(graph, turn_id) -> int:
