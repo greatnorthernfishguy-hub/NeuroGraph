@@ -26,7 +26,7 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
-# [2026-12-13 14:45] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- narrowed read: failures and gates made visible
+# [2026-12-13 14:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- narrowed read: failures and gates made visible
 # What: (1) a failed lookup of the setting logs ERROR and is counted (_read_own_config_errors) instead of switching the
 #       read off unseen; (2) a missing observer logs ERROR on its first occurrence; (3) the observer's answer must be
 #       one flag per node, else it is an error (zip would have dropped the rest); (4) counters marked / members_only /

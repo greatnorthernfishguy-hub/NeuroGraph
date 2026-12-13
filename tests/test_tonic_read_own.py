@@ -4,7 +4,7 @@
 # Why:  Josh 2026-12-13: the head turn every tick is "next to useless"; the read scored every node of the mind.
 #       Draft docs/superpowers/specs/2026-12-13-quiet-mind-and-taking-in-redesign-draft.md s3.4.
 # How:  the method is called on a bare object carrying only what it reads; the node scan is replaced by fixed rows.
-# [2026-12-13 14:45] review fixes: counters split, short answer is an error, missing observer logs once.
+# [2026-12-13 14:37] review fixes: counters split, short answer is an error, missing observer logs once.
 # -------------------
 import math
 import types
