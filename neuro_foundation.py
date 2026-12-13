@@ -8708,7 +8708,8 @@ class Graph:
         st = self._sprout_tally_stats_dict()
         fired_set = set(fired_ids)
         now = self.timestep
-        _src_of: Dict[Tuple[str, str], int] = {}   # [2026-12-12] (pre, post) -> cause source, native feed only
+        _src_of: Dict[Tuple[str, str], int] = {}   # [2026-12-12] (pre, post) -> cause source (native tally only)
+        self.__dict__.pop("_sprout_made_sources", None)   # [review 2026-12-12] never a previous call's (early returns)
         _nf = getattr(self._pb, "sprout_tally_feed", None)
         if (self.config.get("native_sprout_feed_enabled", False) and _nf is not None
                 and _cofire_tally_native(self.synapses) is not None):
@@ -8720,13 +8721,6 @@ class Graph:
                 return 0
             st["calls"] += 1
             crossings = [tuple(x) for x in _got]
-            # [2026-12-12] the cause each crossing's two ends shared (same order), when the installed ng_tract says
-            _ls = getattr(self.synapses, "cofire_tally_last_sources", None)
-            if _ls is not None:
-                _srcs = list(_ls())
-                if len(_srcs) == len(crossings):
-                    for _pm, _s in zip(crossings, _srcs):
-                        _src_of.setdefault(_pm, int(_s))
         else:
             # [2026-11-13] #1221: (smallest dt, id) per node in record order, natively
             recent: List[Tuple[int, str]] = [tuple(x) for x in
@@ -8736,6 +8730,15 @@ class Graph:
             recent.sort(key=lambda x: x[0])    # most recent first; stable within a step (dict order)
             st["calls"] += 1
             crossings = self._sprout_tally_feed(list(fired_ids), [nid for _, nid in recent], prm)
+        # [2026-12-12] the cause each crossing's two ends shared (same order), when the native tally made this call
+        # (either path above ends in the store's source-aware feed) and the installed ng_tract can say.
+        # [review 2026-12-12, Codex] read after BOTH paths: the candidate-list path was left out at first.
+        _ls = getattr(self.synapses, "cofire_tally_last_sources", None)
+        if _ls is not None and crossings and _cofire_tally_native(self.synapses) is not None:
+            _srcs = list(_ls())
+            if len(_srcs) == len(crossings):
+                for _pm, _s in zip(crossings, _srcs):
+                    _src_of.setdefault(_pm, int(_s))
         made = self._sprout_tally_rails(crossings, st)
         if keep is not None and keep < 1.0 and made:   # [2026-10-21] RD §5 (B): each accepted sprout kept w.p. keep
             # [2026-12-12] with sprout_keep_source set and the pair's cause known (>= 0), the draw is made only for a
@@ -8760,10 +8763,10 @@ class Graph:
             self.__dict__["_sprout_made_sources"] = {pm: _src_of.get(pm, -1) for pm in made}
             if _ks2 is not None:
                 for pm in made:
-                    _k = "sprouted_src_keep" if _src_of.get(pm, -1) == int(_ks2) else "sprouted_src_other"
+                    _s2 = _src_of.get(pm, -1)   # [review 2026-12-12] an unknown cause is counted as unknown
+                    _k = ("sprouted_src_unknown" if _s2 < 0 else
+                          "sprouted_src_keep" if _s2 == int(_ks2) else "sprouted_src_other")
                     st[_k] = st.get(_k, 0) + 1
-        else:
-            self.__dict__.pop("_sprout_made_sources", None)
         for pre, post in made:
             self.create_synapse(pre, post, weight=initial_w, delay=self._sprout_delay(pre, post))
         count = len(made)
