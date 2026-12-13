@@ -1221,14 +1221,20 @@ class TonicEngine:
             # each of the top three thread nodes' outgoing links, strongest first (ties: by id, so the order does not
             # depend on set order)
             leads: List[List[Tuple[str, float]]] = []
+            import heapq
             for nid in features.get("thread_nodes", [])[:3]:
                 row: List[Tuple[str, float]] = []
-                for syn_id in self._graph._outgoing.get(nid, set()):
-                    syn = self._graph.synapses.get(syn_id)
-                    if syn:
-                        row.append((syn.post_node_id, float(syn.weight)))
-                row.sort(key=lambda x: (-x[1], x[0]))
-                leads.append(row)
+                # [review 2026-12-12, Codex] this read runs beside a concurrent step: a link removed under it costs
+                # this thread node its leads for one tick, not the tick; and only the `limit` strongest are kept
+                # (no full sort of a hub's thousands of links).
+                try:
+                    for syn_id in list(self._graph._outgoing.get(nid, ())):
+                        syn = self._graph.synapses.get(syn_id)
+                        if syn:
+                            row.append((syn.post_node_id, float(syn.weight)))
+                except (RuntimeError, KeyError, AttributeError):
+                    row = []
+                leads.append(heapq.nsmallest(limit, row, key=lambda x: (-x[1], x[0])))
 
             def _lead_iter():
                 pos = [0] * len(leads)

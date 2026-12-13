@@ -65,3 +65,15 @@ def test_on_a_lead_that_is_already_in_the_thread_or_active_is_not_offered_twice(
     _e, cands = _engine(True, {"t1": [("t2", 0.9), ("x0", 0.8), ("new", 0.1)]})
     got = [n for n, _ in cands(FEATS)]
     assert len(set(got)) == len(got) and got[:4] == ["t1", "t2", "x0", "x1"] and "new" in got
+
+
+def test_on_a_link_removed_under_the_read_costs_that_node_its_leads_not_the_tick():
+    """[review 2026-12-12, Codex] the read runs beside a concurrent step."""
+    e, cands = _engine(True, OUT)
+
+    class _Boom(dict):
+        def get(self, k, d=None):
+            raise KeyError(k)
+    e._graph.synapses = _Boom()
+    got = [n for n, _ in cands(FEATS)]
+    assert got == ["t1", "t2"] + ["x%d" % i for i in range(8)]
