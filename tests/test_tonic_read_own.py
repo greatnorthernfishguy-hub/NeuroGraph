@@ -4,6 +4,7 @@
 # Why:  Josh 2026-12-13: the head turn every tick is "next to useless"; the read scored every node of the mind.
 #       Draft docs/superpowers/specs/2026-12-13-quiet-mind-and-taking-in-redesign-draft.md s3.4.
 # How:  the method is called on a bare object carrying only what it reads; the node scan is replaced by fixed rows.
+# [2026-12-13 14:45] review fixes: counters split, short answer is an error, missing observer logs once.
 # -------------------
 import math
 import types
@@ -38,7 +39,9 @@ def test_absent_key_reads_the_whole_mind_and_asks_nothing(monkeypatch):
 def test_on_keeps_the_threads_own_cause_and_its_members(monkeypatch):
     t, read = _thread(monkeypatch, {"tonic_read_own": True}, carries="ok")
     assert read() == ["own1", "own2", "thr"]
-    assert t._read_own_stats == {"calls": 1, "scored": 23, "own": 3, "fallback": 0, "no_observer": 0, "errors": 0}
+    st = t._read_own_stats
+    assert (st["calls"], st["scored"], st["own"], st["marked"], st["members_only"], st["calls_no_mark"]) == (1, 23, 3, 2, 1, 0)
+    assert (st["fallback"], st["no_observer"], st["errors"]) == (0, 0, 0)
 
 
 def test_on_with_nothing_of_its_own_falls_back_to_the_whole_read_and_counts_it(monkeypatch):
@@ -59,6 +62,28 @@ def test_on_a_failing_observer_is_counted_and_the_read_goes_on(monkeypatch, capl
     with caplog.at_level("ERROR", logger="neurograph.tonic"):
         assert read() == ["bg%d" % i for i in range(7)]
     assert t._read_own_stats["errors"] == 1 and "tonic_read_own" in caplog.text
+
+
+def test_members_alone_holding_the_read_is_counted_apart(monkeypatch):
+    t, read = _thread(monkeypatch, {"tonic_read_own": True}, carries="ok", own=())
+    assert read() == ["thr"]
+    st = t._read_own_stats
+    assert (st["marked"], st["members_only"], st["calls_no_mark"], st["fallback"]) == (0, 1, 1, 0)
+
+
+def test_a_short_answer_from_the_observer_is_an_error_not_a_quiet_loss(monkeypatch, caplog):
+    t, read = _thread(monkeypatch, {"tonic_read_own": True})
+    t._graph._evoked_carries = lambda ids, source: [True]
+    with caplog.at_level("ERROR", logger="neurograph.tonic"):
+        assert read() == ["bg%d" % i for i in range(7)]
+    assert t._read_own_stats["errors"] == 1 and "flags for" in caplog.text
+
+
+def test_a_missing_observer_says_so_once(monkeypatch, caplog):
+    t, read = _thread(monkeypatch, {"tonic_read_own": True})
+    with caplog.at_level("ERROR", logger="neurograph.tonic"):
+        read(); read()
+    assert caplog.text.count("no _evoked_carries observer") == 1 and t._read_own_stats["no_observer"] == 2
 
 
 def test_the_hosts_answer_is_one_bool_per_id_for_the_named_cause():
