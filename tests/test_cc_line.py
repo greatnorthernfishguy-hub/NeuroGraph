@@ -48,7 +48,7 @@ def test_no_line_named_makes_no_line_node(cc_ng):
     _say(cc_ng, "the wifi dropped again this morning")
     assert not [n for n in cc_ng.graph.nodes if str(n).startswith("cc:line::")]
     st = O.cc_line_stats()
-    assert (st["turns_without_line"], st["turns_with_line"], st["felt"]) == (1, 0, 0)
+    assert (st["turns_without_line"], st["turns_with_line"], st["stimulated"]) == (1, 0, 0)
 
 
 def test_a_turn_by_a_line_brings_that_lines_node_over_threshold_and_labels_nothing(cc_ng):
@@ -59,7 +59,7 @@ def test_a_turn_by_a_line_brings_that_lines_node_over_threshold_and_labels_nothi
     assert node.metadata["_cc_line"] == "out"
     assert node.voltage >= node.threshold - 1e-6
     st = O.cc_line_stats()
-    assert (st["turns_with_line"], st["felt"], st["line_nodes_made"], st["by_line"]) == (1, 1, 1, {"out": 1})
+    assert (st["turns_with_line"], st["stimulated"], st["line_nodes_made"], st["by_line"]) == (1, 1, 1, {"out": 1})
 
 
 def test_the_line_node_fires_on_the_next_step(cc_ng):
@@ -75,8 +75,9 @@ def test_one_node_per_line_however_many_turns(cc_ng):
     _say(cc_ng, "the mind's own reply", line="out")
     assert sorted(n for n in cc_ng.graph.nodes if str(n).startswith("cc:line::")) == ["cc:line::in", "cc:line::out"]
     st = O.cc_line_stats()
-    assert st["line_nodes_made"] == 2 and st["by_line"] == {"in": 2, "out": 1}
-    assert st["felt"] + st["already_up"] == 3
+    # no step ran between the turns: the second "in" turn finds the node charged, adds nothing, and is counted as such
+    assert st["line_nodes_made"] == 2 and st["by_line"] == {"in": 1, "in:already_up": 1, "out": 1}
+    assert (st["stimulated"], st["already_up"]) == (2, 1)
 
 
 def test_the_set_of_lines_is_not_fixed_in_code(cc_ng):
@@ -84,7 +85,7 @@ def test_the_set_of_lines_is_not_fixed_in_code(cc_ng):
     assert "cc:line::seat.reviewer-2" in cc_ng.graph.nodes
 
 
-@pytest.mark.parametrize("bad", ["Not A Token", "", 5, "x" * 60, "UPPER"])
+@pytest.mark.parametrize("bad", ["Not A Token", "", 5, "x" * 60, "UPPER", "out\n"])
 def test_a_line_that_is_not_a_short_token_is_refused_loudly(cc_ng, caplog, bad):
     import cc_ng_organism as O
     with caplog.at_level("ERROR"):
@@ -124,7 +125,7 @@ def test_a_deposit_that_fails_does_not_feel_its_line(cc_ng, monkeypatch):
     text = "these words never landed"
     assert O.run_conversational_dual_pass(cc_ng.graph, cc_ng.vector_db, text, embed(text), {"last_forest_id": None},
                                           line="out") is False
-    assert "cc:line::out" not in cc_ng.graph.nodes and O.cc_line_stats()["felt"] == 0
+    assert "cc:line::out" not in cc_ng.graph.nodes and O.cc_line_stats()["stimulated"] == 0
 
 
 def test_a_line_that_cannot_be_stimulated_is_said_and_counted_and_the_turn_stands(cc_ng, monkeypatch, caplog):
@@ -134,7 +135,7 @@ def test_a_line_that_cannot_be_stimulated_is_said_and_counted_and_the_turn_stand
     monkeypatch.setattr(cc_ng.graph, "stimulate", _boom)
     with caplog.at_level("ERROR"):
         assert _say(cc_ng, "the turn is written all the same", line="out") is not None
-    assert O.cc_line_stats()["felt_failed"] == 1 and "NOT felt" in caplog.text
+    assert O.cc_line_stats()["stimulus_failed"] == 1 and "NOT felt" in caplog.text
 
 
 def test_an_unknown_gateway_id_is_refused_counted_and_said(caplog):
@@ -147,3 +148,23 @@ def test_an_unknown_gateway_id_is_refused_counted_and_said(caplog):
         assert o.cc_gateway_source_ok("another_module") is False
     assert o.cc_line_stats()["unknown_gateway_id_seen"] == before + 2
     assert sum("someone_new" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_a_turn_after_a_step_is_stimulated_again(cc_ng):
+    import cc_ng_organism as O
+    _say(cc_ng, "first thing said to the mind", line="in")
+    for _ in range(4):
+        cc_ng.graph.step()
+    _say(cc_ng, "second thing said to the mind", line="in")
+    assert O.cc_line_stats()["by_line"] == {"in": 2}
+
+
+def test_a_stimulus_that_fails_leaves_no_cause_noted(cc_ng, monkeypatch):
+    import cc_ng_organism as O
+    seeded = []
+    monkeypatch.setattr(O, "cc_cause_seed", lambda *a, **k: seeded.append(a) or 0)
+    def _boom(*a, **k):
+        raise RuntimeError("no")
+    monkeypatch.setattr(cc_ng.graph, "stimulate", _boom)
+    _say(cc_ng, "the turn is written all the same", line="out")
+    assert seeded == [] and O.cc_line_stats()["stimulus_failed"] == 1

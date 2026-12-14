@@ -3,6 +3,11 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-13 16:45] DudeMan CC -- input lines, review fixes (Codex gpt-6.3-astra 12-13 16:42; findings 2, 3, 4, 7, 9): the
+#   counters say stimulated (not felt) and already_up per line; the stimulus comes before the cause is noted; a
+#   native panic is caught; a new line node gets the canonical fair-chance window; fullmatch on the line token.
+#   OPEN, not fixed here: an unlinked line node meets the drain's unbound hold (1); hub growth through groups (5);
+#   a node with no text can take a place in the surfacing queue (6).
 # [2026-12-13 16:26] DudeMan CC -- REWORK: the stamped speaker label is REMOVED; self is learned (Josh 12-13: "Yes, rework
 #   it so self is learned"). run_conversational_dual_pass(line=) names the input line a turn came in by; that line's
 #   own node (cc:line::<line>) is stimulated as part of the turn's cause (_cc_line_felt). No label on any node, no
@@ -4094,10 +4099,11 @@ import re as _re_line
 _CC_LINE_RE = _re_line.compile(r"^[a-z0-9][a-z0-9_.-]{0,47}$")
 _CC_LINE_PREFIX = "cc:line::"
 _CC_GATEWAY_SOURCES = {"cc_gateway": None, "cc_gateway.self": "out", "cc_gateway.user": "in"}   # wire id -> line
-# turns_with_line / turns_without_line: landed turns, by whether the caller named a line. felt: the line node was
-# brought to threshold for a landed turn. already_up: it was at threshold already (nothing added). by_line: felt per line.
+# turns_with_line / turns_without_line: landed turns, by whether the caller named a line. stimulated: the line node
+# was given a stimulus for a landed turn (a stimulus, not a spike). already_up: it was charged already, nothing added.
+# by_line: stimulated per line, and "<line>:already_up".
 _CC_LINE_STATS = {"turns_with_line": 0, "turns_without_line": 0, "bad_value": 0, "line_nodes_made": 0,
-                  "felt": 0, "already_up": 0, "felt_failed": 0, "unknown_gateway_id_seen": 0}
+                  "stimulated": 0, "already_up": 0, "stimulus_failed": 0, "unknown_gateway_id_seen": 0}
 _CC_LINE_BY_LINE = {}
 _CC_LINE_STATS_LOCK = threading.Lock()
 _CC_UNKNOWN_GATEWAY_IDS_SAID = set()
@@ -4147,7 +4153,7 @@ def cc_gateway_source_line(source):
 
 def _cc_line_checked(line):
     """`line` as it may be used: a short lower-case token, or None. Anything else is refused LOUDLY and counted."""
-    if line is None or (isinstance(line, str) and _CC_LINE_RE.match(line)):
+    if line is None or (isinstance(line, str) and _CC_LINE_RE.fullmatch(line)):
         return line
     _cc_line_count("bad_value")
     logger.error("CC input line: a caller passed a line that is not a short lower-case token (type %s); "
@@ -4156,11 +4162,20 @@ def _cc_line_checked(line):
 
 
 def _cc_line_felt(graph, line, turn_id) -> bool:
-    """A turn has just landed by `line`: bring that line's node to its threshold, as part of the turn's cause.
+    """A turn has just landed by `line`: stimulate that line's node so it can fire on the next step, as part of the
+    turn's cause.
 
-    The node is made the first time. No link, group or label is written here; whatever the line node comes to be wired
-    to is learned by the ordinary rules from what fires with it. Called only after the turn is fully written, so there
-    is nothing to roll back. Never raises (a failure is an ERROR line once, and counted every time)."""
+    The node is made the first time, and given the same fair-chance window a deposited node gets (the canonical
+    Graph.fair_chance_stamp), so the orphan sweep does not remove it before it has had a chance to wire. No link,
+    group or label is written here; whatever the line node comes to be wired to is learned by the ordinary rules.
+    Called only after the turn is fully written, so there is nothing to roll back.
+
+    What is counted is the STIMULUS, not a spike: a refractory or inhibited node may not fire (review 12-13), and a
+    run reads the firing itself. When the node is already charged (several turns land before one step, as a drain
+    does), nothing is added and the earlier turn's cause stays on it: counted as already_up, per line.
+    The stimulus comes BEFORE the cause is noted, so a stimulus that fails leaves no input event in the regulator's
+    ledger. Never raises (a failure is an ERROR line once, and counted every time)."""
+    need = 0.0
     try:
         lid = _CC_LINE_PREFIX + line
         with _cc_mutation_lock(graph):
@@ -4168,25 +4183,33 @@ def _cc_line_felt(graph, line, turn_id) -> bool:
             if node is None:
                 node = graph.create_node(node_id=lid, metadata={"cc": True, "_cc_line": line, "creation_mode": "line",
                                                                 "source": "cc_line"})
+                _stamp = getattr(graph, "fair_chance_stamp", None)
+                if _stamp is not None:
+                    _stamp(node)
                 _cc_line_count("line_nodes_made")
             exc = max(float(getattr(node, "intrinsic_excitability", 1.0) or 1.0), 1e-6)
             # A step leaks the voltage (x decay_rate) BEFORE it asks who fires, so "to threshold" must be to
             # threshold AFTER that leak, with 2 % to spare; an amount of exactly threshold never fires (test 12-13).
-            decay = min(max(float(graph.config.get("decay_rate", 0.97) or 0.97), 0.5), 1.0)
+            decay = float(graph.config.get("decay_rate", 0.97) or 0.97)
+            if not (0.0 < decay <= 1.0):
+                decay = 0.97
             need = max(0.0, float(node.threshold) * 1.02 / decay - float(node.voltage)) / exc
             if need > 0.0:
-                cc_cause_seed(graph, [lid], [need], source=turn_id)
                 graph.stimulate(lid, need)
+                cc_cause_seed(graph, [lid], [need], source=turn_id)
         with _CC_LINE_STATS_LOCK:
-            _CC_LINE_STATS["felt" if need > 0.0 else "already_up"] += 1
-            _CC_LINE_BY_LINE[line] = _CC_LINE_BY_LINE.get(line, 0) + 1
+            _CC_LINE_STATS["stimulated" if need > 0.0 else "already_up"] += 1
+            k = line if need > 0.0 else line + ":already_up"
+            _CC_LINE_BY_LINE[k] = _CC_LINE_BY_LINE.get(k, 0) + 1
         return True
-    except Exception as exc:  # noqa: BLE001 -- the turn is already written; the line must not undo it
-        _cc_line_count("felt_failed")
+    except BaseException as exc:  # noqa: BLE001 -- the turn is already written; a native panic is not an Exception
+        if isinstance(exc, (KeyboardInterrupt, SystemExit, GeneratorExit)):
+            raise
+        _cc_line_count("stimulus_failed")
         if not _CC_LINE_FAIL_SAID[0]:
             _CC_LINE_FAIL_SAID[0] = True
             logger.error("CC input line: the line node could not be stimulated (%s); the turn is written, its line was "
-                         "NOT felt (counter felt_failed; said once)", type(exc).__name__)
+                         "NOT felt (counter stimulus_failed; said once)", type(exc).__name__)
         return False
 
 
