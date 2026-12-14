@@ -127,3 +127,15 @@ def test_a_deposit_that_fails_and_rolls_back_puts_the_mark_back(cc_ng, monkeypat
     assert O.run_conversational_dual_pass(cc_ng.graph, cc_ng.vector_db, text, embed(text), {"last_forest_id": None},
                                           speaker="self") is False
     assert node.metadata.get("speaker") == "other"   # the failed second deposit cleared it; the rollback restored it
+
+
+def test_an_unknown_gateway_id_is_refused_counted_and_said(caplog):
+    import logging
+    import cc_ng_organism as o
+    before = o.cc_speaker_stats()["unknown_gateway_id_seen"]
+    with caplog.at_level(logging.ERROR, logger="cc_ng_organism"):
+        assert o.cc_gateway_source_ok("cc_gateway.someone_new") is False
+        assert o.cc_gateway_source_ok("cc_gateway.someone_new") is False
+        assert o.cc_gateway_source_ok("another_module") is False
+    assert o.cc_speaker_stats()["unknown_gateway_id_seen"] == before + 2
+    assert sum("someone_new" in r.getMessage() for r in caplog.records) == 1

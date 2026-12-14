@@ -3,6 +3,8 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-13 15:49] DudeMan CC -- an unknown cc_gateway.* source id is said once and counted
+#   (unknown_gateway_id_seen); its entry was skipped without a word (review 12-13, finding 5).
 # [2026-12-13 15:38] DudeMan CC -- speaker mark, review fix (Codex gpt-6.3-astra 12-13, finding 7): counters nodes_made_self /
 #   nodes_made_other (marks actually written) and kept_same_speaker; a WARNING the first time a stated speaker is not
 #   added to an unmarked node. The rule itself is unchanged.
@@ -4086,8 +4088,10 @@ _CC_GATEWAY_SOURCES = {"cc_gateway": None, "cc_gateway.self": CC_SPEAKER_SELF, "
 # rolled back has still been counted).
 _CC_SPEAKER_STATS = {"turns_self": 0, "turns_other": 0, "turns_unmarked": 0, "bad_value": 0,
                      "nodes_made_self": 0, "nodes_made_other": 0, "kept_same_speaker": 0,
-                     "cleared_two_speakers": 0, "kept_on_unmarked_repeat": 0, "not_added_to_unmarked": 0}
+                     "cleared_two_speakers": 0, "kept_on_unmarked_repeat": 0, "not_added_to_unmarked": 0,
+                     "unknown_gateway_id_seen": 0}
 _CC_SPEAKER_STATS_LOCK = threading.Lock()
+_CC_UNKNOWN_GATEWAY_IDS_SAID = set()
 
 
 def _cc_speaker_count(key, n=1):
@@ -4102,8 +4106,26 @@ def cc_speaker_stats() -> dict:
 
 
 def cc_gateway_source_ok(source) -> bool:
-    """True for exactly the three gateway source ids (bare, .self, .user). Any other cc_gateway* string is foreign."""
-    return source in _CC_GATEWAY_SOURCES
+    """True for exactly the three gateway source ids (bare, .self, .user). Any other cc_gateway* string is foreign.
+
+    A foreign id that LOOKS like ours (starts "cc_gateway.") is counted every time it is seen and said once per id:
+    its entry is skipped by the reader, and that used to happen with no word at all (review 2026-12-13, finding 5).
+    A reader checks an entry more than once (the look-ahead, then the drain), so the counter counts sightings.
+    """
+    if source in _CC_GATEWAY_SOURCES:
+        return True
+    try:
+        looks_ours = isinstance(source, str) and source.startswith("cc_gateway.")
+    except Exception:
+        looks_ours = False
+    if looks_ours:
+        _cc_speaker_count("unknown_gateway_id_seen")
+        if source not in _CC_UNKNOWN_GATEWAY_IDS_SAID and len(_CC_UNKNOWN_GATEWAY_IDS_SAID) < 32:
+            _CC_UNKNOWN_GATEWAY_IDS_SAID.add(source)
+            logger.error("gateway entry with source id %r is not one this reader knows; its entries are SKIPPED "
+                         "(known: bare, .self, .user). Said once per id; counter unknown_gateway_id_seen.",
+                         source[:64])
+    return False
 
 
 def cc_gateway_source_speaker(source):
