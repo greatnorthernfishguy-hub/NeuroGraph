@@ -55,6 +55,7 @@ def test_self_and_other_are_written_when_the_node_is_made(cc_ng):
     assert _say(cc_ng, "please look at the tract drain", speaker="other").metadata["speaker"] == "other"
     st = O.cc_speaker_stats()
     assert (st["turns_self"], st["turns_other"], st["turns_unmarked"]) == (1, 1, 0)
+    assert (st["nodes_made_self"], st["nodes_made_other"]) == (1, 1)   # marks actually written
 
 
 def test_the_same_words_from_both_speakers_end_unmarked_either_order(cc_ng):
@@ -71,6 +72,7 @@ def test_an_unmarked_node_is_never_upgraded_to_self(cc_ng):
     _say(cc_ng, "a legacy turn with no mark")
     assert "speaker" not in _say(cc_ng, "a legacy turn with no mark", speaker="self").metadata
     assert O.cc_speaker_stats()["not_added_to_unmarked"] == 1
+    assert O.cc_speaker_stats()["nodes_made_self"] == 0 and O.cc_speaker_stats()["turns_self"] == 1   # stated, not written
 
 
 def test_an_unmarked_repeat_leaves_the_stored_mark(cc_ng):

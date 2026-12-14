@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-13 15:38] DudeMan CC -- speaker mark, review fix (Codex gpt-6.3-astra 12-13, finding 7): counters nodes_made_self /
+#   nodes_made_other (marks actually written) and kept_same_speaker; a WARNING the first time a stated speaker is not
+#   added to an unmarked node. The rule itself is unchanged.
 # [2026-12-13 14:59] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- who spoke: the speaker mark (self / other), from the path
 # What: run_conversational_dual_pass(speaker=None): "self" or "other" is written as metadata["speaker"] on the turn and its
 #       phrase / window nodes WHEN THEY ARE MADE. _cc_deposit_memory_node: on an existing node the mark is kept when the same,
@@ -4078,7 +4081,11 @@ CC_SPEAKER_OTHER = "other"   # anything said TO the mind (a prompt). The 09-16 d
 #                              be another seat's brief, and the path cannot yet tell which, so the mark says only not-self.
 _CC_SPEAKER_VALUES = (CC_SPEAKER_SELF, CC_SPEAKER_OTHER)
 _CC_GATEWAY_SOURCES = {"cc_gateway": None, "cc_gateway.self": CC_SPEAKER_SELF, "cc_gateway.user": CC_SPEAKER_OTHER}
+# turns_*: what the CALLER stated for each landed turn. nodes_made_*: marks actually WRITTEN (a node made with one).
+# The rest count what happened to a mark when the node already existed (they count attempts: a deposit that is later
+# rolled back has still been counted).
 _CC_SPEAKER_STATS = {"turns_self": 0, "turns_other": 0, "turns_unmarked": 0, "bad_value": 0,
+                     "nodes_made_self": 0, "nodes_made_other": 0, "kept_same_speaker": 0,
                      "cleared_two_speakers": 0, "kept_on_unmarked_repeat": 0, "not_added_to_unmarked": 0}
 _CC_SPEAKER_STATS_LOCK = threading.Lock()
 
@@ -4130,13 +4137,18 @@ def _cc_speaker_on_update(node, stored, incoming):
     elif stored is None:
         node.metadata.pop("speaker", None)
         _cc_speaker_count("not_added_to_unmarked")
+        if cc_speaker_stats()["not_added_to_unmarked"] == 1:
+            logger.warning("CC speaker mark: a stated speaker met a node that already existed without a mark and was NOT "
+                           "added (a legacy node, or the unmarked copy of this turn arrived first); counted as "
+                           "not_added_to_unmarked; further cases are counted, not logged")
     elif stored != incoming:
         node.metadata.pop("speaker", None)
         _cc_speaker_count("cleared_two_speakers")
         if cc_speaker_stats()["cleared_two_speakers"] == 1:
             logger.warning("CC speaker mark: the same words came from two speakers; the mark was removed from that node "
                            "(counted as cleared_two_speakers; further cases are counted, not logged)")
-    # the same speaker again: metadata.update(meta) re-wrote the same value; nothing to do
+    else:
+        _cc_speaker_count("kept_same_speaker")   # metadata.update(meta) re-wrote the same value
     # Rollback (#904): this function only REMOVES "speaker", and only when the incoming meta carries that key. The journal
     # snapshots every key of the call's meta before the deposit, so a rolled-back deposit puts the mark back.
 
@@ -4150,6 +4162,8 @@ def _cc_deposit_memory_node(graph, vector_db, node_id, embedding, content, meta,
         node = graph.nodes.get(node_id)
         if node is None:
             node = graph.create_node(node_id=node_id, metadata=dict(meta))
+            if meta.get("speaker") in _CC_SPEAKER_VALUES:
+                _cc_speaker_count("nodes_made_" + meta["speaker"])
         else:
             _stored_speaker = node.metadata.get("speaker")
             node.metadata.update(meta)
