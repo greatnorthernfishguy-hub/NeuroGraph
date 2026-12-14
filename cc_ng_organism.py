@@ -3,6 +3,11 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-13 16:26] DudeMan CC -- REWORK: the stamped speaker label is REMOVED; self is learned (Josh 12-13: "Yes, rework
+#   it so self is learned"). run_conversational_dual_pass(line=) names the input line a turn came in by; that line's
+#   own node (cc:line::<line>) is stimulated as part of the turn's cause (_cc_line_felt). No label on any node, no
+#   rule for an existing node (_cc_speaker_on_update and its counters are gone). cc_line_stats() replaces
+#   cc_speaker_stats(). Gateway ids .self / .user now name the lines out / in. Not live.
 # [2026-12-13 15:49] DudeMan CC -- an unknown cc_gateway.* source id is said once and counted
 #   (unknown_gateway_id_seen); its entry was skipped without a word (review 12-13, finding 5).
 # [2026-12-13 15:38] DudeMan CC -- speaker mark, review fix (Codex gpt-6.3-astra 12-13, finding 7): counters nodes_made_self /
@@ -4077,32 +4082,39 @@ def cc_slim_vector_metadata(vector_db: Any) -> Tuple[int, int]:
         return len(store), trimmed
 
 
-# ---- [2026-12-13] who spoke: a mark from the PATH a text came in by, never from its words (09-16 design s3, 12-13 draft s3.12) ----
-CC_SPEAKER_SELF = "self"     # the mind's own output (the reply the daemon's Stop door hands in; miniTID's assistant text)
-CC_SPEAKER_OTHER = "other"   # anything said TO the mind (a prompt). The 09-16 design named this "user"; a prompt can also
-#                              be another seat's brief, and the path cannot yet tell which, so the mark says only not-self.
-_CC_SPEAKER_VALUES = (CC_SPEAKER_SELF, CC_SPEAKER_OTHER)
-_CC_GATEWAY_SOURCES = {"cc_gateway": None, "cc_gateway.self": CC_SPEAKER_SELF, "cc_gateway.user": CC_SPEAKER_OTHER}
-# turns_*: what the CALLER stated for each landed turn. nodes_made_*: marks actually WRITTEN (a node made with one).
-# The rest count what happened to a mark when the node already existed (they count attempts: a deposit that is later
-# rolled back has still been counted).
-_CC_SPEAKER_STATS = {"turns_self": 0, "turns_other": 0, "turns_unmarked": 0, "bad_value": 0,
-                     "nodes_made_self": 0, "nodes_made_other": 0, "kept_same_speaker": 0,
-                     "cleared_two_speakers": 0, "kept_on_unmarked_repeat": 0, "not_added_to_unmarked": 0,
-                     "unknown_gateway_id_seen": 0}
-_CC_SPEAKER_STATS_LOCK = threading.Lock()
+# ---- [2026-12-13] input lines: the PATH a text came in by is something the mind experiences (12-13 draft s3.12) ----
+# Josh 12-13: "rework it so self is learned". Nothing here says "self" or "other" and no rule reads a label. A LINE is
+# a door of this mind ("out" = its own reply handed in at the Stop door, the copy of its own output; "in" = a prompt).
+# Each line is ONE node, cc:line::<line>, made the first time the line carries a turn. When a turn lands by a line,
+# that node is stimulated to its threshold as part of that turn's cause, the same way a recognised concept is. What it
+# gets wired to is left to the mind's own learning rules. A caller may name any line (a seat's line later): the set is
+# not fixed in code. The brain's given part is the signal (a copy of its own command, separate input lines); the
+# category is learned (Crapse & Sommer 2008).
+import re as _re_line
+_CC_LINE_RE = _re_line.compile(r"^[a-z0-9][a-z0-9_.-]{0,47}$")
+_CC_LINE_PREFIX = "cc:line::"
+_CC_GATEWAY_SOURCES = {"cc_gateway": None, "cc_gateway.self": "out", "cc_gateway.user": "in"}   # wire id -> line
+# turns_with_line / turns_without_line: landed turns, by whether the caller named a line. felt: the line node was
+# brought to threshold for a landed turn. already_up: it was at threshold already (nothing added). by_line: felt per line.
+_CC_LINE_STATS = {"turns_with_line": 0, "turns_without_line": 0, "bad_value": 0, "line_nodes_made": 0,
+                  "felt": 0, "already_up": 0, "felt_failed": 0, "unknown_gateway_id_seen": 0}
+_CC_LINE_BY_LINE = {}
+_CC_LINE_STATS_LOCK = threading.Lock()
 _CC_UNKNOWN_GATEWAY_IDS_SAID = set()
+_CC_LINE_FAIL_SAID = [False]
 
 
-def _cc_speaker_count(key, n=1):
-    with _CC_SPEAKER_STATS_LOCK:
-        _CC_SPEAKER_STATS[key] = _CC_SPEAKER_STATS.get(key, 0) + n
+def _cc_line_count(key, n=1):
+    with _CC_LINE_STATS_LOCK:
+        _CC_LINE_STATS[key] = _CC_LINE_STATS.get(key, 0) + n
 
 
-def cc_speaker_stats() -> dict:
-    """The speaker mark's counters since this process started (read by the daemon's status and by a run)."""
-    with _CC_SPEAKER_STATS_LOCK:
-        return dict(_CC_SPEAKER_STATS)
+def cc_line_stats() -> dict:
+    """The input lines' counters since this process started (read by the daemon's status and by a run)."""
+    with _CC_LINE_STATS_LOCK:
+        out = dict(_CC_LINE_STATS)
+        out["by_line"] = dict(_CC_LINE_BY_LINE)
+        return out
 
 
 def cc_gateway_source_ok(source) -> bool:
@@ -4119,7 +4131,7 @@ def cc_gateway_source_ok(source) -> bool:
     except Exception:
         looks_ours = False
     if looks_ours:
-        _cc_speaker_count("unknown_gateway_id_seen")
+        _cc_line_count("unknown_gateway_id_seen")
         if source not in _CC_UNKNOWN_GATEWAY_IDS_SAID and len(_CC_UNKNOWN_GATEWAY_IDS_SAID) < 32:
             _CC_UNKNOWN_GATEWAY_IDS_SAID.add(source)
             logger.error("gateway entry with source id %r is not one this reader knows; its entries are SKIPPED "
@@ -4128,51 +4140,54 @@ def cc_gateway_source_ok(source) -> bool:
     return False
 
 
-def cc_gateway_source_speaker(source):
-    """The speaker a gateway source id states: "self", "other", or None (bare id, or not a gateway id at all)."""
+def cc_gateway_source_line(source):
+    """The line a gateway source id names: "out", "in", or None (bare id, or not a gateway id at all)."""
     return _CC_GATEWAY_SOURCES.get(source)
 
 
-def _cc_speaker_checked(speaker):
-    """`speaker` as it may be written: one of the two values, or None. Anything else is refused LOUDLY and counted."""
-    if speaker is None or speaker in _CC_SPEAKER_VALUES:
-        return speaker
-    _cc_speaker_count("bad_value")
-    logger.error("CC speaker mark: a caller passed a value that is not self/other (type %s); the turn is left unmarked",
-                 type(speaker).__name__)
+def _cc_line_checked(line):
+    """`line` as it may be used: a short lower-case token, or None. Anything else is refused LOUDLY and counted."""
+    if line is None or (isinstance(line, str) and _CC_LINE_RE.match(line)):
+        return line
+    _cc_line_count("bad_value")
+    logger.error("CC input line: a caller passed a line that is not a short lower-case token (type %s); "
+                 "the turn lands with no line", type(line).__name__)
     return None
 
 
-def _cc_speaker_on_update(node, stored, incoming):
-    """An EXISTING node was just updated (its metadata.update(meta) has run). The mark is written at creation only:
-      stored and incoming the same      -> kept;
-      incoming states a DIFFERENT one   -> removed (two speakers said these words; neither owns them), counted, WARNING once;
-      stored has none, incoming has one -> NOT added (an unmarked or legacy node is never upgraded), counted;
-      incoming has none                 -> the stored mark stays (the same text arriving again by a path that cannot say
-                                           who spoke, e.g. the bare-id tract, takes nothing away), counted.
-    The last case departs from the 09-16 text, which cleared it: on the laptop every turn arrives twice (hook and tract),
-    so clearing would erase every mark until the tract states the speaker too. Nothing here runs unless a mark is in play."""
-    if stored is None and incoming is None:
-        return
-    if incoming is None:
-        _cc_speaker_count("kept_on_unmarked_repeat")   # metadata.update(meta) had no "speaker" key: the stored mark is untouched
-    elif stored is None:
-        node.metadata.pop("speaker", None)
-        _cc_speaker_count("not_added_to_unmarked")
-        if cc_speaker_stats()["not_added_to_unmarked"] == 1:
-            logger.warning("CC speaker mark: a stated speaker met a node that already existed without a mark and was NOT "
-                           "added (a legacy node, or the unmarked copy of this turn arrived first); counted as "
-                           "not_added_to_unmarked; further cases are counted, not logged")
-    elif stored != incoming:
-        node.metadata.pop("speaker", None)
-        _cc_speaker_count("cleared_two_speakers")
-        if cc_speaker_stats()["cleared_two_speakers"] == 1:
-            logger.warning("CC speaker mark: the same words came from two speakers; the mark was removed from that node "
-                           "(counted as cleared_two_speakers; further cases are counted, not logged)")
-    else:
-        _cc_speaker_count("kept_same_speaker")   # metadata.update(meta) re-wrote the same value
-    # Rollback (#904): this function only REMOVES "speaker", and only when the incoming meta carries that key. The journal
-    # snapshots every key of the call's meta before the deposit, so a rolled-back deposit puts the mark back.
+def _cc_line_felt(graph, line, turn_id) -> bool:
+    """A turn has just landed by `line`: bring that line's node to its threshold, as part of the turn's cause.
+
+    The node is made the first time. No link, group or label is written here; whatever the line node comes to be wired
+    to is learned by the ordinary rules from what fires with it. Called only after the turn is fully written, so there
+    is nothing to roll back. Never raises (a failure is an ERROR line once, and counted every time)."""
+    try:
+        lid = _CC_LINE_PREFIX + line
+        with _cc_mutation_lock(graph):
+            node = graph.nodes.get(lid)
+            if node is None:
+                node = graph.create_node(node_id=lid, metadata={"cc": True, "_cc_line": line, "creation_mode": "line",
+                                                                "source": "cc_line"})
+                _cc_line_count("line_nodes_made")
+            exc = max(float(getattr(node, "intrinsic_excitability", 1.0) or 1.0), 1e-6)
+            # A step leaks the voltage (x decay_rate) BEFORE it asks who fires, so "to threshold" must be to
+            # threshold AFTER that leak, with 2 % to spare; an amount of exactly threshold never fires (test 12-13).
+            decay = min(max(float(graph.config.get("decay_rate", 0.97) or 0.97), 0.5), 1.0)
+            need = max(0.0, float(node.threshold) * 1.02 / decay - float(node.voltage)) / exc
+            if need > 0.0:
+                cc_cause_seed(graph, [lid], [need], source=turn_id)
+                graph.stimulate(lid, need)
+        with _CC_LINE_STATS_LOCK:
+            _CC_LINE_STATS["felt" if need > 0.0 else "already_up"] += 1
+            _CC_LINE_BY_LINE[line] = _CC_LINE_BY_LINE.get(line, 0) + 1
+        return True
+    except Exception as exc:  # noqa: BLE001 -- the turn is already written; the line must not undo it
+        _cc_line_count("felt_failed")
+        if not _CC_LINE_FAIL_SAID[0]:
+            _CC_LINE_FAIL_SAID[0] = True
+            logger.error("CC input line: the line node could not be stimulated (%s); the turn is written, its line was "
+                         "NOT felt (counter felt_failed; said once)", type(exc).__name__)
+        return False
 
 
 def _cc_deposit_memory_node(graph, vector_db, node_id, embedding, content, meta,
@@ -4184,12 +4199,8 @@ def _cc_deposit_memory_node(graph, vector_db, node_id, embedding, content, meta,
         node = graph.nodes.get(node_id)
         if node is None:
             node = graph.create_node(node_id=node_id, metadata=dict(meta))
-            if meta.get("speaker") in _CC_SPEAKER_VALUES:
-                _cc_speaker_count("nodes_made_" + meta["speaker"])
         else:
-            _stored_speaker = node.metadata.get("speaker")
             node.metadata.update(meta)
-            _cc_speaker_on_update(node, _stored_speaker, meta.get("speaker"))
         base_threshold = graph.config.get("default_threshold", 1.0)
         node.threshold = base_threshold + _CC_CONV_THRESHOLD_BOOST
         node.intrinsic_excitability = _CC_CONV_NOVELTY_DAMPENING
@@ -6503,7 +6514,7 @@ def cc_update_probation(graph) -> list:
 
 
 def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: dict, prepared: dict = None,
-                                 speaker=None) -> bool:
+                                 line=None) -> bool:
     """Core dual-pass on one turn's text. Returns True on success, False on
     failure -- caller decides retry policy (this function does not enqueue).
     Mirrors canonical's _run_conversational_dual_pass, parameterized, EXCEPT that
@@ -6531,13 +6542,14 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
     lock for the writes alone). A prepared extraction failure still goes through dual_record_outcome's R3 path (WARNING,
     DualPassIncompleteError, no write); a prepare that could not even embed returns False before any write.
 
-    speaker (2026-12-13; default None = unchanged, no mark): "self" or "other", stated by the PATH the text came in by
-    and never worked out from the text. Written on the turn and its phrase and window nodes when they are made
-    (_cc_speaker_on_update has the rule for a node that already exists). Any other value is refused loudly.
+    line (2026-12-13; default None = unchanged): the input line the text came in by ("out" = this mind's own reply,
+    "in" = a prompt; any short token), stated by the PATH and never worked out from the text. Nothing is written on
+    the turn's nodes. After the turn is fully written, that line's own node is stimulated as part of the turn's cause
+    (_cc_line_felt). A value that is not a short token is refused loudly and the turn lands with no line.
     """
     if graph is None or embedding is None:
         return False
-    speaker = _cc_speaker_checked(speaker)
+    line = _cc_line_checked(line)
     if prepared is not None and prepared.get("ndr") is None:
         return False   # the prepare could not embed / had no prepare_dual_record: nothing written, nothing to undo
     eco = None
@@ -6561,8 +6573,6 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
                 logger.debug("CC embed_windows failed (non-fatal, no window nodes): %s", win_exc)
         meta = {"source": "cc_gateway", "creation_mode": "conversational",
                 "_forest_content": text}
-        if speaker is not None:
-            meta["speaker"] = speaker
         eco = _CCConversationalDualPassEco(graph, vector_db)
         stage = "dual_record"
         _ndr_kw = {"prepared": prepared["ndr"]} if prepared is not None else {}
@@ -6616,8 +6626,11 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
                     state["bind_reinforced_hyperedges_total"] = int(state.get("bind_reinforced_hyperedges_total", 0)) + 1
             except Exception:  # noqa: BLE001 -- bookkeeping only; the turn is written
                 pass
-        _cc_speaker_count("turns_self" if speaker == CC_SPEAKER_SELF else
-                          "turns_other" if speaker == CC_SPEAKER_OTHER else "turns_unmarked")
+        if line is not None:
+            _cc_line_count("turns_with_line")
+            _cc_line_felt(graph, line, target_id)
+        else:
+            _cc_line_count("turns_without_line")
         return True
     except Exception as exc:
         if eco is None or not eco.writes:
@@ -6793,9 +6806,9 @@ def cc_gateway_tract_path() -> str:
 def _apply_gateway_experience(graph, vector_db, state, entry, prepared: dict = None):
     """Canonical raw conversation embedding/dual-pass, shared by both drains. prepared (2026-10-23, #920): a
     prepare_conversational_dual_pass result for this entry's text -- the call then only writes."""
-    # [2026-12-13] the speaker the source id states. A bare id states none, and then the call is made exactly as before.
-    _speaker = cc_gateway_source_speaker(getattr(entry, "source", None))
-    _kw = {"speaker": _speaker} if _speaker is not None else {}
+    # [2026-12-13] the line the source id names. A bare id states none, and then the call is made exactly as before.
+    _line = cc_gateway_source_line(getattr(entry, "source", None))
+    _kw = {"line": _line} if _line is not None else {}
     if prepared is not None:
         return run_conversational_dual_pass(
             graph, vector_db, entry.content, prepared.get("embedding"), state, prepared=prepared, **_kw)

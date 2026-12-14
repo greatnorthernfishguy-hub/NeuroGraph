@@ -204,11 +204,11 @@ def _forest_id(text):
 def test_signatures_are_pinned():
     import inspect
     # [2026-10-23] #920: one keyword appended (prepared=None = the old single in-lock call); the five positionals unchanged.
-    # [2026-12-13] the speaker mark: one more keyword appended (speaker=None = no mark, the call as before).
     assert list(inspect.signature(org.run_conversational_dual_pass).parameters) == ['graph', 'vector_db', 'text', 'embedding', 'state',
-                                                                                   'prepared', 'speaker']
+                                                                                   'prepared', 'line']
     assert inspect.signature(org.run_conversational_dual_pass).parameters['prepared'].default is None
-    assert inspect.signature(org.run_conversational_dual_pass).parameters['speaker'].default is None
+    # [2026-12-13] input lines: one more keyword appended (line=None = the call as before).
+    assert inspect.signature(org.run_conversational_dual_pass).parameters['line'].default is None
     # [2026-10-23 night] #1173 / #920 per text: one keyword appended after hold_on_failure (per_text=False = per raw frame).
     assert list(inspect.signature(org.drain_ingest_tract).parameters)[-2:] == ['hold_on_failure', 'per_text']
     assert inspect.signature(org.drain_ingest_tract).parameters['hold_on_failure'].default is False
@@ -1067,14 +1067,7 @@ def test_the_restores_field_list_is_tied_to_the_deposits_write_set():
             else:
                 unknown.append(ast.unparse(t))
     calls = [ast.unparse(c) for c in ast.walk(tree) if isinstance(c, ast.Call) and ast.unparse(c.func).startswith('node.')]
-    # [2026-12-13] the speaker mark: one READ of the stored mark before the update, and one helper that can only REMOVE the
-    # "speaker" key. The helper is checked here too, so a write added to it cannot slip past this test.
-    assert calls == ["node.metadata.get('speaker')", 'node.metadata.update(meta)'], calls
-    helper = ast.parse(inspect.getsource(org._cc_speaker_on_update))
-    helper_writes = [ast.unparse(c) for c in ast.walk(helper)
-                     if isinstance(c, ast.Call) and ast.unparse(c.func).startswith('node.')]
-    assert helper_writes == ["node.metadata.pop('speaker', None)"] * 2, helper_writes
-    assert not [n for n in ast.walk(helper) if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete))]
+    assert calls == ['node.metadata.update(meta)'], calls
     assert unknown == [], unknown
     eco = org._CCConversationalDualPassEco
     assert attrs == set(eco._STAMPED_ATTRS), (attrs, eco._STAMPED_ATTRS)
