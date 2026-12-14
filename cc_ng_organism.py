@@ -3,6 +3,20 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-13 14:59] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- who spoke: the speaker mark (self / other), from the path
+# What: run_conversational_dual_pass(speaker=None): "self" or "other" is written as metadata["speaker"] on the turn and its
+#       phrase / window nodes WHEN THEY ARE MADE. _cc_deposit_memory_node: on an existing node the mark is kept when the same,
+#       removed when a different speaker is stated, never added to an unmarked node, and left alone when the incoming
+#       deposit states none (_cc_speaker_on_update). The three gateway source checks (prepare_ingest_tract,
+#       drain_ingest_tract, drain_gateway_conduit) accept exactly cc_gateway / cc_gateway.self / cc_gateway.user, and
+#       _apply_gateway_experience passes the speaker the id states (.user -> "other"). Counters: cc_speaker_stats().
+# Why:  Josh 2026-12-13: "the mind should be able to identify 'self' from 'not self', and to specific speakers"; build
+#       approved 12-13 ("Yessir, you may build it!"). The 09-16 design (docs superpowers/specs/2026-09-16-cc-want-provenance-
+#       design.md, rows 2, 3, 9, 10, 11) was approved then and never built. NOT in this change: the want rows (5, 6, 7,
+#       12, 13, 14; row 12 waits on Josh's open question C3), cc_ng_host.py (rows 8, 13: the VPS host), specific speakers.
+# How:  no caller passes a speaker and no tract carries the new ids until the daemon / miniTID changes are on, so with
+#       those absent nothing is written differently. Two departures from the 09-16 text, both stated in the code: the
+#       not-self value is "other" (a prompt may be a seat's brief), and an unmarked repeat does not clear a stored mark.
 # [2026-12-13] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- cc_cause_carries + the graph observer '_evoked_carries'
 #   (which nodes carry a given cause now), for the Tonic's Ouroboros read (tonic_thread.py, config tonic_read_own).
 #   Draft: docs/superpowers/specs/2026-12-13-quiet-mind-and-taking-in-redesign-draft.md s3.4. Absent key = unchanged.
@@ -4058,6 +4072,75 @@ def cc_slim_vector_metadata(vector_db: Any) -> Tuple[int, int]:
         return len(store), trimmed
 
 
+# ---- [2026-12-13] who spoke: a mark from the PATH a text came in by, never from its words (09-16 design s3, 12-13 draft s3.12) ----
+CC_SPEAKER_SELF = "self"     # the mind's own output (the reply the daemon's Stop door hands in; miniTID's assistant text)
+CC_SPEAKER_OTHER = "other"   # anything said TO the mind (a prompt). The 09-16 design named this "user"; a prompt can also
+#                              be another seat's brief, and the path cannot yet tell which, so the mark says only not-self.
+_CC_SPEAKER_VALUES = (CC_SPEAKER_SELF, CC_SPEAKER_OTHER)
+_CC_GATEWAY_SOURCES = {"cc_gateway": None, "cc_gateway.self": CC_SPEAKER_SELF, "cc_gateway.user": CC_SPEAKER_OTHER}
+_CC_SPEAKER_STATS = {"turns_self": 0, "turns_other": 0, "turns_unmarked": 0, "bad_value": 0,
+                     "cleared_two_speakers": 0, "kept_on_unmarked_repeat": 0, "not_added_to_unmarked": 0}
+_CC_SPEAKER_STATS_LOCK = threading.Lock()
+
+
+def _cc_speaker_count(key, n=1):
+    with _CC_SPEAKER_STATS_LOCK:
+        _CC_SPEAKER_STATS[key] = _CC_SPEAKER_STATS.get(key, 0) + n
+
+
+def cc_speaker_stats() -> dict:
+    """The speaker mark's counters since this process started (read by the daemon's status and by a run)."""
+    with _CC_SPEAKER_STATS_LOCK:
+        return dict(_CC_SPEAKER_STATS)
+
+
+def cc_gateway_source_ok(source) -> bool:
+    """True for exactly the three gateway source ids (bare, .self, .user). Any other cc_gateway* string is foreign."""
+    return source in _CC_GATEWAY_SOURCES
+
+
+def cc_gateway_source_speaker(source):
+    """The speaker a gateway source id states: "self", "other", or None (bare id, or not a gateway id at all)."""
+    return _CC_GATEWAY_SOURCES.get(source)
+
+
+def _cc_speaker_checked(speaker):
+    """`speaker` as it may be written: one of the two values, or None. Anything else is refused LOUDLY and counted."""
+    if speaker is None or speaker in _CC_SPEAKER_VALUES:
+        return speaker
+    _cc_speaker_count("bad_value")
+    logger.error("CC speaker mark: a caller passed a value that is not self/other (type %s); the turn is left unmarked",
+                 type(speaker).__name__)
+    return None
+
+
+def _cc_speaker_on_update(node, stored, incoming):
+    """An EXISTING node was just updated (its metadata.update(meta) has run). The mark is written at creation only:
+      stored and incoming the same      -> kept;
+      incoming states a DIFFERENT one   -> removed (two speakers said these words; neither owns them), counted, WARNING once;
+      stored has none, incoming has one -> NOT added (an unmarked or legacy node is never upgraded), counted;
+      incoming has none                 -> the stored mark stays (the same text arriving again by a path that cannot say
+                                           who spoke, e.g. the bare-id tract, takes nothing away), counted.
+    The last case departs from the 09-16 text, which cleared it: on the laptop every turn arrives twice (hook and tract),
+    so clearing would erase every mark until the tract states the speaker too. Nothing here runs unless a mark is in play."""
+    if stored is None and incoming is None:
+        return
+    if incoming is None:
+        _cc_speaker_count("kept_on_unmarked_repeat")   # metadata.update(meta) had no "speaker" key: the stored mark is untouched
+    elif stored is None:
+        node.metadata.pop("speaker", None)
+        _cc_speaker_count("not_added_to_unmarked")
+    elif stored != incoming:
+        node.metadata.pop("speaker", None)
+        _cc_speaker_count("cleared_two_speakers")
+        if cc_speaker_stats()["cleared_two_speakers"] == 1:
+            logger.warning("CC speaker mark: the same words came from two speakers; the mark was removed from that node "
+                           "(counted as cleared_two_speakers; further cases are counted, not logged)")
+    # the same speaker again: metadata.update(meta) re-wrote the same value; nothing to do
+    # Rollback (#904): this function only REMOVES "speaker", and only when the incoming meta carries that key. The journal
+    # snapshots every key of the call's meta before the deposit, so a rolled-back deposit puts the mark back.
+
+
 def _cc_deposit_memory_node(graph, vector_db, node_id, embedding, content, meta,
                              index_in_recall=True):
     """Deposit ONE experiential memory node into both the SNN graph and the
@@ -4068,7 +4151,9 @@ def _cc_deposit_memory_node(graph, vector_db, node_id, embedding, content, meta,
         if node is None:
             node = graph.create_node(node_id=node_id, metadata=dict(meta))
         else:
+            _stored_speaker = node.metadata.get("speaker")
             node.metadata.update(meta)
+            _cc_speaker_on_update(node, _stored_speaker, meta.get("speaker"))
         base_threshold = graph.config.get("default_threshold", 1.0)
         node.threshold = base_threshold + _CC_CONV_THRESHOLD_BOOST
         node.intrinsic_excitability = _CC_CONV_NOVELTY_DAMPENING
@@ -6381,7 +6466,8 @@ def cc_update_probation(graph) -> list:
         return graduated
 
 
-def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: dict, prepared: dict = None) -> bool:
+def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: dict, prepared: dict = None,
+                                 speaker=None) -> bool:
     """Core dual-pass on one turn's text. Returns True on success, False on
     failure -- caller decides retry policy (this function does not enqueue).
     Mirrors canonical's _run_conversational_dual_pass, parameterized, EXCEPT that
@@ -6408,9 +6494,14 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
     The windows and the TID extraction + tree embeddings come from it, so this call only WRITES (the caller can hold its
     lock for the writes alone). A prepared extraction failure still goes through dual_record_outcome's R3 path (WARNING,
     DualPassIncompleteError, no write); a prepare that could not even embed returns False before any write.
+
+    speaker (2026-12-13; default None = unchanged, no mark): "self" or "other", stated by the PATH the text came in by
+    and never worked out from the text. Written on the turn and its phrase and window nodes when they are made
+    (_cc_speaker_on_update has the rule for a node that already exists). Any other value is refused loudly.
     """
     if graph is None or embedding is None:
         return False
+    speaker = _cc_speaker_checked(speaker)
     if prepared is not None and prepared.get("ndr") is None:
         return False   # the prepare could not embed / had no prepare_dual_record: nothing written, nothing to undo
     eco = None
@@ -6434,6 +6525,8 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
                 logger.debug("CC embed_windows failed (non-fatal, no window nodes): %s", win_exc)
         meta = {"source": "cc_gateway", "creation_mode": "conversational",
                 "_forest_content": text}
+        if speaker is not None:
+            meta["speaker"] = speaker
         eco = _CCConversationalDualPassEco(graph, vector_db)
         stage = "dual_record"
         _ndr_kw = {"prepared": prepared["ndr"]} if prepared is not None else {}
@@ -6487,6 +6580,8 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
                     state["bind_reinforced_hyperedges_total"] = int(state.get("bind_reinforced_hyperedges_total", 0)) + 1
             except Exception:  # noqa: BLE001 -- bookkeeping only; the turn is written
                 pass
+        _cc_speaker_count("turns_self" if speaker == CC_SPEAKER_SELF else
+                          "turns_other" if speaker == CC_SPEAKER_OTHER else "turns_unmarked")
         return True
     except Exception as exc:
         if eco is None or not eco.writes:
@@ -6662,12 +6757,15 @@ def cc_gateway_tract_path() -> str:
 def _apply_gateway_experience(graph, vector_db, state, entry, prepared: dict = None):
     """Canonical raw conversation embedding/dual-pass, shared by both drains. prepared (2026-10-23, #920): a
     prepare_conversational_dual_pass result for this entry's text -- the call then only writes."""
+    # [2026-12-13] the speaker the source id states. A bare id states none, and then the call is made exactly as before.
+    _speaker = cc_gateway_source_speaker(getattr(entry, "source", None))
+    _kw = {"speaker": _speaker} if _speaker is not None else {}
     if prepared is not None:
         return run_conversational_dual_pass(
-            graph, vector_db, entry.content, prepared.get("embedding"), state, prepared=prepared)
+            graph, vector_db, entry.content, prepared.get("embedding"), state, prepared=prepared, **_kw)
     from ng_embed import embed
     return run_conversational_dual_pass(
-        graph, vector_db, entry.content, embed(entry.content), state)
+        graph, vector_db, entry.content, embed(entry.content), state, **_kw)
 
 
 # ---- #920 (2026-10-23): compute outside the lock, commit inside; bounded retry -> quarantine on the retry tract ----
@@ -6768,7 +6866,7 @@ def prepare_ingest_tract(tract_path: str, cache: dict, max_entries: int, defer_o
         off = 0
         for entry in reader:
             start, off = off, reader.position()
-            if entry.entry_type != ng_tract.ENTRY_EXPERIENCE or entry.source != "cc_gateway":
+            if entry.entry_type != ng_tract.ENTRY_EXPERIENCE or not cc_gateway_source_ok(entry.source):
                 continue
             text = entry.content
             if not text or not text.strip():
@@ -7304,7 +7402,7 @@ def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
             if entry.entry_type != ng_tract.ENTRY_EXPERIENCE:
                 safe_offset = consumed_offset
                 continue
-            if entry.source != "cc_gateway":
+            if not cc_gateway_source_ok(entry.source):   # [2026-12-13] bare, .self, .user; nothing else
                 safe_offset = consumed_offset
                 continue
             text = entry.content
@@ -7861,7 +7959,7 @@ def drain_gateway_conduit(graph, vector_db, state: dict, conduit_dir: str = None
                                 if not start < end <= len(raw):
                                     raise ValueError('invalid tract byte interval')
                                 if (entry.entry_type != ng_tract.ENTRY_EXPERIENCE or
-                                        entry.source != 'cc_gateway' or not entry.content.strip()):
+                                        not cc_gateway_source_ok(entry.source) or not entry.content.strip()):
                                     raise ValueError('unexpected or empty gateway record')
                                 records.append((start, end, entry))
                                 start = end

@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-13 15:09] DudeMan CC -- the rig also takes the two gateway-id helpers the drain now calls (speaker mark). No assertion changed.
 # [2026-09-26] openrouter/deepseek/deepseek-v4.1-flash (OpenCode harness on T3 Code),
 #   lane z2-remove-deposit-step-flag-001 — Exec P240(3)/P242: the drain no longer steps
 # What: the rig namespace stub _CC_NG_DEPOSIT_STEP=False is removed; the output
@@ -48,7 +49,9 @@ def rig(tmp_path, monkeypatch):
               _CC_CALLOSUM_LEG1_ENABLED=True,
               _CC_GATEWAY_CONDUIT_GLOB='*_cc_gateway.*.tract')
     functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and
-                 n.name in ('drain_gateway_conduit', '_apply_gateway_experience')]
+                 n.name in ('drain_gateway_conduit', '_apply_gateway_experience',
+                            'cc_gateway_source_ok', 'cc_gateway_source_speaker')]   # [2026-12-13] the two id helpers they call
+    ns['_CC_GATEWAY_SOURCES'] = {'cc_gateway': None, 'cc_gateway.self': 'self', 'cc_gateway.user': 'other'}
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), 'exec'), ns)
     monkeypatch.setitem(sys.modules, 'ng_embed', SimpleNamespace(embed=lambda text: text))
     monkeypatch.setitem(sys.modules, 'cc_refeed', SimpleNamespace(should_pause_for_load=lambda ceiling: False))
