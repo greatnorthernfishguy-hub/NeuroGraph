@@ -5150,6 +5150,15 @@ def cc_group_fade(graph) -> dict:
         return res
 
 
+def cc_native_has(cls_name: str, attr: str) -> bool:
+    """[2026-12-19] Whether the installed native module (ng_tract) has `cls_name.attr`. For the host daemon's startup
+    checks: the daemon asks the engine and does not import the wheel itself (its origin guard covers every NG import
+    it makes, and the wheel lives outside the NG root). Raises when ng_tract cannot be imported: the caller decides
+    what an uncheckable capability means; nothing is swallowed here."""
+    import ng_tract as _ngt
+    return hasattr(getattr(_ngt, cls_name, None), attr)
+
+
 def cc_enable_cause(graph) -> bool:
     """After-load call for the daemon: set the mark and the Tonic's seed hook when CC_NG_HOMEO_CAUSE is on, so the
     Tonic's thread counts from the first drive and not only after a conversation's first recognition (LAW 8)."""
