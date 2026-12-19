@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; punch #1297) -- the cc_ng fixture no longer calls the live TID phrase
+#   extraction (the isolation of c29e615 / d0637d8): with it, a turn's phrase nodes were counted as turns (9 where 2). No assertion changed.
 # [2026-07-07] Claude Code (Fable 5) — Refeed feeder tests
 # What: Tests for cc_refeed.py -- orphan collection (floor/journal/live-node/
 #   already-embodied exclusions), journal roundtrip + resume, load-pause logic,
@@ -22,13 +24,20 @@ from cc_refeed import (content_hash, passes_floor, load_journal, append_journal,
 
 
 @pytest.fixture
-def cc_ng():
+def cc_ng(monkeypatch):
     from openclaw_hook import NeuroGraphMemory
+    from ng_embed import NGEmbed
+    # [2026-12-19 #1297] no live service: the TID phrase extraction is stubbed to "no phrases" (a turn = its one node)
+    # and NG_EMBED_REMOTE is dropped; the singleton caches its remote-vs-local decision, so it is reset on both sides.
+    monkeypatch.delenv("NG_EMBED_REMOTE", raising=False)
+    monkeypatch.setattr(NGEmbed, "_extract_concepts", lambda self, text: [])
+    NGEmbed.reset_instance()
     workspace = tempfile.mkdtemp(prefix='cc_refeed_test_')
     ng = NeuroGraphMemory(workspace_dir=workspace,
                           config={"tonic": {"enabled": False}, "peer_bridge": {"enabled": False}})
     yield ng
     shutil.rmtree(workspace, ignore_errors=True)
+    NGEmbed.reset_instance()
 
 
 @pytest.fixture
