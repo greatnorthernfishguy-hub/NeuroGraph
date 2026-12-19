@@ -59,6 +59,13 @@ Usage::
 #         called, or enter a surfacing queue that admits by the mark. Josh 2026-12-06, to this edit as its own commit
 #         on the queue branch: "Yes, thank you."
 #   How:  the same optional-observer shape tonic_thread.tonic_unified_drive uses. Laptop line only.
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the cause seed is counted and fails loudly
+#   What: three counters in get_stats (cause_seed_calls, cause_seed_marked, cause_seed_failed); an observer that
+#         raises is logged as a WARNING (the first, then every 100th) instead of at debug level.
+#   Why:  nothing showed whether a nudge ever reached the cause mark, and a failing observer told nobody
+#         (Josh P370: no silent failures; 2026-12-18: "let's knock out those 2 things"). Laptop line only; with no
+#         observer nothing is called and the three counters stay 0.
+#   How:  counted where the observer is called; read with getattr so a parser built without them is unaffected.
 # -------------------
 """
 
@@ -115,6 +122,9 @@ class StreamParser:
         self._chunks_processed = 0
         self._nudges_applied = 0
         self._completions_triggered = 0
+        self._cause_seed_calls = 0     # [2026-12-19] times the cause observer was told of a nudge
+        self._cause_seed_marked = 0    # nodes the observer said it marked
+        self._cause_seed_failed = 0    # times the observer raised
 
         # Start the processing thread
         self._thread = threading.Thread(
@@ -169,6 +179,9 @@ class StreamParser:
             "chunks_processed": self._chunks_processed,
             "nudges_applied": self._nudges_applied,
             "completions_triggered": self._completions_triggered,
+            "cause_seed_calls": getattr(self, "_cause_seed_calls", 0),
+            "cause_seed_marked": getattr(self, "_cause_seed_marked", 0),
+            "cause_seed_failed": getattr(self, "_cause_seed_failed", 0),
             "queue_depth": self._queue.qsize(),
             "is_running": self.is_running,
             "embedder": "ng_embed" if self._fallback_embedder is not None else "none",
@@ -303,9 +316,15 @@ class StreamParser:
         _seed = self._graph.__dict__.get("_evoked_seed") if _nudged and hasattr(self._graph, "__dict__") else None
         if _seed is not None:
             try:
-                _seed([i for i, _ in _nudged], [c for _, c in _nudged])
-            except Exception:  # noqa: BLE001 -- an observer must never cost a nudge
-                logger.debug("Stream parser: the _evoked_seed observer raised", exc_info=True)
+                _marked = _seed([i for i, _ in _nudged], [c for _, c in _nudged])
+                self._cause_seed_calls = getattr(self, "_cause_seed_calls", 0) + 1
+                if isinstance(_marked, int) and not isinstance(_marked, bool):
+                    self._cause_seed_marked = getattr(self, "_cause_seed_marked", 0) + _marked
+            except Exception as exc:  # noqa: BLE001 -- an observer must never cost a nudge
+                _n = self._cause_seed_failed = getattr(self, "_cause_seed_failed", 0) + 1
+                if _n == 1 or _n % 100 == 0:      # [2026-12-19] loud, not at debug level (no silent failures)
+                    logger.warning("Stream parser: the cause observer raised (%s: %s); %d nudged nodes were NOT "
+                                   "marked as a cause; failures so far: %d", type(exc).__name__, exc, len(_nudged), _n)
 
     def _trigger_completions(self) -> None:
         """Evaluate hyperedges after nudging to trigger pattern completion.
