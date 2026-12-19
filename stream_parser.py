@@ -50,6 +50,15 @@ Usage::
 #         introduced (reuses the engine's canonical RLock, not a second StreamParser lock). Deadlock-
 #         free: self._lock is released before _process_text runs, so _lock→_step_lock never nests;
 #         step()/perception never take self._lock. RLock ⇒ re-entrant-safe.
+# [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- a nudge is reported to the graph's cause observer
+#   What: _nudge_nodes tells graph.__dict__["_evoked_seed"] (when the host installed one) which nodes it nudged and by
+#         how much. Nothing else changes; with no observer (every line where regulation-follows-cause is off, Syl's
+#         included) the function does exactly what it did.
+#   Why:  the only causes the mind knew were the Tonic's drive and a concept reactivated at a deposit, so nothing a
+#         prompt or a deposit warmed through this parser could carry the evoked mark, be counted by the regulator as
+#         called, or enter a surfacing queue that admits by the mark. Josh 2026-12-06, to this edit as its own commit
+#         on the queue branch: "Yes, thank you."
+#   How:  the same optional-observer shape tonic_thread.tonic_unified_drive uses. Laptop line only.
 # -------------------
 """
 
@@ -280,6 +289,7 @@ class StreamParser:
         This prevents unbounded voltage spikes from high similarity scores
         or repeated nudges that could destabilise the SNN.
         """
+        _nudged: List[Tuple[str, float]] = []
         for node_id, similarity in similar_nodes:
             node = self._graph.nodes.get(node_id)
             if node is not None and node.refractory_remaining == 0:
@@ -287,6 +297,15 @@ class StreamParser:
                 max_voltage = node.threshold * 2.0
                 node.voltage = min(node.voltage + nudge, max_voltage)
                 self._nudges_applied += 1
+                _nudged.append((node_id, nudge))
+        # [2026-12-06] the optional observer the host may install on the graph ("_evoked_seed", the one the Tonic's
+        # drive already calls): told which nodes were nudged and by how much, so a nudge counts as a cause.
+        _seed = self._graph.__dict__.get("_evoked_seed") if _nudged and hasattr(self._graph, "__dict__") else None
+        if _seed is not None:
+            try:
+                _seed([i for i, _ in _nudged], [c for _, c in _nudged])
+            except Exception:  # noqa: BLE001 -- an observer must never cost a nudge
+                logger.debug("Stream parser: the _evoked_seed observer raised", exc_info=True)
 
     def _trigger_completions(self) -> None:
         """Evaluate hyperedges after nudging to trigger pattern completion.
