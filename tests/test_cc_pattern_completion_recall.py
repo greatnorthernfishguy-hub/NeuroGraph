@@ -1,4 +1,10 @@
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; punch #1297) -- the cc_ng fixture no longer calls the LIVE TID concept extraction
+#   (NGEmbed._extract_concepts stubbed to [] and NG_EMBED_REMOTE dropped, bracketed by NGEmbed.reset_instance(): the same isolation
+#   d0637d8 gave test_cc_dual_pass.py's cc_ng fixture). Why: test_pattern_completion_recall_surfaces_aged_out_content passed or failed
+#   by what the LLM answered. ng_embed.py 607e4e4 / dbd8cb6 / 5a0e045 (2026-11-29, deliberate) reworded the extraction and raised
+#   max_concepts 20 -> 40, so a turn can now get 17-20 tree nodes; when ten of them sit closer to the cue than the forest node, the
+#   forest is not among the prime_k=10 seeds and nothing fires (seen: 21 nodes -> [], 18 nodes -> forest at rank 3). No assertion changed.
 # [2026-07-06] Claude Code (Sonnet 5) — Pattern-completion recall tests
 # What: Tests for cc_pattern_completion_recall(), _format_cc_recall_block(), gate_pattern_completion().
 # Why:  docs/prd/2026-07-06-cc-surfacing-pattern-completion-tier-drop.md.
@@ -27,12 +33,19 @@ import pytest
 
 
 @pytest.fixture
-def cc_ng():
+def cc_ng(monkeypatch):
     from openclaw_hook import NeuroGraphMemory
+    from ng_embed import NGEmbed
+    # [2026-12-19 #1297] no live service: the TID concept extraction is stubbed to "no concepts" (forest written, zero trees)
+    # and NG_EMBED_REMOTE is dropped; the singleton caches its remote-vs-local decision, so it is reset on both sides.
+    monkeypatch.delenv("NG_EMBED_REMOTE", raising=False)
+    monkeypatch.setattr(NGEmbed, "_extract_concepts", lambda self, text: [])
+    NGEmbed.reset_instance()
     workspace = tempfile.mkdtemp(prefix='cc_pattern_completion_test_')
     ng = NeuroGraphMemory(workspace_dir=workspace,
                           config={"tonic": {"enabled": False}, "peer_bridge": {"enabled": False}})
     yield ng
+    NGEmbed.reset_instance()
     shutil.rmtree(workspace, ignore_errors=True)
 
 
