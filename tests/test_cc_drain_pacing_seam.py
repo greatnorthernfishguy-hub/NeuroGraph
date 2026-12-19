@@ -1,4 +1,8 @@
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; punch #1297) -- the rig no longer follows the live shell: the drain's later
+#   settings (CC_NG_DRAIN_*, CC_NG_IN_TRANSIT_IDS_PATH) are cleared and prepare-outside-the-lock is off for the load. What: four
+#   lines in the `rig` fixture. Why: 4 of 12 failed against the running line's daemon though every D24 piece is on it (audit
+#   12-19); the test predates #905-delta and #920 and was reaching live services. How: monkeypatch, before the daemon loads.
 # [2026-10-01] Claude Sonnet 5.5 (Z12 builder, lane drain-pacing-d24, dispatch #12929) — D24 FOLD: the committed REAL-FUNCTION seam test
 # What: the real docs-daemon _autosave_loop + the real drain_ingest_tract + the real cc_topology_merge._unbound_nodes + the
 #   real cc_ng_organism._cc_callosum_consolidate on a real in-memory neuro_foundation.Graph, with ONLY the embedder and the dual
@@ -182,6 +186,14 @@ def rig(tmp_path, monkeypatch):
     # CC_CALLOSUM_LEG1_ENABLED and MACHINE_ID are set -- as they are in the laptop's shell. Redirect the path into
     # tmp AND replace the writer with a recorder, so this test can never leave a file in a live conduit directory.
     monkeypatch.setenv('CC_GATEWAY_CONDUIT_PATH', str(tmp_path / 'conduit'))
+    # [2026-12-19] ISOLATION from the laptop's shell (the kind #1217 gave the daemon-side tests). The daemon is loaded
+    # below and reads these at import. Left as the shell has them: (1) prepare-outside-the-lock (#920, on in the live
+    # shell) takes the drain down the prepared path, which never calls the one function this test stubs and reaches
+    # the REAL embedder and TID with test strings; (2) the live in-transit list narrows the hold, so the stand-in
+    # orphan is not held; (3) the retry / defer tract paths point at LIVE tract files. All later than this test.
+    for _k in [k for k in os.environ if k.startswith('CC_NG_DRAIN_') or k == 'CC_NG_IN_TRANSIT_IDS_PATH']:
+        monkeypatch.delenv(_k, raising=False)
+    monkeypatch.setenv('CC_NG_COMPUTE_OUTSIDE_LOCK', '0')
     trickled = []
     monkeypatch.setattr(org, 'trickle_gateway_conduit', lambda data, *a, **k: trickled.append(data))
     monkeypatch.setattr(ng_embed, 'embed', lambda t: t)
