@@ -2,6 +2,7 @@
 # [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE
 # What: StreamParser._nudge_nodes reports what it nudged to the graph's optional cause observer.
 # Why:  a parser nudge is a cause (Josh 2026-12-06 "Yes, thank you."). How: the method on a stand-in parser.
+# [2026-12-19] DudeMan CC -- the seed's three counters, and a raising observer is a WARNING, not a debug line.
 # -------------------
 import os
 import sys
@@ -51,3 +52,23 @@ def test_nothing_nudged_means_no_call_and_a_raising_observer_costs_nothing():
     p, g = _parser(nodes, boom)
     StreamParser._nudge_nodes(p, [("a", 1.0)])
     assert nodes["a"].voltage == 0.5 and p._nudges_applied == 1
+
+
+def test_the_seed_is_counted_and_a_raising_observer_is_logged_loudly(caplog):
+    import logging
+    nodes = {"a": _N(), "c": _N()}
+    p, g = _parser(nodes, lambda ids, currents=None: len(ids))
+    StreamParser._nudge_nodes(p, [("a", 0.8), ("c", 0.2)])
+    StreamParser._nudge_nodes(p, [("a", 0.1)])
+    assert (p._cause_seed_calls, p._cause_seed_marked) == (2, 3) and getattr(p, "_cause_seed_failed", 0) == 0
+
+    def boom(ids, currents=None):
+        raise RuntimeError("x")
+    p, g = _parser({"a": _N()}, boom)
+    with caplog.at_level(logging.WARNING, logger="neurograph.ces.stream"):
+        StreamParser._nudge_nodes(p, [("a", 1.0)])
+        StreamParser._nudge_nodes(p, [("a", 1.0)])
+    assert p._cause_seed_failed == 2 and getattr(p, "_cause_seed_calls", 0) == 0
+    warned = [r for r in caplog.records if "cause observer raised" in r.getMessage()]
+    assert len(warned) == 1 and warned[0].levelno == logging.WARNING      # the first, then every 100th
+
