@@ -836,3 +836,23 @@ def test_the_present_cause_for_the_queue_is_the_turns_own_source_number():
     k = O.cc_surfacing_present(g, "cc:conv::abc")
     assert k == O._cc_source_id("cc:conv::abc") and g.__dict__["_surfacing_cause"] == k and k >= 2
     assert O.cc_surfacing_present(g, None) == 0 and "_surfacing_cause" not in g.__dict__
+
+
+def test_the_cause_counters_can_be_read_for_a_status(monkeypatch):
+    """[2026-12-19] cc_cause_stats: read-only, never raises, leaves out what a store does not have."""
+    import types
+
+    class _H:
+        def cause_counts(self):
+            return (5, 3, 9)
+
+        def cause_group_lost(self):
+            return 2
+    monkeypatch.setenv("CC_NG_CAUSE_GROUPS", "1")
+    g = types.SimpleNamespace(hyperedges=_H())
+    g.__dict__["_surfacing_cause"] = 77
+    out = org.cc_cause_stats(g)
+    assert out["groups_fired"] == 5 and out["groups_fired_caused"] == 3 and out["group_currents_noted"] == 9
+    assert out["group_notes_lost_mark_busy"] == 2 and out["mark_through_groups"] is True and out["present_cause"] == 77
+    bare = org.cc_cause_stats(types.SimpleNamespace(hyperedges=object()))
+    assert "groups_fired" not in bare and "group_notes_lost_mark_busy" not in bare and "error" not in bare

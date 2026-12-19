@@ -5039,6 +5039,26 @@ def cc_cause_carries(graph, mark, ids, source) -> list:
 _CC_PRESENT_FAILED = [0]   # [2026-12-19] failed writes of the present cause since this process started
 
 
+def cc_cause_stats(graph) -> dict:
+    """[2026-12-19] Read-only counters of the cause mark's work since this process started, for the host's status
+    (review: every gate gets a counter that can be read on the live mind). A store without a counter is left out;
+    a read that fails is reported under its own key, never hidden. Never raises."""
+    out: dict = {"present_cause_failed": _CC_PRESENT_FAILED[0]}
+    try:
+        hes = getattr(graph, "hyperedges", None)
+        if hasattr(hes, "cause_counts"):
+            f, c, n = hes.cause_counts()
+            out["groups_fired"], out["groups_fired_caused"], out["group_currents_noted"] = int(f), int(c), int(n)
+        if hasattr(hes, "cause_group_lost"):
+            out["group_notes_lost_mark_busy"] = int(hes.cause_group_lost())
+        out["mark_through_groups"] = bool(cc_cause_params().get("groups"))
+        mon = getattr(graph, "__dict__", {}).get("_surfacing_cause")
+        out["present_cause"] = mon if isinstance(mon, int) else None
+    except Exception as exc:  # noqa: BLE001 -- a status read must not break the host; said in the answer itself
+        out["error"] = type(exc).__name__
+    return out
+
+
 def cc_surfacing_present(graph, turn_id) -> int:
     """[2026-12-08] The host deposited this turn: it is the PRESENT cause for the surfacing queue (SurfacingMonitor
     reads graph.__dict__['_surfacing_cause'] when graph.config['surfacing_by_cause'] is on, and puts what this turn
