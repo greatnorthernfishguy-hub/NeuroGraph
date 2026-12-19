@@ -26,6 +26,7 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- review fix (Codex, stack landing): a fallback that was silent now logs a WARNING. What/Why/How: see the dated comment at the spot; Josh P370, no silent failures.
 # [2026-12-13 14:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- narrowed read: failures and gates made visible
 # What: (1) a failed lookup of the setting logs ERROR and is counted (_read_own_config_errors) instead of switching the
 #       read off unseen; (2) a missing observer logs ERROR on its first occurrence; (3) the observer's answer must be
@@ -747,8 +748,12 @@ class TonicThread:
             _cfg = getattr(self._graph, "config", None)
             if _cfg is not None:
                 _he_bonus = float(_cfg.get(_HE_BONUS_KEY, _HE_BONUS_DEFAULT))
-        except Exception:
+        except Exception as exc:  # [2026-12-19] loud once, not silent (review: no silent fallback)
             _he_bonus = _HE_BONUS_DEFAULT
+            if not getattr(self, "_he_bonus_warned", False):
+                self._he_bonus_warned = True
+                logger.warning("Tonic thread: could not read %s from the graph's config (%r); using %.3f",
+                               _HE_BONUS_KEY, exc, _HE_BONUS_DEFAULT)
 
         # [2026-10-06] P2a: (nid, voltage, resting_potential, last_spike_time) per node, in node order —
         # one native column copy when the store has it, else read from each node (the original reads).

@@ -37,6 +37,7 @@ Laws observed:
     - All thresholds are bootstrap scaffolding.
 
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- review fix (Codex, stack landing): a fallback that was silent now logs a WARNING. What/Why/How: see the dated comment at the spot; Josh P370, no silent failures.
 # [2026-10-21] Claude Code (Opus 5.5, laptop; lane tonic-unified) — RD §2: the engine's sweep can run the real step()
 # What: _generate_latent_token_inner: with graph.config['tonic_unified_step'] truthy (read live per tick; absent = off =
 #       the unchanged prime_and_propagate(write_mode=True)), the model's activations (prefetch-warm seeds already merged
@@ -1214,8 +1215,12 @@ class TonicEngine:
         # [2026-12-12] where the thread leads, alternating with what is active elsewhere (config tonic_follow_links)
         try:
             _follow = bool((getattr(self._graph, "config", None) or {}).get("tonic_follow_links", False))
-        except Exception:
+        except Exception as exc:  # [2026-12-19] loud once, not silent (review: no silent fallback)
             _follow = False
+            if not getattr(self, "_follow_cfg_warned", False):
+                self._follow_cfg_warned = True
+                logger.warning("Tonic: could not read tonic_follow_links from the graph's config (%r); "
+                               "following links is OFF for this engine until it can", exc)
         if _follow:
             limit = self._config.max_activation_nodes * 2
             # each of the top three thread nodes' outgoing links, strongest first (ties: by id, so the order does not

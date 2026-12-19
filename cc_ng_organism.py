@@ -3,6 +3,7 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- review fix (Codex, stack landing): a fallback that was silent now logs a WARNING. What/Why/How: see the dated comment at the spot; Josh P370, no silent failures.
 # [2026-12-13 16:45] DudeMan CC -- input lines, review fixes (Codex gpt-6.3-astra 12-13 16:42; findings 2, 3, 4, 7, 9): the
 #   counters say stimulated (not felt) and already_up per line; the stimulus comes before the cause is noted; a
 #   native panic is caught; a new line node gets the canonical fair-chance window; fullmatch on the line token.
@@ -5261,7 +5262,7 @@ def cc_replay_tag_note(graph, forest_id) -> bool:
             graph.__dict__.setdefault("_cc_tag_pending", []).append((str(forest_id), int(m), int(graph.timestep)))
         return True
     except Exception as exc:  # noqa: BLE001
-        logger.debug("cc_replay_tag_note failed (%r)", exc)
+        logger.warning("cc_replay_tag_note failed (%r): this turn's replay tag was not noted", exc)   # [2026-12-19] was debug
         return False
 
 
@@ -5270,8 +5271,8 @@ def cc_replay_tag_drop(graph) -> None:
     must not leave tags on the turns it touched)."""
     try:
         graph.__dict__.pop("_cc_tag_revisits", None)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("cc_replay_tag_drop failed (%r): queued revisits of a failed deposit may remain", exc)   # [2026-12-19] was silent
 
 
 def _cc_replay_tag_revisit(graph, cid) -> None:
