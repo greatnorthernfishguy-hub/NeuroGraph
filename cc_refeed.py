@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (laptop; second outside review, finding 8) -- the tract is synced (ng_tract.sync_tracts) BEFORE a
+#   batch is journaled. What: one call per batch; a failed sync ends the run un-journaled with status tract_sync_failed.
+#   Why: the journal was fsynced and the tract was not, so a power loss could mark unfed frames as fed. How: in the loop.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; punch #1297) -- feed_batch calls ng_tract.deposit_experience with its real
 #   signature (raw, source, [tract_path]). What: the call. Why: it raised TypeError on every batch since it was written
 #   (found by tests/test_cc_refeed.py, failing on every line). How: the form cc_ng_organism already uses.
@@ -295,6 +298,7 @@ def run(workspace: str, batch_size: int = BATCH_SIZE, limit: int = 0,
     fed = 0
     backoff = BACKOFF_BASE
     i = 0
+    _sync_failed = False   # [2026-12-19] a failed tract sync ends the run and is named in the status
     while i < len(pending) and not _stop:
         # Load-awareness: a busy machine stretches the timeline, nothing breaks.
         if should_pause_for_load():
@@ -316,13 +320,27 @@ def run(workspace: str, batch_size: int = BATCH_SIZE, limit: int = 0,
 
         batch = pending[i:i + batch_size]
         feed_batch(batch, tract_path)
+        # [2026-12-19 second review] the journal is fsynced at once and the tract is not: after a power loss the journal
+        # could say "fed" for frames that never reached the disk, and later runs would skip them. The tract is synced
+        # FIRST; if that fails the batch is not journaled (it is fed again next run; the same text is the same node).
+        try:
+            import ng_tract as _ngt
+            _sync = getattr(_ngt, "sync_tracts", None)
+            if _sync is None:
+                logger.warning("Refeed: this ng_tract has no sync_tracts; the journal may run ahead of the tract on a power loss")
+            else:
+                _sync()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Refeed: the tract could not be synced (%s): this batch is NOT journaled, stopping", type(exc).__name__)
+            _sync_failed = True
+            break
         append_journal(journal_path, [h for h, _ in batch])
         i += len(batch)
         fed += len(batch)
         logger.info("Refeed: fed %d/%d (this run: %d)", i, len(pending), fed)
         time.sleep(cycle_sleep)
 
-    status = "interrupted" if _stop else "complete"
+    status = "interrupted" if _stop else ("tract_sync_failed" if _sync_failed else "complete")
     logger.info("Refeed %s: %d fed this run, %d remaining", status, fed, len(pending) - i)
     return {"status": status, "fed": fed, "remaining": len(pending) - i}
 

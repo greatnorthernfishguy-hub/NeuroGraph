@@ -17,6 +17,11 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- second outside review, findings 3 and 10
+# What: _native_surfaced clears this thread's three in-force notes at entry (an early return left the earlier read's);
+#       the mark_ask_failed count is raised under a lock.
+# Why:  a stale note could reach the merge on the same thread; two reads could lose a count.
+# How:  three assignments at the top; one module lock around the count.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11 stack landing, outside review Codex gpt-6.3-astra) -- two fixes
 #   What: (1) the three "in force" notes a read leaves for its own merge (_mark_in_force, _cause_in_force,
 #         _one_place_in_force) are kept PER THREAD. (2) a failed question to the mark (depths, sources) is logged at
@@ -222,6 +227,9 @@ class _SurfacedItem:
         return self.node_id == other.node_id
 
 
+_MARK_ASK_LOCK = threading.Lock()   # [2026-12-19] guards the mark_ask_failed count only
+
+
 def _per_thread(name, default):
     """A SurfacingMonitor attribute kept per thread (2026-12-19: concurrent reads must not share their notes)."""
     def _get(self):
@@ -247,8 +255,9 @@ class SurfacingMonitor:
 
     def _mark_ask_failed(self, what: str, exc: BaseException) -> None:
         """Count a failed question to the cause mark and say it: first and every 100th (no silent failure)."""
-        n = self.__dict__.get("mark_ask_failed", 0) + 1
-        self.__dict__["mark_ask_failed"] = n
+        with _MARK_ASK_LOCK:   # [2026-12-19 second review] reads run on several threads
+            n = self.__dict__.get("mark_ask_failed", 0) + 1
+            self.__dict__["mark_ask_failed"] = n
         if n == 1 or n % 100 == 0:
             logger.warning("surfacing: the cause mark could not be asked for %s (%s); %d such failures so far. "
                            "The warm reading is %s for this read.", what, type(exc).__name__, n,
@@ -528,6 +537,11 @@ class SurfacingMonitor:
     def _native_surfaced(self, max_items: int) -> Optional[List[Dict[str, Any]]]:
         """[2026-11-23] The queue read from the spike stamps (ng_tract.surfacing_scan). None = the key is off or the
         native read is not available: the caller uses the pushed queue as before."""
+        # [2026-12-19 second review] this thread's notes start clean on EVERY read: an early return below must not leave
+        # an earlier read's mark, cause or one-place note for the merge
+        self._mark_in_force = None
+        self._cause_in_force = None
+        self._one_place_in_force = False
         graph_config = getattr(self._graph, 'config', {})
         if not graph_config.get("surfacing_native_scan"):
             return None

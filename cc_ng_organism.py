@@ -3,6 +3,15 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- second outside review (Codex gpt-6.3-astra) of the 12-19 fixes
+# What: (1) cc_growth_params: CC_NG_TONIC_HE_BONUS is "unset" only when the name is absent; an empty, malformed or
+#       non-finite value is a bad value: said once per value, changes nothing, never removes a saved bonus.
+#       (2) cc_cause_stats reports what is IN FORCE (mark installed, the mark's own through-groups setting, the mark on
+#       the hyperedge store, reads lost to a busy mark, failed revisit queueings); what was asked is its own key.
+#       (3) the failure counters are raised under one short lock (two deposit threads). (4) _cc_replay_tag_revisit's
+#       failure is counted and said; it was silent.
+# Why:  review findings 1, 3, 7, 9. Josh 2026-12-19: a review finding that needs fixing gets fixed.
+# How:  no behaviour change with good settings; the status reads the kept mark and never calls cc_cause_mark (which writes).
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11, review Codex, punch #1296 (3)) -- _cc_growth_sync removes a saved
 #   tonic_he_bonus when CC_NG_TONIC_HE_BONUS is unset: a value written under the switch stayed in the mind's saved config
 #   after the switch was taken away. LAW 5: the environment decides. Logged at WARNING when it removes.
@@ -4810,19 +4819,32 @@ def _cc_follow_sync(graph) -> bool:
         return False
 
 
+_CC_BONUS_BAD = [None]   # [2026-12-19] the last bad CC_NG_TONIC_HE_BONUS value said aloud (once per value)
+
+
 def cc_growth_params() -> dict:
     """[2026-12-07] growth follows cause (TRIAL, off; docs superpowers/specs/2026-12-07-growth-follows-cause-design.md;
     Josh 2026-12-07: "You are go"). on = the stores' growth passes count only firing that carries the mark, with one
     source at both ends (needs CC_NG_HOMEO_CAUSE). he_bonus = what one hyperedge membership adds to a node's score in
     the Tonic thread's read (None = the key is left alone, 0.05 in the engine; #1272). fade = hyperedges fade from
     disuse in sleep (cc_group_fade)."""
-    raw = os.environ.get("CC_NG_TONIC_HE_BONUS", "").strip()
+    # [2026-12-19 second review] UNSET is the name being absent, nothing else: an empty, malformed or non-finite value is
+    # a BAD value (it changes nothing, and is said once per value) and never removes a saved bonus.
+    _env = os.environ.get("CC_NG_TONIC_HE_BONUS")
+    raw = (_env or "").strip()
     bonus = None
-    if raw:
+    if _env is not None:
         try:
-            bonus = min(1.0, max(0.0, float(raw)))
+            _v = float(raw)
+            if _v != _v or _v in (float("inf"), float("-inf")):
+                raise ValueError("not finite")
+            bonus = min(1.0, max(0.0, _v))
         except ValueError:
             bonus = None
+            if _CC_BONUS_BAD[0] != _env:
+                _CC_BONUS_BAD[0] = _env
+                logger.warning("CC_NG_TONIC_HE_BONUS is set to %r, which is not a finite number: the Tonic thread's "
+                               "hyperedge bonus is left as it is", _env)
     # [2026-12-07] CC_NG_GROWTH_CAUSE: 0 off; 1 = growth needs one cause at both ends, weakening as before; 2 = BOTH
     # WAYS: background firing changes nothing in either direction (a weakening pair and an absent member lose only on
     # caused firing; disuse is the sleep's work). Josh 2026-11-29: background "does not wire".
@@ -4830,7 +4852,7 @@ def cc_growth_params() -> dict:
     return {"on": mode >= 1,
             "both": mode == 2,
             "he_bonus": bonus,
-            "he_bonus_unset": not raw,   # [2026-12-19] unset is told apart from a bad value (which changes nothing)
+            "he_bonus_unset": _env is None,   # [2026-12-19] unset (the name absent) is told apart from a bad value (which changes nothing)
             "fade": _cc_env_int("CC_NG_HE_FADE", 0, 0, 1) == 1}
 
 
@@ -5037,6 +5059,8 @@ def cc_cause_carries(graph, mark, ids, source) -> list:
 
 
 _CC_PRESENT_FAILED = [0]   # [2026-12-19] failed writes of the present cause since this process started
+_CC_REVISIT_FAILED = [0]   # [2026-12-19] failed queueings of a replay-tag revisit since this process started
+_CC_COUNT_LOCK = threading.Lock()   # [2026-12-19 second review] two deposit threads count here: one short lock for both
 
 
 def cc_cause_stats(graph) -> dict:
@@ -5051,7 +5075,21 @@ def cc_cause_stats(graph) -> dict:
             out["groups_fired"], out["groups_fired_caused"], out["group_currents_noted"] = int(f), int(c), int(n)
         if hasattr(hes, "cause_group_lost"):
             out["group_notes_lost_mark_busy"] = int(hes.cause_group_lost())
-        out["mark_through_groups"] = bool(cc_cause_params().get("groups"))
+        # [2026-12-19 second review] what is IN FORCE: the installed mark's own setting and whether the hyperedge store
+        # holds a mark. What the settings ask for is reported beside it; None = this wheel cannot say.
+        out["mark_through_groups_asked"] = bool(cc_cause_params().get("groups"))
+        # READ ONLY: the mark is taken from where cc_cause_mark keeps it. cc_cause_mark itself is never called here: it
+        # puts settings back on the stores, and a status read runs on its own thread without the mind's lock.
+        _st = getattr(graph, "__dict__", {}).get("_cc_cause_state")
+        _mk = _st[1] if isinstance(_st, (tuple, list)) and len(_st) > 1 else None
+        _tg = getattr(_mk, "through_groups_on", None)
+        out["mark_installed"] = _mk is not None
+        out["mark_through_groups"] = (bool(_tg()) if _tg is not None else None) if _mk is not None else False
+        if hasattr(hes, "cause_mark_on"):
+            out["mark_on_group_store"] = bool(hes.cause_mark_on())
+        if hasattr(hes, "cause_read_lost"):
+            out["group_reads_lost_mark_busy"] = int(hes.cause_read_lost())
+        out["replay_revisit_failed"] = _CC_REVISIT_FAILED[0]
         mon = getattr(graph, "__dict__", {}).get("_surfacing_cause")
         out["present_cause"] = mon if isinstance(mon, int) else None
     except Exception as exc:  # noqa: BLE001 -- a status read must not break the host; said in the answer itself
@@ -5074,7 +5112,8 @@ def cc_surfacing_present(graph, turn_id) -> int:
         return k
     except Exception as exc:  # noqa: BLE001 -- naming the cause must never break a deposit
         # [2026-12-19 review] counted and said (first and every 100th): the queue then reads the PREVIOUS turn's cause
-        _n = _CC_PRESENT_FAILED[0] = _CC_PRESENT_FAILED[0] + 1
+        with _CC_COUNT_LOCK:
+            _n = _CC_PRESENT_FAILED[0] = _CC_PRESENT_FAILED[0] + 1
         if _n == 1 or _n % 100 == 0:
             logger.warning("cc_surfacing_present failed (%r): the surfacing queue keeps the earlier present cause. "
                            "%d such failures so far.", exc, _n)
@@ -5331,8 +5370,13 @@ def _cc_replay_tag_revisit(graph, cid) -> None:
     try:
         if cc_replay_tag_on(graph):
             graph.__dict__.setdefault("_cc_tag_revisits", []).append(str(cid))
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        # [2026-12-19 second review] was silent: counted and said, first and every 100th
+        with _CC_COUNT_LOCK:
+            _n = _CC_REVISIT_FAILED[0] = _CC_REVISIT_FAILED[0] + 1
+        if _n == 1 or _n % 100 == 0:
+            logger.warning("a replay-tag revisit could not be queued (%s): that turn's tag is not raised by this "
+                           "deposit. %d such failures so far.", type(exc).__name__, _n)
 
 
 def _cc_replay_tag_revisit_apply(graph, own_forest) -> int:

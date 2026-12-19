@@ -838,6 +838,35 @@ def test_the_present_cause_for_the_queue_is_the_turns_own_source_number():
     assert O.cc_surfacing_present(g, None) == 0 and "_surfacing_cause" not in g.__dict__
 
 
+def test_a_status_read_never_calls_the_function_that_writes_to_the_stores(monkeypatch):
+    """[2026-12-19] cc_cause_stats runs on a status thread without the mind's lock: it must not call cc_cause_mark."""
+    import types
+    monkeypatch.setattr(org, "cc_cause_mark", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
+    assert "error" not in org.cc_cause_stats(types.SimpleNamespace(hyperedges=None))
+
+
+def test_a_bad_bonus_value_is_not_unset_and_is_said_once(monkeypatch, caplog):
+    """[2026-12-19 second review] unset = the name absent. Empty, blank, malformed, nan and inf are bad values: nothing
+    changes, a saved bonus stays, and the value is said once."""
+    import logging
+    import types
+    monkeypatch.setattr(org, "_CC_BONUS_BAD", [None])
+    for bad in ("", "   ", "abc", "nan", "inf", "-inf"):
+        monkeypatch.setenv("CC_NG_TONIC_HE_BONUS", bad)
+        p = org.cc_growth_params()
+        assert p["he_bonus"] is None and p["he_bonus_unset"] is False, bad
+        g = types.SimpleNamespace(config={"tonic_he_bonus": 0.0}, synapses=None, hyperedges=None)
+        org._cc_growth_sync(g, None)
+        assert g.config["tonic_he_bonus"] == 0.0, bad
+    org.cc_growth_params()
+    org.cc_growth_params()
+    assert caplog.text.count("not a finite number") == 6     # once per bad value, however often it is read
+    monkeypatch.setenv("CC_NG_TONIC_HE_BONUS", "0.02")
+    assert org.cc_growth_params()["he_bonus"] == 0.02
+    monkeypatch.delenv("CC_NG_TONIC_HE_BONUS")
+    assert org.cc_growth_params()["he_bonus_unset"] is True
+
+
 def test_the_cause_counters_can_be_read_for_a_status(monkeypatch):
     """[2026-12-19] cc_cause_stats: read-only, never raises, leaves out what a store does not have."""
     import types
@@ -853,6 +882,26 @@ def test_the_cause_counters_can_be_read_for_a_status(monkeypatch):
     g.__dict__["_surfacing_cause"] = 77
     out = org.cc_cause_stats(g)
     assert out["groups_fired"] == 5 and out["groups_fired_caused"] == 3 and out["group_currents_noted"] == 9
-    assert out["group_notes_lost_mark_busy"] == 2 and out["mark_through_groups"] is True and out["present_cause"] == 77
+    assert out["group_notes_lost_mark_busy"] == 2 and out["present_cause"] == 77
+    # [2026-12-19 second review] what is IN FORCE is reported, not what was asked: no mark installed here
+    assert out["mark_through_groups_asked"] is True and out["mark_installed"] is False and out["mark_through_groups"] is False
+
+    class _M:
+        def through_groups_on(self):
+            return True
+
+    class _H2(_H):
+        def cause_mark_on(self):
+            return True
+
+        def cause_read_lost(self):
+            return 4
+    g2 = types.SimpleNamespace(hyperedges=_H2())
+    g2.__dict__["_cc_cause_state"] = ("key", _M())
+    out = org.cc_cause_stats(g2)
+    assert out["mark_installed"] is True and out["mark_through_groups"] is True and out["mark_on_group_store"] is True
+    assert out["group_reads_lost_mark_busy"] == 4 and out["replay_revisit_failed"] >= 0
+    g2.__dict__["_cc_cause_state"] = ("key", object())     # an older wheel's mark cannot say
+    assert org.cc_cause_stats(g2)["mark_through_groups"] is None
     bare = org.cc_cause_stats(types.SimpleNamespace(hyperedges=object()))
     assert "groups_fired" not in bare and "group_notes_lost_mark_busy" not in bare and "error" not in bare
