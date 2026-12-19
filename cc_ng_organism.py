@@ -3,6 +3,11 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11, review Codex, punch #1296 (3)) -- _cc_growth_sync removes a saved
+#   tonic_he_bonus when CC_NG_TONIC_HE_BONUS is unset: a value written under the switch stayed in the mind's saved config
+#   after the switch was taken away. LAW 5: the environment decides. Logged at WARNING when it removes.
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11, review Codex, punch #1299 (4)) -- cc_surfacing_present's failure
+#   is counted (_CC_PRESENT_FAILED) and logged at WARNING, first and every 100th; it was DEBUG only.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- review fix (Codex, stack landing): a fallback that was silent now logs a WARNING. What/Why/How: see the dated comment at the spot; Josh P370, no silent failures.
 # [2026-12-13 16:45] DudeMan CC -- input lines, review fixes (Codex gpt-6.3-astra 12-13 16:42; findings 2, 3, 4, 7, 9): the
 #   counters say stimulated (not felt) and already_up per line; the stimulus comes before the cause is noted; a
@@ -4825,6 +4830,7 @@ def cc_growth_params() -> dict:
     return {"on": mode >= 1,
             "both": mode == 2,
             "he_bonus": bonus,
+            "he_bonus_unset": not raw,   # [2026-12-19] unset is told apart from a bad value (which changes nothing)
             "fade": _cc_env_int("CC_NG_HE_FADE", 0, 0, 1) == 1}
 
 
@@ -4837,6 +4843,14 @@ def _cc_growth_sync(graph, mark) -> bool:
         if p["he_bonus"] is not None and isinstance(cfg, dict) and cfg.get("tonic_he_bonus") != p["he_bonus"]:
             cfg["tonic_he_bonus"] = p["he_bonus"]
             logger.info("the Tonic thread's hyperedge bonus: %.3f a hyperedge (CC_NG_TONIC_HE_BONUS)", p["he_bonus"])
+        elif p.get("he_bonus_unset") and isinstance(cfg, dict) and "tonic_he_bonus" in cfg:
+            # [2026-12-19 review, #1296 (3)] the switch is UNSET (a bad value changes nothing) and the mind's saved config still
+            # carries an earlier value: the environment is the source of truth (LAW 5), so the key goes and the
+            # engine's own 0.05 applies again. Said once per removal.
+            _old = cfg.pop("tonic_he_bonus", None)
+            logger.warning("the Tonic thread's hyperedge bonus: CC_NG_TONIC_HE_BONUS is not set and "
+                           "the mind's config carried %r from an earlier setting: removed, the engine's default applies",
+                           _old)
         want = bool(p["on"] and mark is not None)
         stores = [getattr(graph, "synapses", None), getattr(graph, "hyperedges", None)]
         have = [s_ for s_ in stores if hasattr(s_, "set_growth_cause") and hasattr(s_, "growth_cause")]
@@ -5022,6 +5036,9 @@ def cc_cause_carries(graph, mark, ids, source) -> list:
     return [int(sv) == want for sv in mark.sources(graph.nodes, ids, int(graph.timestep))]
 
 
+_CC_PRESENT_FAILED = [0]   # [2026-12-19] failed writes of the present cause since this process started
+
+
 def cc_surfacing_present(graph, turn_id) -> int:
     """[2026-12-08] The host deposited this turn: it is the PRESENT cause for the surfacing queue (SurfacingMonitor
     reads graph.__dict__['_surfacing_cause'] when graph.config['surfacing_by_cause'] is on, and puts what this turn
@@ -5036,7 +5053,11 @@ def cc_surfacing_present(graph, turn_id) -> int:
         graph.__dict__["_surfacing_cause"] = k
         return k
     except Exception as exc:  # noqa: BLE001 -- naming the cause must never break a deposit
-        logger.debug("cc_surfacing_present failed (%r)", exc)
+        # [2026-12-19 review] counted and said (first and every 100th): the queue then reads the PREVIOUS turn's cause
+        _n = _CC_PRESENT_FAILED[0] = _CC_PRESENT_FAILED[0] + 1
+        if _n == 1 or _n % 100 == 0:
+            logger.warning("cc_surfacing_present failed (%r): the surfacing queue keeps the earlier present cause. "
+                           "%d such failures so far.", exc, _n)
         return 0
 
 

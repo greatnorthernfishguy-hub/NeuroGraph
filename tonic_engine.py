@@ -37,6 +37,11 @@ Laws observed:
     - All thresholds are bootstrap scaffolding.
 
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11, outside review Codex gpt-6.3-astra, punch #1299 (2)) -- follow links
+#   What: a thread node's leads hold one entry per destination (its strongest link); a failed read of its links is
+#         counted (_follow_read_failed) and logged at WARNING, first and every 100th.
+#   Why:  several links to one node could fill the shortlist before they were merged; the failed read was silent.
+#   How:  a dict per thread node in place of the list; config tonic_follow_links absent = unchanged.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- review fix (Codex, stack landing): a fallback that was silent now logs a WARNING. What/Why/How: see the dated comment at the spot; Josh P370, no silent failures.
 # [2026-10-21] Claude Code (Opus 5.5, laptop; lane tonic-unified) — RD §2: the engine's sweep can run the real step()
 # What: _generate_latent_token_inner: with graph.config['tonic_unified_step'] truthy (read live per tick; absent = off =
@@ -1228,18 +1233,28 @@ class TonicEngine:
             leads: List[List[Tuple[str, float]]] = []
             import heapq
             for nid in features.get("thread_nodes", [])[:3]:
-                row: List[Tuple[str, float]] = []
                 # [review 2026-12-12, Codex] this read runs beside a concurrent step: a link removed under it costs
                 # this thread node its leads for one tick, not the tick; and only the `limit` strongest are kept
                 # (no full sort of a hub's thousands of links).
+                # [review 2026-12-19, Codex] one entry per DESTINATION (its strongest link), so several links to one
+                # node cannot fill the shortlist before they are merged; and a read that fails is counted and said
+                # (first and every 100th), not swallowed.
+                best: Dict[str, float] = {}
                 try:
                     for syn_id in list(self._graph._outgoing.get(nid, ())):
                         syn = self._graph.synapses.get(syn_id)
                         if syn:
-                            row.append((syn.post_node_id, float(syn.weight)))
-                except (RuntimeError, KeyError, AttributeError):
-                    row = []
-                leads.append(heapq.nsmallest(limit, row, key=lambda x: (-x[1], x[0])))
+                            _w = float(syn.weight)
+                            _to = syn.post_node_id
+                            if _w > best.get(_to, float("-inf")):
+                                best[_to] = _w
+                except (RuntimeError, KeyError, AttributeError) as exc:
+                    best = {}
+                    self._follow_read_failed = getattr(self, "_follow_read_failed", 0) + 1
+                    if self._follow_read_failed == 1 or self._follow_read_failed % 100 == 0:
+                        logger.warning("Tonic: a thread node's links could not be read this tick (%s); it leads nowhere "
+                                       "this tick. %d such reads so far.", type(exc).__name__, self._follow_read_failed)
+                leads.append(heapq.nsmallest(limit, best.items(), key=lambda x: (-x[1], x[0])))
 
             def _lead_iter():
                 pos = [0] * len(leads)

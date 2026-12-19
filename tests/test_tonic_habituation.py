@@ -233,3 +233,16 @@ def test_he_bonus_is_read_live_and_a_bad_value_falls_back():
     assert abs(dict(t._read_active_nodes({"hub": 70}))["hub"] - 0.9) < 1e-9
     cfg["tonic_he_bonus"] = "not a number"
     assert abs(dict(t._read_active_nodes({"hub": 70}))["hub"] - 3.7) < 1e-9
+
+
+def test_a_saved_tonic_bonus_goes_when_its_switch_is_unset(monkeypatch):
+    """[2026-12-19] #1296 (3): the environment decides; a value saved under an earlier setting does not outlive it."""
+    import types
+    import cc_ng_organism as org
+    g = types.SimpleNamespace(config={"tonic_he_bonus": 0.0}, synapses=None, hyperedges=None)
+    monkeypatch.delenv("CC_NG_TONIC_HE_BONUS", raising=False)
+    org._cc_growth_sync(g, None)
+    assert "tonic_he_bonus" not in g.config
+    monkeypatch.setenv("CC_NG_TONIC_HE_BONUS", "0")
+    org._cc_growth_sync(g, None)
+    assert g.config["tonic_he_bonus"] == 0.0
