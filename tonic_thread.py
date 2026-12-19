@@ -26,6 +26,42 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
+# [2026-12-13 14:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- narrowed read: failures and gates made visible
+# What: (1) a failed lookup of the setting logs ERROR and is counted (_read_own_config_errors) instead of switching the
+#       read off unseen; (2) a missing observer logs ERROR on its first occurrence; (3) the observer's answer must be
+#       one flag per node, else it is an error (zip would have dropped the rest); (4) counters marked / members_only /
+#       calls_no_mark split "carried the thread's cause" from "kept only for being in the thread"; (5) the
+#       recent-spike reseed, which reads the whole mind unnarrowed, is counted (reseed); (6) status carries read_own.
+# Why:  review by Codex gpt-6.3-astra 12-13 (REJECT): findings 1 (counters), 2, 4, 5. Josh P370: no silent failures.
+#       Findings 1 (prerequisite check), 3 (one consistent snapshot) and 7 (cost) are NOT addressed here.
+# How:  no change with the setting absent. The piece stays off live and is not to go on alone (draft s3.10).
+# [2026-12-13] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the Ouroboros can read only what the thread itself stirred
+# What: _read_active_nodes: with graph.config['tonic_read_own'] truthy (read live; absent = off, the read as it always
+#       was) AND the host's observer graph.__dict__['_evoked_carries'] present, the scored nodes are narrowed to those
+#       carrying the thread's own cause ("tonic") plus the thread's current members, before the top few are kept. An
+#       empty narrowing falls back to the whole read (the thread picks up from whatever is active) and is counted.
+#       Counters on self._read_own_stats (calls, scored, own, fallback, errors).
+# Why:  Josh 2026-12-13: the head turn every tick is "next to useless"; the Ouroboros "might need a touch of rework,
+#       allowing it to work with the full input of the mind". Measured 12-13: 85.7 % of a tick's thread had no tie to
+#       the previous tick's (chance 93.5 %): the read scores every node of the mind and lands on background firing.
+#       Draft docs/superpowers/specs/2026-12-13-quiet-mind-and-taking-in-redesign-draft.md s3.4 (test T1).
+# How:  Charter I11: the key is absent for Syl and every other host. A failing observer is logged as an ERROR once and
+#       counted; the read then proceeds unnarrowed.
+# [2026-12-07] DudeMan CC (SQ11, growth follows cause) -- tonic_unified_drive(source=None): who is driving
+# What: with a source given, graph.__dict__["_evoked_source"] holds it while the "_evoked_seed" observer is called
+#       (under the drive's hold of the step lock) and is put back after. The thread's own two drives pass "tonic".
+#       No observer, or no source: nothing changes.
+# Why:  growth must ask for the SAME cause at both ends (Josh 2026-12-07), so a cause has to say which it is.
+#       Design: docs superpowers/specs/2026-12-07-growth-follows-cause-design.md s8.
+# [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- #1272: the thread's read takes its hyperedge bonus from config
+# What: _read_active_nodes adds graph.config['tonic_he_bonus'] per hyperedge a node belongs to (read live; absent =
+#       0.05, exactly as before). The CC organism sets it from CC_NG_TONIC_HE_BONUS; 0 = membership adds nothing.
+# Why:  the bonus is a raw, uncapped count: a node in 70 hyperedges got +3.5 against about 1.4 for every other term
+#       together, and fatigue (#89) could not move the thread off the 160 nodes in 30 to 74 hyperedges (measured
+#       2026-12-07: 50 nodes took 86.5 % of 8,700 picks in ALLON1_1206). The thread drove them every tick and their
+#       hyperedges fired and took in whatever was active (#1271). Josh 2026-12-07 on dropping the count: "I suppose";
+#       2026-07-13 principle: "Compete, don't sum." Design: docs superpowers/specs/2026-12-07-growth-follows-cause-design.md s9.
+# How:  one config read per call; key absent = byte-identical scores. Tests: tests/test_tonic_habituation.py.
 # [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the Tonic gives way to a sleep replay
 # What: tonic_unified_drive returns an empty result (no stimulation, no step) while another thread's replay holds the
 #       floor (graph.__dict__["_cc_replay_floor"], set and renewed by cc_ng_organism.cc_sleep_replay). Absent = unchanged.
@@ -182,6 +218,13 @@ _UNIFIED_LOCK_YIELD_KEY = "tonic_unified_lock_yield_ms"   # [2026-10-22] #1160 p
 _UNIFIED_LOCK_YIELD_MS_DEFAULT = 1.0
 
 
+_HE_BONUS_KEY = "tonic_he_bonus"       # [2026-12-07] #1272
+_HE_BONUS_DEFAULT = 0.05
+_READ_OWN_KEY = "tonic_read_own"     # [2026-12-13] the Ouroboros reads only what the thread itself stirred
+_READ_OWN_STATS0 = {"calls": 0, "scored": 0, "own": 0, "marked": 0, "members_only": 0, "calls_no_mark": 0,
+                    "fallback": 0, "reseed": 0, "no_observer": 0, "errors": 0}
+
+
 def tonic_unified_on(graph: Any) -> bool:
     """True when graph.config['tonic_unified_step'] is truthy (read live; absent / no config = False)."""
     cfg = getattr(graph, "config", None)
@@ -206,7 +249,7 @@ def new_unified_stats() -> Dict[str, Any]:
 
 
 def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], steps: int,
-                        stats: Optional[Dict[str, Any]] = None):
+                        stats: Optional[Dict[str, Any]] = None, source: Optional[str] = None):
     """[2026-10-21] RD §2: one Tonic sweep as REAL physics — stimulate the seeds, then graph.step() `steps` times.
 
     The prime is graph.stimulate(nid, current) (voltage += current x intrinsic_excitability, the same prime the write
@@ -267,10 +310,23 @@ def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], 
                     # nodes this drive stimulates and by how much, at the step it does. Absent = nothing called (every other host).
                     _seed = graph.__dict__.get("_evoked_seed")
                     if _seed is not None:
+                        # [2026-12-07] `source` names who is driving (the thread passes "tonic"); it is left on the
+                        # graph as "_evoked_source" for the length of the observer's call, under this hold of the
+                        # step lock, so the observer can tell one cause from another. None = nothing is set.
+                        _had = "_evoked_source" in graph.__dict__
+                        _prev = graph.__dict__.get("_evoked_source")
+                        if source is not None:
+                            graph.__dict__["_evoked_source"] = source
                         try:
                             _seed(list(node_ids), list(currents))
                         except Exception:  # noqa: BLE001 -- an observer never breaks the drive
                             logger.debug("tonic_unified_drive: the _evoked_seed observer raised", exc_info=True)
+                        finally:
+                            if source is not None:
+                                if _had:
+                                    graph.__dict__["_evoked_source"] = _prev
+                                else:
+                                    graph.__dict__.pop("_evoked_source", None)
                     for nid, cur in zip(node_ids, currents):
                         try:
                             graph.stimulate(nid, cur)
@@ -557,6 +613,9 @@ class TonicThread:
             # But we don't let the thread go completely empty.
             # Seed with the most recently spiked nodes if any exist.
             active_nodes = self._read_recent_spikes()
+            _st = self.__dict__.get("_read_own_stats")   # [2026-12-13 review] this reseed reads the whole mind,
+            if _st is not None and active_nodes:          # unnarrowed: counted so a run can see how often
+                _st["reseed"] = _st.get("reseed", 0) + 1
 
         if not active_nodes:
             return {
@@ -581,7 +640,7 @@ class TonicThread:
         # PROPAGATE: write-mode — exploration shapes topology
         if tonic_unified_on(self._graph):   # [2026-10-21] RD §2: the real step() (switch off = the sweep below)
             result = tonic_unified_drive(self._graph, inject_ids, inject_currents,
-                                         self._config.propagation_steps, self._unified_stats)
+                                         self._config.propagation_steps, self._unified_stats, source="tonic")
         else:
             result = self._graph.prime_and_propagate(
                 node_ids=inject_ids,
@@ -645,7 +704,7 @@ class TonicThread:
             return
         try:
             if tonic_unified_on(self._graph):   # [2026-10-21] RD §2: the whisper, then one real step()
-                tonic_unified_drive(self._graph, ids, currents, 1, self._unified_stats)
+                tonic_unified_drive(self._graph, ids, currents, 1, self._unified_stats, source="tonic")
             else:
                 self._graph.prime_and_propagate(
                     node_ids=ids, currents=currents,
@@ -681,6 +740,15 @@ class TonicThread:
         This is what CES surfacing would see — the graph's own salience.
         """
         scored: List[Tuple[str, float]] = []
+        # [2026-12-07] #1272: what one hyperedge membership adds to a node's score (graph.config['tonic_he_bonus'],
+        # read live; absent = 0.05, the value this read has always used). 0 = membership adds nothing.
+        _he_bonus = _HE_BONUS_DEFAULT
+        try:
+            _cfg = getattr(self._graph, "config", None)
+            if _cfg is not None:
+                _he_bonus = float(_cfg.get(_HE_BONUS_KEY, _HE_BONUS_DEFAULT))
+        except Exception:
+            _he_bonus = _HE_BONUS_DEFAULT
 
         # [2026-10-06] P2a: (nid, voltage, resting_potential, last_spike_time) per node, in node order —
         # one native column copy when the store has it, else read from each node (the original reads).
@@ -695,7 +763,8 @@ class TonicThread:
                 activity += recency * 0.3
 
             # Hyperedge membership bonus — O(1) via pre-built index (#347)
-            activity += he_index.get(nid, 0) * 0.05
+            if _he_bonus:
+                activity += he_index.get(nid, 0) * _he_bonus
 
             # Exploration bias — add noise to prevent attractor collapse
             if self._config.exploration_bias > 0:
@@ -714,6 +783,47 @@ class TonicThread:
             if activity > self._config.activity_floor:
                 fatigued = activity - self._focus_fatigue.get(nid, 0.0)
                 scored.append((nid, fatigued))
+
+        # [2026-12-13] read only what the thread itself stirred (config tonic_read_own; absent = off)
+        try:
+            _own_on = bool((getattr(self._graph, "config", None) or {}).get(_READ_OWN_KEY, False))
+        except Exception as exc:  # noqa: BLE001 -- review 12-13: a failed lookup must not switch the read off unseen
+            _own_on = False
+            _n = self.__dict__.get("_read_own_config_errors", 0) + 1
+            self.__dict__["_read_own_config_errors"] = _n
+            if _n == 1:
+                logger.error("tonic_read_own: reading the setting failed (%r); read not narrowed", exc)
+        if _own_on:
+            _carries = getattr(self._graph, "__dict__", {}).get("_evoked_carries")
+            st = self.__dict__.setdefault("_read_own_stats", dict(_READ_OWN_STATS0))
+            st["calls"] += 1
+            st["scored"] += len(scored)
+            if _carries is None:
+                st["no_observer"] += 1
+                if st["no_observer"] == 1:
+                    logger.error("tonic_read_own: on, but the host gave no _evoked_carries observer; read not narrowed")
+            elif scored:
+                try:
+                    flags = list(_carries([nid for nid, _ in scored], "tonic"))
+                    if len(flags) != len(scored):
+                        raise ValueError("observer answered %d flags for %d nodes" % (len(flags), len(scored)))
+                    mine = {item.node_id for item in self._thread}
+                    kept = [sc for sc, f in zip(scored, flags) if f or sc[0] in mine]
+                    n_marked = sum(1 for f in flags if f)
+                except Exception as exc:  # noqa: BLE001 -- the read goes on unnarrowed, loudly
+                    st["errors"] += 1
+                    if st["errors"] == 1:
+                        logger.error("tonic_read_own: the _evoked_carries observer failed (%r); read not narrowed", exc)
+                    kept = None
+                if kept:
+                    st["own"] += len(kept)
+                    st["marked"] += n_marked            # carried the thread's cause
+                    st["members_only"] += len(kept) - n_marked   # kept only for being in the thread already
+                    if n_marked == 0:
+                        st["calls_no_mark"] += 1        # a read held up by members alone: the cause marks did nothing
+                    scored = kept
+                elif kept is not None:
+                    st["fallback"] += 1
 
         scored.sort(key=lambda x: -x[1])
         return scored[:self._config.read_top_k]
@@ -931,6 +1041,9 @@ class TonicThread:
         }
         if tonic_unified_on(self._graph):   # [2026-10-21] present only while the switch is on
             out["unified"] = dict(self._unified_stats)
+        if "_read_own_stats" in self.__dict__ or "_read_own_config_errors" in self.__dict__:   # [2026-12-13 review]
+            out["read_own"] = dict(self.__dict__.get("_read_own_stats") or {},
+                                   config_errors=self.__dict__.get("_read_own_config_errors", 0))
         return out
 
     # -----------------------------------------------------------------

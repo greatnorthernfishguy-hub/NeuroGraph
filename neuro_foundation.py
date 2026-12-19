@@ -1,3 +1,23 @@
+# [2026-12-12] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-12-12 "You can begin it")
+#   What: _sprout_from_tally: with config `sprout_keep_source` set (a cause source number; absent = unchanged) and the
+#     native feed reporting each crossing's cause (ng_tract cofire_tally_last_sources), the Tonic cycle's damper
+#     `keep` is drawn only for a pair whose two ends shared THAT source; a pair of any other cause is kept whole
+#     (counter damped_spared). Each call also leaves {(pre, post): source} of the links it made in
+#     `_sprout_made_sources` (read-only for a recorder) and counts sprouted_src_keep / sprouted_src_other.
+#   Why: since 2026-10-21 the Tonic's drive runs the whole mind's real step(), so "a step the Tonic ran" stopped
+#     meaning "the Tonic's own thinking": the RD s5 (B) damper (Syl, 2026-06-10: the Tonic's autonomous steps wire at
+#     half) was halving every pair that reached the bar in such a step, a turn's and a replay's included.
+#   How: the sources are read once after the native feed; a source of -1 (growth follows cause off) or an ng_tract
+#     without the read leaves the damper on every pair, as before.
+# [2026-12-12] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-12-12 "Yes, write up the two corrections",
+#   and on the laptop line "This isn't Syl")
+#   What: _sprout_tally_sleep_retract: with config sprout_tally_sleep_keep set (0 < keep < 1) the sleep settles the
+#     sprouting tally through native cofire_tally_scale (scores x keep, drop under the floor) instead of emptying it;
+#     counter kept_in_sleep. Native only: the key set without the native function raises. Key absent = unchanged.
+#   Why: design docs superpowers/specs/2026-12-12-two-corrections-to-the-pending-pair-count.md. The 10-06 sleep design
+#     s7 said sleep scales or drops the weak; the build emptied everything, so a pair one meeting short of the bar
+#     was lost like a pair seen once (3 to 6 new links a night in three all-on runs).
+#   How: one branch at the top of the function; the rule itself is in ng-tract-rs store.rs (CofireTally::scale).
 # [2026-11-26] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1131; Josh 2026-11-26 "You have my proceed.")
 #   What: prime_and_propagate(evoked=False) and _native_recall(evoked=False). With evoked=True on a read-mode sweep the
 #     native call is ng_tract.recall_sweep(evoked=True): only nodes the cue drove above their own stimulus-free
@@ -8688,6 +8708,8 @@ class Graph:
         st = self._sprout_tally_stats_dict()
         fired_set = set(fired_ids)
         now = self.timestep
+        _src_of: Dict[Tuple[str, str], int] = {}   # [2026-12-12] (pre, post) -> cause source (native tally only)
+        self.__dict__.pop("_sprout_made_sources", None)   # [review 2026-12-12] never a previous call's (early returns)
         _nf = getattr(self._pb, "sprout_tally_feed", None)
         if (self.config.get("native_sprout_feed_enabled", False) and _nf is not None
                 and _cofire_tally_native(self.synapses) is not None):
@@ -8708,11 +8730,43 @@ class Graph:
             recent.sort(key=lambda x: x[0])    # most recent first; stable within a step (dict order)
             st["calls"] += 1
             crossings = self._sprout_tally_feed(list(fired_ids), [nid for _, nid in recent], prm)
+        # [2026-12-12] the cause each crossing's two ends shared (same order), when the native tally made this call
+        # (either path above ends in the store's source-aware feed) and the installed ng_tract can say.
+        # [review 2026-12-12, Codex] read after BOTH paths: the candidate-list path was left out at first.
+        _ls = getattr(self.synapses, "cofire_tally_last_sources", None)
+        if _ls is not None and crossings and _cofire_tally_native(self.synapses) is not None:
+            _srcs = list(_ls())
+            if len(_srcs) == len(crossings):
+                for _pm, _s in zip(crossings, _srcs):
+                    _src_of.setdefault(_pm, int(_s))
         made = self._sprout_tally_rails(crossings, st)
         if keep is not None and keep < 1.0 and made:   # [2026-10-21] RD §5 (B): each accepted sprout kept w.p. keep
-            _kept = [pm for pm in made if random.random() < keep]
+            # [2026-12-12] with sprout_keep_source set and the pair's cause known (>= 0), the draw is made only for a
+            # pair of that source; any other cause is kept whole. Unknown cause (-1 / no read): drawn, as before.
+            _ks = self.config.get("sprout_keep_source")
+            if _ks is None:
+                _kept = [pm for pm in made if random.random() < keep]
+            else:
+                _ks = int(_ks)
+                _kept = []
+                for pm in made:
+                    _s = _src_of.get(pm, -1)
+                    if _s >= 0 and _s != _ks:
+                        st["damped_spared"] = st.get("damped_spared", 0) + 1
+                        _kept.append(pm)
+                    elif random.random() < keep:
+                        _kept.append(pm)
             st["damped_dropped"] = st.get("damped_dropped", 0) + (len(made) - len(_kept))
             made = _kept
+        if _src_of:   # [2026-12-12] whose cause the links of this call carry (a recorder's read; counters)
+            _ks2 = self.config.get("sprout_keep_source")
+            self.__dict__["_sprout_made_sources"] = {pm: _src_of.get(pm, -1) for pm in made}
+            if _ks2 is not None:
+                for pm in made:
+                    _s2 = _src_of.get(pm, -1)   # [review 2026-12-12] an unknown cause is counted as unknown
+                    _k = ("sprouted_src_unknown" if _s2 < 0 else
+                          "sprouted_src_keep" if _s2 == int(_ks2) else "sprouted_src_other")
+                    st[_k] = st.get(_k, 0) + 1
         for pre, post in made:
             self.create_synapse(pre, post, weight=initial_w, delay=self._sprout_delay(pre, post))
         count = len(made)
@@ -8837,7 +8891,33 @@ class Graph:
         """#1050 (spec §2 step 6, §7): at a sleep, unconsolidated filopodia retract -- the whole tally is emptied
         (a pair must reach theta within one wake). The Python fallback's table is REBOUND, not cleared in place, so a
         sleep_observe shadow (which shares the attribute) never empties the live tally. Returns the slots dropped.
-        Caller holds _step_lock; only called with sprout_tally_enabled on."""
+        Caller holds _step_lock; only called with sprout_tally_enabled on.
+
+        [2026-12-12] With config sprout_tally_sleep_keep set (0 < keep < 1; absent = everything above, unchanged):
+        the sleep SETTLES the tally instead of emptying it -- native cofire_tally_scale multiplies every held score
+        by keep and drops what falls under the floor or names a removed node (design 2026-12-12-two-corrections-to-the-pending-pair-count;
+        the 10-06 sleep design s7: "multiplies all scores by a factor or drops sub-eps slots"). Native only: with the
+        key set and no native cofire_tally_scale this RAISES (no Python copy of the rule, and never a silent
+        emptying). Returns the slots dropped; the slots kept are counted in kept_in_sleep."""
+        keep = self.config.get("sprout_tally_sleep_keep")
+        if keep is not None:
+            if isinstance(keep, bool) or not isinstance(keep, (int, float)) or not (0.0 < float(keep) < 1.0):
+                raise ValueError("sprout tally: config sprout_tally_sleep_keep must be in (0, 1) (got %r)" % (keep,))
+            _scale = getattr(self.synapses, "cofire_tally_scale", None)
+            if _scale is None or _cofire_tally_native(self.synapses) is None:
+                raise RuntimeError("sprout tally: sprout_tally_sleep_keep is set but the installed ng_tract has no "
+                                   "cofire_tally_scale (native only; unset the key or install the wheel)")
+            prm = self._sprout_tally_params()
+            # self.nodes: a slot whose owner or partner was removed (this sleep collects orphans first) is dropped too
+            kept, n = _scale(int(self.timestep), float(keep), prm["lam"], prm["floor"], self.nodes)
+            st = self.__dict__.get("_sprout_tally_stats")   # as below: never created here (an observe shadow shares it)
+            if st is not None:
+                st["retracted_in_sleep"] += int(n)
+                if kept:
+                    st["kept_in_sleep"] = st.get("kept_in_sleep", 0) + int(kept)
+            logger.log(self._sleep_log_level(), "sprout tally: sleep kept %d held slots at %.3f, dropped %d",
+                       int(kept), float(keep), int(n))
+            return int(n)
         _native = getattr(self.synapses, "cofire_tally_clear", None)
         if _native is not None and _cofire_tally_native(self.synapses) is not None:
             n = int(_native())

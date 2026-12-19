@@ -10,6 +10,10 @@ Covers:
 - Integration: CES wired into NeuroGraphMemory
 
 # ---- Changelog ----
+# [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; #1264) -- MockHyperedge carries the real field names
+#   (member_nodes, activation_threshold); two tests use the engine's own Hyperedge class: completion on a real
+#   hyperedge, and every chunk of a text processed. Why: the mock had the parser's wrong names, so the test passed
+#   while every real hyperedge raised. All three fail against the unrepaired stream_parser.py.
 # [2026-11-18] DudeMan CC (#761 / #1237) -- test_decay_removes_weak_items follows the once-per-timestep decay guard
 #   (surfacing.py 2026-04-07): it pins that repeated calls in one timestep do not decay again, then advances the clock.
 # [2026-10-01] Claude Sonnet 5.5 (Z12 lane surfacing-whole-812, dispatch #12618) — #812 turn 1
@@ -88,9 +92,9 @@ class MockNode:
 class MockHyperedge:
     """Minimal Hyperedge mock for tests."""
     hyperedge_id: str = "he1"
-    member_node_ids: list = field(default_factory=list)
+    member_nodes: list = field(default_factory=list)
     member_weights: dict = field(default_factory=dict)
-    threshold: float = 0.5
+    activation_threshold: float = 0.5
     is_archived: bool = False
     refractory_remaining: int = 0
     pattern_completion_strength: float = 0.3
@@ -461,9 +465,9 @@ class TestStreamParserCompletions:
             # Set up a hyperedge with members that are active
             he = MockHyperedge(
                 hyperedge_id="he1",
-                member_node_ids=["node_0", "node_1", "node_2"],
+                member_nodes=["node_0", "node_1", "node_2"],
                 member_weights={"node_0": 1.0, "node_1": 1.0, "node_2": 1.0},
-                threshold=0.5,
+                activation_threshold=0.5,
             )
             graph.hyperedges["he1"] = he
 
@@ -476,6 +480,48 @@ class TestStreamParserCompletions:
             assert parser._completions_triggered == 1
             # Inactive member should have been pre-charged
             assert graph.nodes["node_2"].voltage > 0
+        finally:
+            parser.stop()
+
+    def test_trigger_completions_on_a_real_hyperedge(self, graph, vector_db, ces_config):
+        """#1264: the mock above once carried the parser's own wrong field names, so the
+        test passed while every real hyperedge raised. This one uses the engine's class."""
+        from neuro_foundation import Hyperedge
+        from stream_parser import StreamParser
+
+        parser = StreamParser(graph, vector_db, ces_config)
+        try:
+            graph.hyperedges["he_real"] = Hyperedge(
+                hyperedge_id="he_real",
+                member_nodes={"node_0", "node_1", "node_2"},
+                member_weights={"node_0": 1.0, "node_1": 1.0, "node_2": 1.0},
+                activation_threshold=0.5,
+            )
+            graph.nodes["node_0"].voltage = 1.0
+            graph.nodes["node_1"].voltage = 1.0
+            graph.nodes["node_2"].voltage = 0.0
+            parser._trigger_completions()
+            assert parser._completions_triggered == 1
+            assert graph.nodes["node_2"].voltage > 0
+        finally:
+            parser.stop()
+
+    def test_every_chunk_of_a_text_is_processed(self, graph, vector_db, ces_config):
+        """#1264: with a live hyperedge present, a text of several chunks is processed whole."""
+        import numpy as np
+        from neuro_foundation import Hyperedge
+        from stream_parser import StreamParser
+
+        vec = np.ones(768, dtype=np.float32)
+        parser = StreamParser(graph, vector_db, ces_config, fallback_embedder=lambda _t: vec)
+        try:
+            graph.hyperedges["he_real"] = Hyperedge(
+                hyperedge_id="he_real", member_nodes={"node_0", "node_1"},
+                member_weights={"node_0": 1.0, "node_1": 1.0}, activation_threshold=0.5)
+            parser._find_similar = lambda _e: [("node_1", 0.9)]
+            text = " ".join(f"w{i}" for i in range(ces_config.streaming.chunk_size * 3))
+            parser._process_text(text)
+            assert parser._chunks_processed == len(parser._chunk_text(text)) >= 3
         finally:
             parser.stop()
 
@@ -732,7 +778,7 @@ class TestSurfacingScoring:
         score_without = monitor._score_node("node_1", graph.nodes["node_1"])
 
         # Add node_1 to a hyperedge
-        he = MockHyperedge(member_node_ids=["node_1"])
+        he = MockHyperedge(member_nodes=["node_1"])
         graph.hyperedges["he1"] = he
 
         score_with = monitor._score_node("node_1", graph.nodes["node_1"])

@@ -144,6 +144,29 @@ Usage::
 #   Why:  Surfaces knowledge the SNN considers relevant based on
 #         activation dynamics — not explicit search, but associative
 #         "remembering".
+# [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the evoked mark as the queue's admission
+# What: _native_surfaced passes mark= (the graph's cause mark, graph.__dict__["_cc_cause_state"]) to
+#       ng_tract.surfacing_scan when graph.config['surfacing_mark_admit'] is on. Absent / off / no mark: the call
+#       exactly as before. The Rust half (surfacing.rs mark / mark_min_depth, 2026-12-02) was built and never called.
+# Why:  12-02 measurement (11-20 design s34): with the mark the queue's top ten went from 0 related to all related.
+#       Josh 2026-12-06: runs with all the ready pieces ON; the queue is what Pith reads.
+# How:  rides the keyword path of the rise term (same TypeError fallback for an older wheel).
+# [2026-11-29] DudeMan CC (Claude Fable 5.2, laptop; SQ11 P3, punch #1250) -- the rise term's switch
+# What: _native_surfaced passes w_r / r0 to ng_tract.surfacing_scan when graph.config['surfacing_rise_weight'] > 0
+#       (half point graph.config['surfacing_rise_r0'], default 0.02). Absent / 0: the call exactly as before. A wheel
+#       without the term: one ERROR line, ranked as before.
+# Why:  the queue's three terms tie (three score values), so nodes an arriving text stirred never reach the top ten;
+#       ranked by rise over their own running rate they do (design 2026-11-20 s19-s21, 2026-11-29 draft P3).
+# How:  keywords to the Rust scan; nothing else changes.
+# [2026-12-08] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the queue is read by cause; one idea takes one place
+# What: _native_surfaced passes source= (graph.config['surfacing_by_cause'], with the mark in force and a present
+#       cause on the graph: graph.__dict__['_surfacing_cause'], the number the host's deposit left) and one_place=
+#       (graph.config['surfacing_one_place']) to ng_tract.surfacing_scan. get_surfaced orders its merged reading the
+#       same way: with either key in force the fired reading keeps the scan's order and the warm reading follows it
+#       (the present cause's items first; a turn already shown is not shown again). Keys absent / off: every call exactly as before. A wheel without them: one ERROR line, as before.
+# Why:  GROWTH1_1207: admitted by the cue's own cause the queue held 55 related of 59; by the shared mark 5 of 140.
+#       Josh 2026-12-08: "yes" to both. Design: docs superpowers/specs/2026-12-08-queue-reads-by-cause-design.md.
+# How:  two keywords to the Rust scan, which does the ordering; get_surfaced / format_context keep their signatures.
 # -------------------
 """
 
@@ -367,6 +390,13 @@ class SurfacingMonitor:
             out["samples_in_cycle"] = int(samples())
         return out
 
+    @staticmethod
+    def _turn_of(node_id: str) -> str:
+        """[2026-12-08] The turn a node id belongs to (the id up to "::tree::" / "::window::"), else the id itself;
+        the same rule as ng_tract surfacing.rs thing_of."""
+        cuts = [i for i in (node_id.find("::tree::"), node_id.find("::window::")) if i >= 0]
+        return node_id[:min(cuts)] if cuts else node_id
+
     def _selftune_surfaced(self, max_items: int) -> Optional[List[Dict[str, Any]]]:
         """[2026-11-24] The self-tuning queue's active items, warmest first. None = the key is off, the queue is
         not running, or the node store has no such queue: the caller uses the other paths. Read-only."""
@@ -500,11 +530,97 @@ class SurfacingMonitor:
         if tuned is not None:
             w_v, w_e, w_h, exc_cap, he_cap = tuned["values"]
             caps = (float(exc_cap), float(he_cap))
+        # [2026-11-29] SQ11 P3: graph.config['surfacing_rise_weight'] > 0 adds the rise term (how unusual this
+        # firing is for the node, from its own running rate; ng_tract surfacing.rs). 0 / absent = the call as before.
+        rise: Dict[str, float] = {}
+        try:
+            _w_r = float(graph_config.get("surfacing_rise_weight") or 0.0)
+        except (TypeError, ValueError):
+            _w_r = 0.0
+        if _w_r > 0.0:
+            try:
+                _r0 = float(graph_config.get("surfacing_rise_r0") or 0.02)
+            except (TypeError, ValueError):
+                _r0 = 0.02
+            rise = {"w_r": _w_r, "r0": _r0 if _r0 > 0.0 else 0.02}
+            if not caps:
+                caps = (2.0, 10.0)   # the formula's own caps, so the keywords follow them
+        # [2026-12-06] SQ11: graph.config['surfacing_mark_admit'] hands the scan the graph's cause mark, so a firing
+        # enters the queue only when it traces to a cause (an experience, a concept it reactivated, the Tonic's own
+        # thread) within the mark's depth; what the cause stimulated itself (depth 0) stays out. Off / no mark on the
+        # graph = the call as before.
+        mark_kw: Dict[str, Any] = {}
+        # [2026-12-06 review, Grok 4.7] the mark is checked for itself (its type, and that this wheel's scan takes it)
+        # and is never dropped by the rise term's fallback below; every way it can be missing is said once, by name.
+        self._mark_in_force = None
+        if graph_config.get("surfacing_mark_admit"):
+            _st = getattr(self._graph, "__dict__", {}).get("_cc_cause_state")
+            _mk = _st[1] if isinstance(_st, tuple) and len(_st) == 2 else None
+            _mcls = getattr(ng_tract, "EvokedMark", None)
+            _why = None
+            if _mk is None:
+                _why = "the graph carries no cause mark (CC_NG_HOMEO_CAUSE off?)"
+            elif _mcls is None or not isinstance(_mk, _mcls):
+                _why = "what the graph carries is not an ng_tract.EvokedMark"
+            elif "mark" not in (getattr(scan, "__text_signature__", None) or ""):
+                _why = "the installed ng_tract's surfacing_scan does not take a mark"
+            if _why is None:
+                mark_kw = {"mark": _mk}
+                self._mark_in_force = _mk
+                if not caps:
+                    caps = (2.0, 10.0)
+            elif not getattr(self, "_mark_warned", False):
+                self._mark_warned = True
+                logger.error("surfacing_mark_admit is on but %s: the queue admits every firing as before", _why)
+        # [2026-12-08] SQ11: read by cause (the present cause's firings first, the rest after) and one place per idea.
+        # Both are the scan's own work; here only the two keywords. Off / absent = the call as before.
+        shape_kw: Dict[str, Any] = {}
+        self._cause_in_force = None
+        self._one_place_in_force = False
+        _want_cause = bool(graph_config.get("surfacing_by_cause"))
+        _want_one = bool(graph_config.get("surfacing_one_place"))
+        if _want_cause or _want_one:
+            if "one_place" not in (getattr(scan, "__text_signature__", None) or ""):
+                if not getattr(self, "_shape_warned", False):
+                    self._shape_warned = True
+                    logger.error("surfacing_by_cause / surfacing_one_place is on but the installed ng_tract's "
+                                 "surfacing_scan takes neither: the queue is ordered as before")
+            else:
+                _src = getattr(self._graph, "__dict__", {}).get("_surfacing_cause")
+                if _want_cause and mark_kw and isinstance(_src, int) and not isinstance(_src, bool):
+                    shape_kw["source"] = _src
+                    self._cause_in_force = _src
+                elif _want_cause and not mark_kw and not getattr(self, "_cause_warned", False):
+                    self._cause_warned = True
+                    logger.error("surfacing_by_cause is on but no cause mark is in force (surfacing_mark_admit off?): "
+                                 "the queue is not read by cause")
+                if _want_one:
+                    shape_kw["one_place"] = True
+                    self._one_place_in_force = True
+                    # [2026-12-08 review, Grok 4.7] without a mark a turn is still one entry, but nothing says which
+                    # node an entry came through, so nothing shares out: said once
+                    if not mark_kw and not getattr(self, "_one_warned", False):
+                        self._one_warned = True
+                        logger.error("surfacing_one_place is on but no cause mark is in force (surfacing_mark_admit "
+                                     "off?): a turn takes one place, turns through one concept do not share out")
+                    if not caps:
+                        caps = (2.0, 10.0)
         results: List[Dict[str, Any]] = []
         while True:
-            rows, skipped = scan(nodes, he_arg, int(getattr(self._graph, 'timestep', 0)), float(decay_rate),
-                                 float(min_confidence), w_v, w_e, w_h,
-                                 top_n, float(self._cfg.min_confidence), *caps)
+            try:
+                rows, skipped = scan(nodes, he_arg, int(getattr(self._graph, 'timestep', 0)), float(decay_rate),
+                                     float(min_confidence), w_v, w_e, w_h,
+                                     top_n, float(self._cfg.min_confidence), *caps, **rise, **mark_kw, **shape_kw)
+            except TypeError:
+                if not rise:
+                    raise
+                # a wheel without the rise term: say so once, and rank as before
+                if not getattr(self, "_rise_warned", False):
+                    self._rise_warned = True
+                    logger.error("surfacing_rise_weight is set but the installed ng_tract has no rise term: "
+                                 "the queue is ranked without it")
+                rise = {}
+                continue
             self._native_scan_skipped = int(skipped)
             results = []
             for node_id, score, _age in rows:
@@ -561,6 +677,17 @@ class SurfacingMonitor:
                 logger.error("the self-tuning surfacing queue could not be read (%s): the existing paths are used",
                              type(exc).__name__)
         native = self._native_surfaced(max_items)   # [2026-11-23] key off / not native -> None -> the queue below
+        # [2026-12-06 review, Grok 4.7] with the mark as the queue's admission, the self-tuned reading (what is warm
+        # and has not fired) keeps only nodes the mark holds at depth 1 or more: it never saw the mark, and an empty
+        # evoked reading must not be filled with unmarked nodes.
+        _mk = getattr(self, "_mark_in_force", None)
+        if tuned is not None and native is not None and _mk is not None and tuned:
+            try:
+                _d = _mk.depths(self._graph.nodes, [t["node_id"] for t in tuned], int(getattr(self._graph, "timestep", 0)))
+                tuned = [t for t, d in zip(tuned, _d) if int(d) >= 1]
+            except Exception as exc:  # noqa: BLE001 -- the mark is busy or the read failed: show nothing unmarked
+                logger.debug("surfacing: the mark could not be asked about the tuned reading (%s)", type(exc).__name__)
+                tuned = []
         if tuned is not None:
             # [2026-11-24] two readings of what is on the mind, shown side by side (CES: sources are concatenated,
             # not either/or): what fired lately, ranked by the self-tuned weights, and what is warm and has not
@@ -569,6 +696,36 @@ class SurfacingMonitor:
                 return tuned
             merged: List[Dict[str, Any]] = []
             seen: set = set()
+            _one = bool(getattr(self, "_one_place_in_force", False))
+            _cause = getattr(self, "_cause_in_force", None)
+            if _one or _cause is not None:
+                # [2026-12-08] read by cause / one place per idea: the fired reading keeps the order the scan gave
+                # it (review, Grok 4.7: a pooled turn's place is the scan's to say; asking the mark about the one
+                # member shown can put it in the wrong part). The warm reading follows it, the present cause's
+                # items first; with one place per idea a turn already shown is not shown again.
+                merged = list(native)
+                seen = {e["node_id"] for e in merged}
+                turns: set = {self._turn_of(i) for i in seen} if _one else set()
+                warm: List[Dict[str, Any]] = []
+                for e in tuned:
+                    if e["node_id"] in seen:
+                        continue
+                    if _one:
+                        _t = self._turn_of(e["node_id"])
+                        if _t in turns:
+                            continue
+                        turns.add(_t)
+                    seen.add(e["node_id"])
+                    warm.append(e)
+                if _cause is not None and _mk is not None and warm:
+                    try:
+                        _s = _mk.sources(self._graph.nodes, [e["node_id"] for e in warm],
+                                         int(getattr(self._graph, "timestep", 0)))
+                        warm = [e for e, x in zip(warm, _s) if int(x) == _cause] + \
+                               [e for e, x in zip(warm, _s) if int(x) != _cause]
+                    except Exception as exc:  # noqa: BLE001 -- the mark is busy: the warm order stands
+                        logger.debug("surfacing: the mark could not be asked for sources (%s)", type(exc).__name__)
+                return (merged + warm)[:max_items]
             for k in range(max(len(native), len(tuned))):
                 for src in (native, tuned):
                     if k < len(src) and src[k]["node_id"] not in seen:

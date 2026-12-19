@@ -3,6 +3,78 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-13 16:45] DudeMan CC -- input lines, review fixes (Codex gpt-6.3-astra 12-13 16:42; findings 2, 3, 4, 7, 9): the
+#   counters say stimulated (not felt) and already_up per line; the stimulus comes before the cause is noted; a
+#   native panic is caught; a new line node gets the canonical fair-chance window; fullmatch on the line token.
+#   OPEN, not fixed here: an unlinked line node meets the drain's unbound hold (1); hub growth through groups (5);
+#   a node with no text can take a place in the surfacing queue (6).
+# [2026-12-13 16:26] DudeMan CC -- REWORK: the stamped speaker label is REMOVED; self is learned (Josh 12-13: "Yes, rework
+#   it so self is learned"). run_conversational_dual_pass(line=) names the input line a turn came in by; that line's
+#   own node (cc:line::<line>) is stimulated as part of the turn's cause (_cc_line_felt). No label on any node, no
+#   rule for an existing node (_cc_speaker_on_update and its counters are gone). cc_line_stats() replaces
+#   cc_speaker_stats(). Gateway ids .self / .user now name the lines out / in. Not live.
+# [2026-12-13 15:49] DudeMan CC -- an unknown cc_gateway.* source id is said once and counted
+#   (unknown_gateway_id_seen); its entry was skipped without a word (review 12-13, finding 5).
+# [2026-12-13 15:38] DudeMan CC -- speaker mark, review fix (Codex gpt-6.3-astra 12-13, finding 7): counters nodes_made_self /
+#   nodes_made_other (marks actually written) and kept_same_speaker; a WARNING the first time a stated speaker is not
+#   added to an unmarked node. The rule itself is unchanged.
+# [2026-12-13 14:59] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- who spoke: the speaker mark (self / other), from the path
+# What: run_conversational_dual_pass(speaker=None): "self" or "other" is written as metadata["speaker"] on the turn and its
+#       phrase / window nodes WHEN THEY ARE MADE. _cc_deposit_memory_node: on an existing node the mark is kept when the same,
+#       removed when a different speaker is stated, never added to an unmarked node, and left alone when the incoming
+#       deposit states none (_cc_speaker_on_update). The three gateway source checks (prepare_ingest_tract,
+#       drain_ingest_tract, drain_gateway_conduit) accept exactly cc_gateway / cc_gateway.self / cc_gateway.user, and
+#       _apply_gateway_experience passes the speaker the id states (.user -> "other"). Counters: cc_speaker_stats().
+# Why:  Josh 2026-12-13: "the mind should be able to identify 'self' from 'not self', and to specific speakers"; build
+#       approved 12-13 ("Yessir, you may build it!"). The 09-16 design (docs superpowers/specs/2026-09-16-cc-want-provenance-
+#       design.md, rows 2, 3, 9, 10, 11) was approved then and never built. NOT in this change: the want rows (5, 6, 7,
+#       12, 13, 14; row 12 waits on Josh's open question C3), cc_ng_host.py (rows 8, 13: the VPS host), specific speakers.
+# How:  no caller passes a speaker and no tract carries the new ids until the daemon / miniTID changes are on, so with
+#       those absent nothing is written differently. Two departures from the 09-16 text, both stated in the code: the
+#       not-self value is "other" (a prompt may be a seat's brief), and an unmarked repeat does not clear a stored mark.
+# [2026-12-13] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- cc_cause_carries + the graph observer '_evoked_carries'
+#   (which nodes carry a given cause now), for the Tonic's Ouroboros read (tonic_thread.py, config tonic_read_own).
+#   Draft: docs/superpowers/specs/2026-12-13-quiet-mind-and-taking-in-redesign-draft.md s3.4. Absent key = unchanged.
+# [2026-12-09] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- cc_prompt_evoked REMOVED (CC_NG_PROMPT_EVOKED, never live)
+# What: the clause-lookup first response to a prompt (built 12-08, three copy runs) is taken out whole, with its tests.
+# Why:  Josh 2026-12-09: "recognition as it currently is doesn't belong... don't leave code shrapnel laying around."
+#       FIRSTWHY_1209: it reached 7 to 21 of a long prompt's 49 to 86 clauses and matched different concepts from the
+#       deposit's. Recognising and remembering are to be ONE path (docs 2026-12-08-prompt-evoked-response-design s5c).
+# How:  git revert of 0e1b30c, 47946c3, 59600db, 6de02df. cc_surfacing_present (the queue's present cause) stays.
+# [2026-12-08] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the present cause for the surfacing queue
+# What: cc_surfacing_present(graph, turn_id): the host names the turn it just deposited; the queue (SurfacingMonitor,
+#       graph.config['surfacing_by_cause']) puts what that turn brought to mind first. The number is _cc_source_id's.
+# Why:  GROWTH1_1207: by the cue's own cause the queue held 55 related of 59, by the shared mark 5 of 140. Josh
+#       2026-12-08: "yes". Design: docs superpowers/specs/2026-12-08-queue-reads-by-cause-design.md.
+# How:  one value on the graph object; nothing reads it with the switch off.
+# [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- growth follows cause (TRIAL, CC_NG_GROWTH_CAUSE, off)
+# What: (1) a cause has a source: _cc_source_id; cc_cause_seed(source=) and graph.__dict__["_evoked_source"] (left by
+#       tonic_unified_drive for the Tonic's thread, by _cc_replay_drive for the replayed turn); recognition passes the
+#       depositing turn. (2) cc_growth_params / _cc_growth_sync: CC_NG_GROWTH_CAUSE=1 sets set_growth_cause on the
+#       synapse and hyperedge stores (ng_tract cc-laptop-growth-cause-20261207) wherever the cause mark is synced;
+#       CC_NG_TONIC_HE_BONUS sets graph.config['tonic_he_bonus'] (#1272). (3) cc_growth_groups: hyperedge discovery
+#       on a deposit's step is offered only marked nodes, one source at a time.
+# Why:  Josh 2026-11-29: thinking, recall and replay wire, background does not; 2026-12-07: the same cause at both ends,
+#       "You are go". Design: docs superpowers/specs/2026-12-07-growth-follows-cause-design.md.
+#       (4) cc_group_fade (CC_NG_HE_FADE): one sleep's fade of every hyperedge's member weights by the sleep's own
+#       link form (HyperedgeStore.fade_members), and a hyperedge with nothing left above the shed floor is removed.
+# How:  every piece is off by default and asks the installed wheel for what it needs; an older wheel logs once and the
+#       growth rules are as before. No protected file is touched.
+# [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- hyperedge output targets by occasions (DIAGNOSTIC, CC_NG_HE_FOLLOW, off)
+# What: cc_follow_params() / _cc_follow_sync(graph): CC_NG_HE_FOLLOW=1 (any follower) or 2 (caused only) sets
+#       HyperedgeStore.set_follow_occasions (ng_tract cc-laptop-mark-through-groups-20261207); synced wherever the
+#       cause mark is (cc_cause_mark), so no host change is needed.
+# Why:  #1269: the original rule cannot be met on a quiet mind and counts coincidence. Josh 2026-12-07: "what about
+#       the possibility that the original rule is just a bad rule?" ... "it all sounds good, at least for diagnostics."
+# How:  the store is asked and set only when it differs. Off = the store is never touched beyond being asked.
+# [2026-12-07] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the mark passes through hyperedges (TRIAL, CC_NG_CAUSE_GROUPS, off)
+# What: cc_cause_params()["groups"] (CC_NG_CAUSE_GROUPS=1) builds the cause mark with through_groups=True (ng_tract
+#       cc-laptop-mark-through-groups-20261207): a caused hyperedge firing marks what it drives, so the queue's
+#       admission (surfacing_mark_admit) and the regulator's cause ledger see what a group brings up.
+# Why:  ALLON1_1206 ran with the queue's admission blind to hyperedges (evoked.rs declared limit 2). Josh 2026-12-06:
+#       "There is more to work from with the topology than just fired together."
+# How:  one keyword to EvokedMark, asked of the installed wheel; an older wheel logs one ERROR and the mark is as
+#       before. The setting is part of the mark's key, so changing it rebuilds the mark. Off = no change.
 # [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a matched phrase's low start as engine code (TRIAL, off)
 # What: CC_NG_CONCEPT_START_THR / CC_NG_CONCEPT_START_EXC (0 = off): in _cc_concept_lift_damping (so only with
 #       CC_NG_CONCEPT_MATCH_EXEMPT, and only for a phrase that matched an existing concept) the phrase is left at this
@@ -11,6 +83,29 @@
 #       depends on it, and it existed nowhere in the engine (stack audit 2026-12-06, go-live plan s3). Josh 12-02: "We
 #       can test it."
 # How:  two settings in cc_concept_params; tests/test_cc_concepts_stage1.py.
+# [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- #1267 habituation at encoding (TRIAL, CC_NG_CONCEPT_HABIT, off)
+# What: _cc_concept_habit: each concept keeps a trace of recent matches (metadata _cc_habit, fading with the mind's own
+#       steps over CC_NG_CONCEPT_HABIT_STEPS, +1 per turn that matches it). A further instance is laid down at
+#       1 / (1 + (trace / CC_NG_CONCEPT_HABIT_HALF)^2) of full strength: the concept-to-phrase link's birth weight and
+#       the new phrase's own firing (fire_tree). The concept is touched and the phrase still evokes it. Off = as before.
+# Why:  the fixed endings of my own reports formed the largest concepts and were most of what a cue brought back
+#       (238 of 256 related phrases in one cue). Josh 2026-12-05: those belong in the Commons, "without clogging up the
+#       conscious mind"; 2026-12-06: settled by the tool-call ruling. The turn's raw text already goes to the CC
+#       Commons whole (cc-ng-daemon _deposit), so nothing new is deposited there.
+# How:  by degrees, from the concept's own repetition: no list of phrases, no bar on a concept's size. A link laid down
+#       far below the sleep's clearing bar is cleared by sleep as any faint link is. Tests: tests/test_cc_concept_habit.py.
+# [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the replay tag (TRIAL, CC_NG_SLEEP_REPLAY_TAG, off)
+# What: with CC_NG_SLEEP_REPLAY_TAG=1 (and CC_NG_SLEEP_REPLAY=1) a sleep replays the turns that carry the largest
+#       replay tags (NodeStore.replay_by_tag) in place of "today's first, then the stirred". cc_replay_tag_note /
+#       cc_replay_tag_settle tag a new turn with its surprise when it happened (the mind's own count of predictions that
+#       did not come true per step after the deposit, against what a turn usually breaks); _cc_replay_tag_revisit raises the turns under a concept an
+#       experience brings up again, shared among its phrases; a replayed turn keeps tag_spend of its tag; a night's
+#       replay that ran to its end fades every tag by tag_fade. Off = the 12-05 chooser exactly.
+# Why:  SLEEPR3: the "stirred" rule picked the same old turns every night (the Tonic's thread and replay itself fed
+#       the trace it read), and 180 of 200 new turns lost their turn after night one. Vault 06-05: revisitation +
+#       salience + surprise; recency is a gradient. Josh 2026-12-06: "yes you may reword it".
+# How:  docs superpowers/specs/2026-11-29-sleep-replay-design.md s9.3, s9.7. Needs ng-tract-rs
+#       cc-laptop-replay-tag-20261206. Tests: tests/test_cc_sleep_replay.py.
 # [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- sleep replay, stage A (TRIAL, CC_NG_SLEEP_REPLAY, off)
 # What: cc_replay_params, cc_sleep_replay (+ _cc_replay_concepts, _cc_replay_drive): the replay half of a sleep, called
 #       by the daemon before the clearing half. Existing engine functions only (tonic_unified_drive, inject_reward);
@@ -133,6 +228,14 @@
 #       (review, Grok 4.7: NodeRegistrar.register rows share the node's live dict even with CC_NG_VDB_META_SLIM on).
 # Why:  the vector DB's capture held the step lock 4.4 s per save on the live daemon; recall waits on that lock.
 # How:  called from cc_enable_native_vdb_scan's call site (the daemon already calls that at load), so no daemon change.
+# [2026-11-27] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1254c) -- CC_RECALL_KEEP_UNINDEXED
+# What: with the switch on, recall asks the harvest to keep a fired node the vector DB has no row for
+#       (_harvest_associations(keep_unindexed_override=True), protected, its own commit). Nothing else changes here:
+#       the final loop already takes each result's text from the node first (resolve_surface_content) and drops a
+#       result with no text. Off (default) = the harvest call is the one it always was.
+# Why:  6,164 of 86,018 nodes have no vector row (windows of long turns, small tree concepts, wants); they fired and
+#       were dropped at the harvest (SEED1126: 44 of 1,177 fired nodes). The vector DB only seeds.
+# How:  _cc_unindexed_kwargs(), merged into the two harvest calls beside _cc_evoked_kwargs().
 # [2026-11-27] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1201) -- CC_RECALL_ONE_EMBED
 # What: cc_recall_prepare ran the embedding model twice on the same query: the harvest embedder's embed_text (which
 #       calls ng_embed.embed_batch and normalises) and ng_embed.embed for the GSG re-score (which normalises it again
@@ -3984,6 +4087,132 @@ def cc_slim_vector_metadata(vector_db: Any) -> Tuple[int, int]:
         return len(store), trimmed
 
 
+# ---- [2026-12-13] input lines: the PATH a text came in by is something the mind experiences (12-13 draft s3.12) ----
+# Josh 12-13: "rework it so self is learned". Nothing here says "self" or "other" and no rule reads a label. A LINE is
+# a door of this mind ("out" = its own reply handed in at the Stop door, the copy of its own output; "in" = a prompt).
+# Each line is ONE node, cc:line::<line>, made the first time the line carries a turn. When a turn lands by a line,
+# that node is stimulated to its threshold as part of that turn's cause, the same way a recognised concept is. What it
+# gets wired to is left to the mind's own learning rules. A caller may name any line (a seat's line later): the set is
+# not fixed in code. The brain's given part is the signal (a copy of its own command, separate input lines); the
+# category is learned (Crapse & Sommer 2008).
+import re as _re_line
+_CC_LINE_RE = _re_line.compile(r"^[a-z0-9][a-z0-9_.-]{0,47}$")
+_CC_LINE_PREFIX = "cc:line::"
+_CC_GATEWAY_SOURCES = {"cc_gateway": None, "cc_gateway.self": "out", "cc_gateway.user": "in"}   # wire id -> line
+# turns_with_line / turns_without_line: landed turns, by whether the caller named a line. stimulated: the line node
+# was given a stimulus for a landed turn (a stimulus, not a spike). already_up: it was charged already, nothing added.
+# by_line: stimulated per line, and "<line>:already_up".
+_CC_LINE_STATS = {"turns_with_line": 0, "turns_without_line": 0, "bad_value": 0, "line_nodes_made": 0,
+                  "stimulated": 0, "already_up": 0, "stimulus_failed": 0, "unknown_gateway_id_seen": 0}
+_CC_LINE_BY_LINE = {}
+_CC_LINE_STATS_LOCK = threading.Lock()
+_CC_UNKNOWN_GATEWAY_IDS_SAID = set()
+_CC_LINE_FAIL_SAID = [False]
+
+
+def _cc_line_count(key, n=1):
+    with _CC_LINE_STATS_LOCK:
+        _CC_LINE_STATS[key] = _CC_LINE_STATS.get(key, 0) + n
+
+
+def cc_line_stats() -> dict:
+    """The input lines' counters since this process started (read by the daemon's status and by a run)."""
+    with _CC_LINE_STATS_LOCK:
+        out = dict(_CC_LINE_STATS)
+        out["by_line"] = dict(_CC_LINE_BY_LINE)
+        return out
+
+
+def cc_gateway_source_ok(source) -> bool:
+    """True for exactly the three gateway source ids (bare, .self, .user). Any other cc_gateway* string is foreign.
+
+    A foreign id that LOOKS like ours (starts "cc_gateway.") is counted every time it is seen and said once per id:
+    its entry is skipped by the reader, and that used to happen with no word at all (review 2026-12-13, finding 5).
+    A reader checks an entry more than once (the look-ahead, then the drain), so the counter counts sightings.
+    """
+    if source in _CC_GATEWAY_SOURCES:
+        return True
+    try:
+        looks_ours = isinstance(source, str) and source.startswith("cc_gateway.")
+    except Exception:
+        looks_ours = False
+    if looks_ours:
+        _cc_line_count("unknown_gateway_id_seen")
+        if source not in _CC_UNKNOWN_GATEWAY_IDS_SAID and len(_CC_UNKNOWN_GATEWAY_IDS_SAID) < 32:
+            _CC_UNKNOWN_GATEWAY_IDS_SAID.add(source)
+            logger.error("gateway entry with source id %r is not one this reader knows; its entries are SKIPPED "
+                         "(known: bare, .self, .user). Said once per id; counter unknown_gateway_id_seen.",
+                         source[:64])
+    return False
+
+
+def cc_gateway_source_line(source):
+    """The line a gateway source id names: "out", "in", or None (bare id, or not a gateway id at all)."""
+    return _CC_GATEWAY_SOURCES.get(source)
+
+
+def _cc_line_checked(line):
+    """`line` as it may be used: a short lower-case token, or None. Anything else is refused LOUDLY and counted."""
+    if line is None or (isinstance(line, str) and _CC_LINE_RE.fullmatch(line)):
+        return line
+    _cc_line_count("bad_value")
+    logger.error("CC input line: a caller passed a line that is not a short lower-case token (type %s); "
+                 "the turn lands with no line", type(line).__name__)
+    return None
+
+
+def _cc_line_felt(graph, line, turn_id) -> bool:
+    """A turn has just landed by `line`: stimulate that line's node so it can fire on the next step, as part of the
+    turn's cause.
+
+    The node is made the first time, and given the same fair-chance window a deposited node gets (the canonical
+    Graph.fair_chance_stamp), so the orphan sweep does not remove it before it has had a chance to wire. No link,
+    group or label is written here; whatever the line node comes to be wired to is learned by the ordinary rules.
+    Called only after the turn is fully written, so there is nothing to roll back.
+
+    What is counted is the STIMULUS, not a spike: a refractory or inhibited node may not fire (review 12-13), and a
+    run reads the firing itself. When the node is already charged (several turns land before one step, as a drain
+    does), nothing is added and the earlier turn's cause stays on it: counted as already_up, per line.
+    The stimulus comes BEFORE the cause is noted, so a stimulus that fails leaves no input event in the regulator's
+    ledger. Never raises (a failure is an ERROR line once, and counted every time)."""
+    need = 0.0
+    try:
+        lid = _CC_LINE_PREFIX + line
+        with _cc_mutation_lock(graph):
+            node = graph.nodes.get(lid)
+            if node is None:
+                node = graph.create_node(node_id=lid, metadata={"cc": True, "_cc_line": line, "creation_mode": "line",
+                                                                "source": "cc_line"})
+                _stamp = getattr(graph, "fair_chance_stamp", None)
+                if _stamp is not None:
+                    _stamp(node)
+                _cc_line_count("line_nodes_made")
+            exc = max(float(getattr(node, "intrinsic_excitability", 1.0) or 1.0), 1e-6)
+            # A step leaks the voltage (x decay_rate) BEFORE it asks who fires, so "to threshold" must be to
+            # threshold AFTER that leak, with 2 % to spare; an amount of exactly threshold never fires (test 12-13).
+            decay = float(graph.config.get("decay_rate", 0.97) or 0.97)
+            if not (0.0 < decay <= 1.0):
+                decay = 0.97
+            need = max(0.0, float(node.threshold) * 1.02 / decay - float(node.voltage)) / exc
+            if need > 0.0:
+                graph.stimulate(lid, need)
+                cc_cause_seed(graph, [lid], [need], source=turn_id)
+        with _CC_LINE_STATS_LOCK:
+            _CC_LINE_STATS["stimulated" if need > 0.0 else "already_up"] += 1
+            k = line if need > 0.0 else line + ":already_up"
+            _CC_LINE_BY_LINE[k] = _CC_LINE_BY_LINE.get(k, 0) + 1
+        return True
+    except BaseException as exc:  # noqa: BLE001 -- the turn is already written; a native panic is not an Exception
+        if isinstance(exc, (KeyboardInterrupt, SystemExit, GeneratorExit)):
+            raise
+        _cc_line_count("stimulus_failed")
+        if not _CC_LINE_FAIL_SAID[0]:
+            _CC_LINE_FAIL_SAID[0] = True
+            logger.error("CC input line: the line node could not be stimulated (%s); the turn is written, its line was "
+                         "NOT felt (counter stimulus_failed; said once)", type(exc).__name__)
+        return False
+
+
 def _cc_deposit_memory_node(graph, vector_db, node_id, embedding, content, meta,
                              index_in_recall=True):
     """Deposit ONE experiential memory node into both the SNN graph and the
@@ -4445,6 +4674,12 @@ def cc_concept_params() -> dict:
         "reactivate": _cc_env_float("CC_NG_CONCEPT_REACTIVATE", 1.1, 0.0, 5.0),
         "match_exempt": os.environ.get("CC_NG_CONCEPT_MATCH_EXEMPT", "0").strip().lower() not in ("0", "", "false", "no", "off"),
         "fire_tree": _cc_env_float("CC_NG_CONCEPT_FIRE_TREE", 0.0, 0.0, 5.0),
+        # [2026-12-06] #1267 habituation at encoding (TRIAL, default off): a concept that keeps being matched lays
+        # each further instance down more weakly. habit_steps = how long a match is remembered (the trace's e-folding
+        # time in engine steps); habit_half = the trace at which a new instance is laid down at half strength.
+        "habit": os.environ.get("CC_NG_CONCEPT_HABIT", "0").strip().lower() not in ("0", "", "false", "no", "off"),
+        "habit_steps": _cc_env_float("CC_NG_CONCEPT_HABIT_STEPS", 3000.0, 1.0, 1e7),
+        "habit_half": _cc_env_float("CC_NG_CONCEPT_HABIT_HALF", 10.0, 0.01, 1e6),
         "also": _cc_env_int("CC_NG_CONCEPT_ALSO", 0, 0, 8),
         "share": _cc_env_float("CC_NG_CONCEPT_SHARE", 0.0, 0.0, 1000.0),
         # [2026-12-06] the state a matched phrase starts at when the match lifts its damping (0 = off: the defaults)
@@ -4503,14 +4738,16 @@ def cc_concept_apply_share(graph, params=None) -> Optional[float]:
 # of its firing members carry the mark; a recall sweep and CES's nudges are not seeded yet; a caused prediction's
 # pre-charge does not count; the mark is not saved, so a restart starts with none; a recognition that is rolled back
 # (the concept journal) leaves its mark and its ledger note in place for the mark's window.
-_CC_CAUSE_WARNED = [False, False]   # [cause, lived time]
+_CC_CAUSE_WARNED = [False, False, False, False, False, False]   # [cause, lived time, mark through hyperedges, follow by occasions, growth, fade]
 
 
 def cc_cause_params() -> dict:
     return {"on": _cc_env_int("CC_NG_HOMEO_CAUSE", 0, 0, 1) == 1,
             "depth": _cc_env_int("CC_NG_HOMEO_CAUSE_DEPTH", 2, 1, 8),
             "window": _cc_env_int("CC_NG_HOMEO_CAUSE_WINDOW", 20, 1, 100000),
-            "reset": _cc_env_int("CC_NG_HOMEO_CAUSE_RESET", 0, 0, 1) == 1}
+            "reset": _cc_env_int("CC_NG_HOMEO_CAUSE_RESET", 0, 0, 1) == 1,
+            # [2026-12-07] the mark passes through hyperedges: a caused hyperedge firing marks what it drives
+            "groups": _cc_env_int("CC_NG_CAUSE_GROUPS", 0, 0, 1) == 1}
 
 
 def cc_lived_time_params() -> dict:
@@ -4523,6 +4760,120 @@ def cc_lived_time_params() -> dict:
             "step_secs": _cc_env_float("CC_NG_HOMEO_TIME_STEP_SECS", 3.0, 0.01, 3600.0),
             "gap_secs": _cc_env_float("CC_NG_HOMEO_TIME_GAP_SECS", 1200.0, 1.0, 86400.0),
             "add_cap": _cc_env_float("CC_NG_HOMEO_TIME_ADD_CAP", 8.0, 1.0, 1000.0)}
+
+
+def cc_follow_params() -> dict:
+    """[2026-12-07] output-target learning by occasions (DIAGNOSTIC, CC_NG_HE_FOLLOW, off; #1269). mode 0 = the
+    original rule; 1 = a node that followed separate firings of a hyperedge; 2 = the same, caused firings and marked
+    followers only (needs CC_NG_HOMEO_CAUSE). min = occasions asked; fade = steps over which a count fades to 1/e;
+    gap = the fewest steps between two occasions."""
+    return {"mode": _cc_env_int("CC_NG_HE_FOLLOW", 0, 0, 2),
+            "min": _cc_env_float("CC_NG_HE_FOLLOW_MIN", 3.0, 1.0, 100.0),
+            "fade": _cc_env_float("CC_NG_HE_FOLLOW_FADE", 20000.0, 1.0, 1.0e9),
+            "gap": _cc_env_int("CC_NG_HE_FOLLOW_GAP", 50, 0, 1000000)}
+
+
+def _cc_follow_sync(graph) -> bool:
+    """Bring the hyperedge store's output-target learning to what CC_NG_HE_FOLLOW says. The store is asked each time
+    (a restore may clear it). Never raises. Returns whether learning by occasions is in force."""
+    try:
+        hes = getattr(graph, "hyperedges", None)
+        setf, getf = getattr(hes, "set_follow_occasions", None), getattr(hes, "follow_occasions", None)
+        p = cc_follow_params()
+        want = None if p["mode"] == 0 else (float(p["min"]), float(p["fade"]), int(p["gap"]), p["mode"] == 2)
+        if setf is None or getf is None:
+            if want is not None and not _CC_CAUSE_WARNED[3]:
+                _CC_CAUSE_WARNED[3] = True
+                logger.error("CC_NG_HE_FOLLOW is on but the hyperedge store has no set_follow_occasions: "
+                             "output targets are learned by the original rule")
+            return False
+        cur = getf()
+        if (None if cur is None else tuple(cur)) != want:
+            if want is None:
+                setf()
+            else:
+                setf(*want)
+            logger.info("hyperedge output targets: %s", "the original rule" if want is None else
+                        "by occasions (min %.1f, fade %.0f steps, gap %d steps, %s)" % (
+                            want[0], want[1], want[2], "caused only" if want[3] else "any follower"))
+        return want is not None
+    except Exception as exc:  # noqa: BLE001
+        if not _CC_CAUSE_WARNED[3]:
+            _CC_CAUSE_WARNED[3] = True
+            logger.error("CC_NG_HE_FOLLOW could not be set (%r): output targets are learned by the original rule", exc)
+        return False
+
+
+def cc_growth_params() -> dict:
+    """[2026-12-07] growth follows cause (TRIAL, off; docs superpowers/specs/2026-12-07-growth-follows-cause-design.md;
+    Josh 2026-12-07: "You are go"). on = the stores' growth passes count only firing that carries the mark, with one
+    source at both ends (needs CC_NG_HOMEO_CAUSE). he_bonus = what one hyperedge membership adds to a node's score in
+    the Tonic thread's read (None = the key is left alone, 0.05 in the engine; #1272). fade = hyperedges fade from
+    disuse in sleep (cc_group_fade)."""
+    raw = os.environ.get("CC_NG_TONIC_HE_BONUS", "").strip()
+    bonus = None
+    if raw:
+        try:
+            bonus = min(1.0, max(0.0, float(raw)))
+        except ValueError:
+            bonus = None
+    # [2026-12-07] CC_NG_GROWTH_CAUSE: 0 off; 1 = growth needs one cause at both ends, weakening as before; 2 = BOTH
+    # WAYS: background firing changes nothing in either direction (a weakening pair and an absent member lose only on
+    # caused firing; disuse is the sleep's work). Josh 2026-11-29: background "does not wire".
+    mode = _cc_env_int("CC_NG_GROWTH_CAUSE", 0, 0, 2)
+    return {"on": mode >= 1,
+            "both": mode == 2,
+            "he_bonus": bonus,
+            "fade": _cc_env_int("CC_NG_HE_FADE", 0, 0, 1) == 1}
+
+
+def _cc_growth_sync(graph, mark) -> bool:
+    """Bring the two stores' growth setting and the Tonic's hyperedge bonus to what the settings say. The stores are
+    asked each time (a restore may clear them). Never raises. Returns whether growth follows cause is in force."""
+    try:
+        p = cc_growth_params()
+        cfg = getattr(graph, "config", None)
+        if p["he_bonus"] is not None and isinstance(cfg, dict) and cfg.get("tonic_he_bonus") != p["he_bonus"]:
+            cfg["tonic_he_bonus"] = p["he_bonus"]
+            logger.info("the Tonic thread's hyperedge bonus: %.3f a hyperedge (CC_NG_TONIC_HE_BONUS)", p["he_bonus"])
+        want = bool(p["on"] and mark is not None)
+        stores = [getattr(graph, "synapses", None), getattr(graph, "hyperedges", None)]
+        have = [s_ for s_ in stores if hasattr(s_, "set_growth_cause") and hasattr(s_, "growth_cause")]
+        if len(have) < 2 or (want and not hasattr(mark, "sources")):
+            if p["on"] and not _CC_CAUSE_WARNED[4]:
+                _CC_CAUSE_WARNED[4] = True
+                logger.error("CC_NG_GROWTH_CAUSE is on but %s: the growth rules count every firing, as before",
+                             "the synapse store and the hyperedge store are not both native stores with a growth setting"
+                             if len(have) < 2 else "the installed ng_tract's mark has no sources")
+            return False
+        if p["on"] and mark is None and not _CC_CAUSE_WARNED[4]:
+            _CC_CAUSE_WARNED[4] = True
+            logger.error("CC_NG_GROWTH_CAUSE is on but regulation follows cause is not (CC_NG_HOMEO_CAUSE): "
+                         "the growth rules count every firing, as before")
+        both = bool(want and p.get("both"))
+        if both and not all(hasattr(s_, "growth_both_ways") for s_ in have):
+            if not _CC_CAUSE_WARNED[4]:
+                _CC_CAUSE_WARNED[4] = True
+                logger.error("CC_NG_GROWTH_CAUSE=2 but the installed ng_tract has no both-ways form: weakening is as before")
+            both = False
+        changed = False
+        for s_ in have:
+            cur_both = bool(getattr(s_, "growth_both_ways", lambda: False)())
+            if bool(s_.growth_cause()) != want or cur_both != both:
+                if both or hasattr(s_, "growth_both_ways"):
+                    s_.set_growth_cause(want, both)
+                else:
+                    s_.set_growth_cause(want)
+                changed = True
+        if changed:
+            logger.info("growth follows cause: %s", ("on (links and hyperedges; %s)" % (
+                "background changes nothing either way" if both else "weakening as before")) if want else "off")
+        return want
+    except Exception as exc:  # noqa: BLE001
+        if not _CC_CAUSE_WARNED[4]:
+            _CC_CAUSE_WARNED[4] = True
+            logger.error("growth follows cause could not be set (%r): the growth rules count every firing", exc)
+        return False
 
 
 def _cc_lived_time_sync(graph, cause_on: bool) -> bool:
@@ -4564,7 +4915,8 @@ def cc_cause_mark(graph, params=None):
     p = params or cc_cause_params()
     store = getattr(graph, "synapses", None)
     hes = getattr(graph, "hyperedges", None)
-    key = (id(store), id(hes), id(getattr(graph, "nodes", None)), bool(p["on"]), int(p["depth"]), int(p["window"]))
+    key = (id(store), id(hes), id(getattr(graph, "nodes", None)), bool(p["on"]), int(p["depth"]), int(p["window"]),
+           bool(p.get("groups")))
     st = graph.__dict__.get("_cc_cause_state")
     fn = getattr(store, "set_cause_mark", None)
     lfn = getattr(getattr(graph, "nodes", None), "set_cause_ledger", None)
@@ -4585,6 +4937,8 @@ def cc_cause_mark(graph, params=None):
             if hfn is not None and not getattr(hes, "cause_mark_on", lambda: True)():
                 hfn(mark)
         _cc_lived_time_sync(graph, mark is not None)   # [2026-12-05] a restore clears this switch too
+        _cc_follow_sync(graph)                         # [2026-12-07]
+        _cc_growth_sync(graph, mark)                   # [2026-12-07]
         return mark
     mark = None
     if p["on"]:
@@ -4595,14 +4949,26 @@ def cc_cause_mark(graph, params=None):
                              "regulation is unchanged")
         else:
             import ng_tract as _ngt
-            mark = _ngt.EvokedMark(max_depth=int(p["depth"]), min_inputs=1, min_share=0.0, window=int(p["window"]), lookback=3)
+            _kw = dict(max_depth=int(p["depth"]), min_inputs=1, min_share=0.0, window=int(p["window"]), lookback=3)
+            _groups = False
+            if p.get("groups"):
+                # [2026-12-07] asked of the wheel itself: an older one has no through_groups and says so, once
+                if hasattr(_ngt.EvokedMark, "through_groups"):
+                    _kw["through_groups"] = True
+                    _groups = True
+                elif not _CC_CAUSE_WARNED[2]:
+                    _CC_CAUSE_WARNED[2] = True
+                    logger.error("CC_NG_CAUSE_GROUPS is on but the installed ng_tract's mark has no through_groups: "
+                                 "what a hyperedge brings up is not marked")
+            mark = _ngt.EvokedMark(**_kw)
             fn(mark)
             lfn(True)                                        # the regulator's sensor now counts caused drive only
             hfn = getattr(hes, "set_cause_mark", None)       # the hyperedge half (a native hyperedge store only)
             if hfn is not None:
                 hfn(mark)
-            logger.info("regulation follows cause: mark set (depth %d, window %d, hyperedges %s)", int(p["depth"]),
-                        int(p["window"]), "covered" if hfn is not None else "NOT covered")
+            logger.info("regulation follows cause: mark set (depth %d, window %d, hyperedges %s, mark through hyperedges %s)",
+                        int(p["depth"]), int(p["window"]), "covered" if hfn is not None else "NOT covered",
+                        "on" if (_groups and hfn is not None) else "off")
             if p.get("reset") and not graph.__dict__.get("_cc_cause_reset_done"):
                 rfn = getattr(getattr(graph, "nodes", None), "input_ledger_reset", None)
                 if rfn is None:
@@ -4621,12 +4987,59 @@ def cc_cause_mark(graph, params=None):
         graph.__dict__["_evoked_seed"] = lambda ids, currents=None, _g=graph: cc_cause_seed(_g, ids, currents)
     else:
         graph.__dict__.pop("_evoked_seed", None)
+    # [2026-12-13] a second observer beside the seed: "which of these nodes carry this cause now" (one bool per id).
+    # Read by the Tonic's Ouroboros when graph.config['tonic_read_own'] is on. Only with a mark that knows sources.
+    if mark is not None and hasattr(mark, "sources"):
+        graph.__dict__["_evoked_carries"] = lambda ids, source, _g=graph, _m=mark: cc_cause_carries(_g, _m, ids, source)
+    else:
+        graph.__dict__.pop("_evoked_carries", None)
     graph.__dict__["_cc_cause_state"] = (key, mark)
     _cc_lived_time_sync(graph, mark is not None)       # [2026-12-05] lived time rides on the cause mark
+    _cc_follow_sync(graph)                             # [2026-12-07]
+    _cc_growth_sync(graph, mark)                       # [2026-12-07]
     return mark
 
 
-def cc_cause_seed(graph, ids, currents=None) -> int:
+_CC_SRC_TONIC = 1
+
+
+def _cc_source_id(key) -> int:
+    """[2026-12-07] The number a cause is known by in the mark: 1 for the Tonic's thread, else a stable number below
+    2^31 made from the key (a turn id for a deposit, its recognition and its replay). The same key always gives the
+    same number, so a turn's replay carries the turn's own source."""
+    if key == "tonic":
+        return _CC_SRC_TONIC
+    import zlib
+    return 2 + (zlib.crc32(str(key).encode("utf-8", "replace")) % (2 ** 31 - 2))
+
+
+def cc_cause_carries(graph, mark, ids, source) -> list:
+    """[2026-12-13] One bool per id: does the node carry the cause `source` ("tonic" or a turn id) at this step.
+    Raises on failure: the caller (the Tonic's read) counts it and logs it, and goes on without narrowing."""
+    ids = list(ids)
+    want = _cc_source_id(source)
+    return [int(sv) == want for sv in mark.sources(graph.nodes, ids, int(graph.timestep))]
+
+
+def cc_surfacing_present(graph, turn_id) -> int:
+    """[2026-12-08] The host deposited this turn: it is the PRESENT cause for the surfacing queue (SurfacingMonitor
+    reads graph.__dict__['_surfacing_cause'] when graph.config['surfacing_by_cause'] is on, and puts what this turn
+    brought to mind first; docs superpowers/specs/2026-12-08-queue-reads-by-cause-design.md). The number is the one
+    the turn's recognition, hand-off and replay seed the mark with (_cc_source_id). None / empty clears it. Costs
+    nothing when the switch is off. Never raises. Returns the number (0 = cleared)."""
+    try:
+        if not turn_id:
+            graph.__dict__.pop("_surfacing_cause", None)
+            return 0
+        k = _cc_source_id(str(turn_id))
+        graph.__dict__["_surfacing_cause"] = k
+        return k
+    except Exception as exc:  # noqa: BLE001 -- naming the cause must never break a deposit
+        logger.debug("cc_surfacing_present failed (%r)", exc)
+        return 0
+
+
+def cc_cause_seed(graph, ids, currents=None, source=None) -> int:
     """The mind stimulates these nodes on purpose at this step: mark them as a cause and note the stimulation in the
     regulator's ledger. `currents` (one per id) = what each is about to be given; an id with a current of 0 or less
     is left out (nothing stimulates it), and the ledger gets current x excitability, so a stimulus too small to be
@@ -4643,7 +5056,13 @@ def cc_cause_seed(graph, ids, currents=None) -> int:
             ids, cur = [i for i in ids if i], None
         if not ids:
             return 0
-        k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
+        # [2026-12-07] which cause: the caller's, else what the driver left on the graph ("_evoked_source"), else none
+        # (the mark then gives this call a source of its own). A wheel without sources is seeded as before.
+        key = source if source is not None else graph.__dict__.get("_evoked_source")
+        if key is not None and hasattr(mark, "sources"):
+            k = int(mark.seed(graph.nodes, ids, int(graph.timestep), _cc_source_id(key)))
+        else:
+            k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
         graph.nodes.cause_note(ids, cur)     # a node stimulated on purpose has received caused input
         return k
     except Exception as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
@@ -4651,6 +5070,83 @@ def cc_cause_seed(graph, ids, currents=None) -> int:
             _CC_CAUSE_WARNED[0] = True
             logger.error("cc_cause_seed failed (%r): nothing was marked", exc)
         return 0
+
+
+def cc_growth_groups(graph, fired_ids):
+    """[2026-12-07] What a growth rule outside the stores may count of a step's firing (hyperedge discovery): with
+    growth follows cause in force, the nodes that fired carrying a mark, as one list per source (one cause at a
+    time; review 2026-12-07: every source is offered, not only the commonest, as the stores' own tally does). Off: one
+    list, the firing as given. Never raises (a failure offers nothing: no growth)."""
+    try:
+        st = graph.__dict__.get("_cc_cause_state")
+        mark = st[1] if isinstance(st, tuple) and len(st) == 2 else None
+        if not (cc_growth_params()["on"] and mark is not None and hasattr(mark, "sources")):
+            return [fired_ids]
+        if not getattr(getattr(graph, "synapses", None), "growth_cause", lambda: False)():
+            return [fired_ids]
+        srcs = mark.sources(graph.nodes, list(fired_ids), int(graph.timestep))
+        groups, order = {}, []
+        for i, sv in zip(fired_ids, srcs):
+            if sv >= 0:
+                if sv not in groups:
+                    groups[sv] = []
+                    order.append(sv)
+                groups[sv].append(i)
+        return [groups[sv] for sv in order]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("cc_growth_groups failed (%r): nothing offered", exc)
+        return []
+
+
+def cc_group_fade(graph) -> dict:
+    """[2026-12-07] One sleep's fade of the hyperedges (TRIAL, CC_NG_HE_FADE, off; growth-follows-cause design s10 /
+    s11). Every member weight of every learnable hyperedge is scaled by the strength-aware form the sleep applies to
+    links, with the sleep's own two settings (sleep_downscale_d0 / _h: no new number); a hyperedge whose every member
+    is at or below the dream pass's shed floor (he_shed_weight_threshold) is REMOVED (Josh 2026-12-07: forgetting is
+    how the mind stays clear; "archive, never delete" was Syl's choice for her mind, not a rule for this one). Its
+    nodes, their content and their links are untouched. Firing with a hyperedge earns the weight back.
+    The host's sleep calls this before the engine's own sleep cycle. Returns what it did. Never raises."""
+    res = {"ran": False, "hyperedges": 0, "members": 0, "removed": 0}
+    try:
+        if not cc_growth_params()["fade"]:
+            return res
+        hes = getattr(graph, "hyperedges", None)
+        fn = getattr(hes, "fade_members", None)
+        if fn is None:
+            if not _CC_CAUSE_WARNED[5]:
+                _CC_CAUSE_WARNED[5] = True
+                logger.error("CC_NG_HE_FADE is on but the hyperedge store has no fade_members: hyperedges do not fade")
+            return res
+        cfg = getattr(graph, "config", None) or {}
+        d0 = float(cfg.get("sleep_downscale_d0", 0.0) or 0.0)
+        h = float(cfg.get("sleep_downscale_h", 0.05) or 0.05)
+        gone_at = float(cfg.get("he_shed_weight_threshold", 0.02))
+        if d0 <= 0.0:
+            return res                       # the sleep does not scale links either: nothing fades
+        with graph._step_lock:
+            out = fn(d0, h, gone_at)
+            if out is None:
+                res["declined"] = True
+                return res
+            n_he, n_mem, gone = out
+            removed = 0
+            for hid in gone:
+                try:
+                    graph.remove_hyperedge(hid)
+                    removed += 1
+                except KeyError:
+                    pass
+        res.update(ran=True, hyperedges=int(n_he), members=int(n_mem), removed=removed)
+        if removed:
+            logger.info("CC sleep: %d hyperedge(s) had faded away and were removed (%d scaled, %d member weights)",
+                        removed, int(n_he), int(n_mem))
+        return res
+    except Exception as exc:  # noqa: BLE001 -- a fade must never break a sleep
+        if not _CC_CAUSE_WARNED[5]:
+            _CC_CAUSE_WARNED[5] = True
+            logger.error("cc_group_fade failed (%r): hyperedges did not fade this sleep", exc)
+        res["error"] = repr(exc)
+        return res
 
 
 def cc_enable_cause(graph) -> bool:
@@ -4677,7 +5173,142 @@ def cc_replay_params() -> dict:
             "gain": _cc_env_float("CC_NG_SLEEP_REPLAY_GAIN", 1.0, 0.0, 1.0),
             "strength": _cc_env_float("CC_NG_SLEEP_REPLAY_STRENGTH", 1.1, 1.0, 3.0),
             "stir": _cc_env_float("CC_NG_NODE_HOMEO_INPUT_RATE_MIN", 0.0005, 0.0, 1.0),
-            "max_secs": _cc_env_float("CC_NG_SLEEP_REPLAY_MAX_SECS", 900.0, 1.0, 7200.0)}
+            "max_secs": _cc_env_float("CC_NG_SLEEP_REPLAY_MAX_SECS", 900.0, 1.0, 7200.0),
+            # [2026-12-06] the replay tag (replay design s9.3; Josh 12-06: reword the 11-29 ruling): which turns a sleep
+            # replays is read from one tag per turn. tag_spend = what a replayed turn keeps of its tag; tag_fade = what
+            # every tag keeps at the end of a night's replay; tag_revisit = what a waking revisit adds, shared among
+            # the phrases of the concept that was brought up.
+            "tag": _cc_env_int("CC_NG_SLEEP_REPLAY_TAG", 0, 0, 1) == 1,
+            "tag_spend": _cc_env_float("CC_NG_SLEEP_REPLAY_TAG_SPEND", 0.3, 0.0, 1.0),
+            "tag_fade": _cc_env_float("CC_NG_SLEEP_REPLAY_TAG_FADE", 0.7, 0.0, 1.0),
+            "tag_revisit": _cc_env_float("CC_NG_SLEEP_REPLAY_TAG_REVISIT", 0.25, 0.0, 4.0)}
+
+
+def cc_replay_tag_on(graph) -> bool:
+    """The replay tag is in use: replay and its tag switch are on, and the node store has the column."""
+    p = cc_replay_params()
+    return bool(p["on"] and p["tag"] and hasattr(getattr(graph, "nodes", None), "replay_tag_add"))
+
+
+def cc_prediction_misses(graph):
+    """The mind's running count of predictions that did not come true (the S18 receiver's and the synapse-level
+    predictions' misses), or None when the engine does not keep it. Read before and after a turn's deposit: the
+    difference is how much the turn surprised the mind."""
+    try:
+        return int(getattr(graph, "_total_predictions_errors"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_CC_TAG_FIRST = 0.1     # what a new turn carries from its deposit until its surprise is settled (never untaggable)
+
+
+def cc_replay_tag_settle(graph) -> int:
+    """Give every turn that is waiting for it its tag: its surprise when it happened (Josh 11-29 / 12-06). A turn's
+    surprise shows in the steps AFTER its deposit, so the deposit only notes the mind's miss count and step
+    (cc_replay_tag_note) and the tag is settled here, at the next deposit or when a sleep begins: the predictions that
+    did not come true per step since the note, set against what a turn usually breaks (a running average the graph
+    keeps in memory; no fixed bar). A turn with no step behind it yet, and the first one after a start, read 0.5. A
+    note taken before a restore (its step or miss count is ahead of the mind's) is dropped: the turn keeps what its
+    deposit gave it. Returns how many turns were tagged. Never raises.
+    [2026-12-06 review, Grok 4.7] the list is taken and the counters are read inside the step lock (a deposit and a
+    sleep could both settle the same turn, and one could drop the other's note)."""
+    try:
+        with graph._step_lock:
+            pend = graph.__dict__.get("_cc_tag_pending") or []
+            graph.__dict__["_cc_tag_pending"] = []
+            if not pend:
+                return 0
+            now, ts = cc_prediction_misses(graph), int(graph.timestep)
+            if now is None:
+                return 0
+            ids, amounts = [], []
+            for forest, m0, t0 in pend:
+                steps = ts - int(t0)
+                if steps < 0 or now < int(m0):
+                    continue
+                rate = (float(now - int(m0)) / steps) if steps > 0 else None
+                avg = graph.__dict__.get("_cc_deposit_miss_avg")
+                if rate is None or avg is None:
+                    sv = 0.5
+                else:
+                    sv = rate / (rate + float(avg)) if (rate + float(avg)) > 0.0 else 0.0
+                if rate is not None:
+                    graph.__dict__["_cc_deposit_miss_avg"] = rate if avg is None else 0.9 * float(avg) + 0.1 * rate
+                if sv > _CC_TAG_FIRST:          # the deposit already gave _CC_TAG_FIRST
+                    ids.append(str(forest)); amounts.append(float(sv) - _CC_TAG_FIRST)
+            return int(graph.nodes.replay_tag_add(ids, amounts)) if ids else 0
+    except Exception as exc:  # noqa: BLE001 -- a tag must never break a deposit or a sleep
+        logger.debug("cc_replay_tag_settle failed (%r)", exc)
+        return 0
+
+
+def cc_replay_tag_note(graph, forest_id) -> bool:
+    """A turn was deposited and kept: settle the turns before it, raise the older turns it revisited
+    (_cc_replay_tag_revisit queued them during recognition), give this turn its first small tag (so a restart before
+    the settle cannot leave it untaggable), and note its starting point. Off, or no turn id: nothing. Never raises."""
+    try:
+        if not forest_id or not cc_replay_tag_on(graph):
+            cc_replay_tag_drop(graph)
+            return False
+        with graph._step_lock:
+            cc_replay_tag_settle(graph)
+            _cc_replay_tag_revisit_apply(graph, str(forest_id))
+            graph.nodes.replay_tag_add([str(forest_id)], [_CC_TAG_FIRST])
+            m = cc_prediction_misses(graph)
+            if m is None:
+                return False
+            graph.__dict__.setdefault("_cc_tag_pending", []).append((str(forest_id), int(m), int(graph.timestep)))
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("cc_replay_tag_note failed (%r)", exc)
+        return False
+
+
+def cc_replay_tag_drop(graph) -> None:
+    """A deposit failed or was rolled back: the revisits it queued are forgotten (review 12-06: a rolled-back turn
+    must not leave tags on the turns it touched)."""
+    try:
+        graph.__dict__.pop("_cc_tag_revisits", None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _cc_replay_tag_revisit(graph, cid) -> None:
+    """A waking experience brought concept `cid` up again. Queued only: the turn's deposit may still be rolled back, so
+    the tags are raised when the deposit is kept (cc_replay_tag_note)."""
+    try:
+        if cc_replay_tag_on(graph):
+            graph.__dict__.setdefault("_cc_tag_revisits", []).append(str(cid))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _cc_replay_tag_revisit_apply(graph, own_forest) -> int:
+    """Raise the stored turns whose phrases hang under the concepts this deposit brought up. Per concept the amount is
+    shared among its phrases (the fan effect: a concept with a hundred instances gives each a hundredth), so a line
+    that ends every report cannot tag everything. The depositing turn's own phrases are left out of both the count
+    and the raise (review 12-06: a new turn was being revisited by its own deposit). Returns how many turn tags were
+    raised."""
+    cids = graph.__dict__.pop("_cc_tag_revisits", None) or []
+    amount = float(cc_replay_params()["tag_revisit"])
+    if not cids or amount <= 0.0:
+        return 0
+    own = str(own_forest) + "::tree::"
+    k = 0
+    for cid in cids:
+        turns, n = {}, 0
+        for sid in list(getattr(graph, "_outgoing", {}).get(cid, ()) or ()):
+            syn = graph.synapses.get(sid)
+            post = getattr(syn, "post_node_id", None) if syn is not None else None
+            if post and "::tree::" in post and not post.startswith(own):
+                n += 1
+                t = post.split("::tree::", 1)[0]
+                turns[t] = turns.get(t, 0) + 1
+        if turns:
+            ids = list(turns)
+            k += int(graph.nodes.replay_tag_add(ids, [amount * turns[t] / n for t in ids]))
+    return k
 
 
 def _cc_replay_concepts(graph, trees) -> list:
@@ -4691,7 +5322,7 @@ def _cc_replay_concepts(graph, trees) -> list:
     return out
 
 
-def _cc_replay_drive(graph, ids, strength: float, drive_fn) -> int:
+def _cc_replay_drive(graph, ids, strength: float, drive_fn, source=None) -> int:
     """Stimulate each id to `strength` x what it still needs to reach its threshold, and take one real step, in one
     hold of the step lock. Returns how many were stimulated."""
     with graph._step_lock:
@@ -4704,7 +5335,18 @@ def _cc_replay_drive(graph, ids, strength: float, drive_fn) -> int:
             need = max(0.0, float(nd.threshold) - float(nd.voltage)) / exc
             nn.append(i)
             cc.append(strength * need)
-        drive_fn(graph, nn, cc, 1, None)
+        # [2026-12-07] the replayed turn is the cause of what this drive stimulates (the turn's own source)
+        _had, _prev = "_evoked_source" in graph.__dict__, graph.__dict__.get("_evoked_source")
+        if source is not None:
+            graph.__dict__["_evoked_source"] = source
+        try:
+            drive_fn(graph, nn, cc, 1, None)
+        finally:
+            if source is not None:
+                if _had:
+                    graph.__dict__["_evoked_source"] = _prev
+                else:
+                    graph.__dict__.pop("_evoked_source", None)
     return len(nn)
 
 
@@ -4738,12 +5380,16 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
         if cc_cause_mark(graph) is None:
             res["stopped"] = "regulation follows cause is off"
             return res
-        pick = getattr(graph.nodes, "replay_candidates", None)
+        _tag = bool(p.get("tag"))
+        if _tag:
+            cc_replay_tag_settle(graph)      # the day's last turns get their tags before the night chooses
+        pick = getattr(graph.nodes, "replay_by_tag" if _tag else "replay_candidates", None)
         if pick is None:
-            res["stopped"] = "the node store has no replay_candidates"
+            res["stopped"] = "the node store has no %s" % ("replay_by_tag" if _tag else "replay_candidates")
             return res
         from tonic_thread import tonic_unified_drive as drive_fn
-        cands = list(pick(int(since_ts), int(p["episodes"]), float(p["stir"])))
+        # [2026-12-06] with the tag, the night's episodes are the turns that carry the largest tags (no "today")
+        cands = list(pick(int(p["episodes"])) if _tag else pick(int(since_ts), int(p["episodes"]), float(p["stir"])))
         if not cands:
             res["stopped"] = "nothing to replay"
             return res
@@ -4770,7 +5416,7 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
                 for ids in ([forest], trees, concepts):                              # forward: the stored order
                     if ids:
                         floor()
-                        res["stimulated"] += _cc_replay_drive(graph, ids, float(p["strength"]), drive_fn)
+                        res["stimulated"] += _cc_replay_drive(graph, ids, float(p["strength"]), drive_fn, source=forest)
                 floor()
                 _cc_replay_commit(graph, reward, scope)         # the commit: tag (the traces just written) and capture
                 for _g in range(int(p["gap"])):                 # past the refractory gap before the next pass
@@ -4781,8 +5427,12 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
             if done:
                 res["episodes"] += 1
                 res["today" if int(tier) == 0 else "stirred"] += 1
+                if _tag:        # capture spends the tag: a replayed turn drops down the list
+                    graph.nodes.replay_tag_spend([forest], float(p["tag_spend"]))
             if res["stopped"]:
                 break
+        if _tag and not res["stopped"]:      # a night's replay that ran to its end fades what is left
+            res["tags_left"] = int(graph.nodes.replay_tag_fade(float(p["tag_fade"])))
         res["steps"] = int(graph.timestep) - ts0
     except Exception as exc:  # noqa: BLE001 -- a replay must never break a sleep
         res["stopped"] = "error: %r" % (exc,)
@@ -4927,7 +5577,7 @@ def _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, jou
     for c2 in extra:
         _cc_concept_link(graph, tree_id, c2, params["birth_up"], params, journal)
         _cc_concept_link(graph, c2, tree_id, params["birth_down"], params, journal)
-        _cc_concept_reactivate(graph, c2, params, journal)
+        _cc_concept_reactivate(graph, c2, params, journal, source=tree_id.split("::tree::", 1)[0])
     have = [c for c in (node.metadata.get("_cc_concept_also") or []) if c != cid]
     merged = have + [c for c in extra if c not in have]
     if merged != (node.metadata.get("_cc_concept_also") or []):
@@ -5078,6 +5728,14 @@ def _cc_concept_complete(graph, tree_id, cid) -> bool:
         if x is not None and x.pre_node_id == cid and _cc_is_bind_tree_synapse(x):
             down = True
             break
+    if up and not down:
+        # [2026-12-06 review, Grok 4.7; #1267] a phrase that was laid down weakly because its concept was habituated
+        # is complete without the concept's link back: sleep cleared that faint link as it should, and "repairing" it
+        # would lay it down again at full weight.
+        nd = graph.nodes.get(tree_id)
+        f = (getattr(nd, "metadata", None) or {}).get("_cc_habit_f") if nd is not None else None
+        if f is not None and float(f) < 1.0:
+            return True
     return up and down
 
 
@@ -5129,19 +5787,21 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         cid = mark
         cnode = graph.nodes[cid]
         _cc_concept_set_meta(cnode, cid, "_cc_recognitions", int(cnode.metadata.get("_cc_recognitions", 0)) + 1, journal)
+        _hab = _cc_concept_habit(graph, cid, tree_id, params, journal) if encoding else 1.0   # [2026-12-06] #1267
         _cc_concept_link(graph, tree_id, cid, params["birth_up"], params, journal)
-        _cc_concept_link(graph, cid, tree_id, params["birth_down"], params, journal)
+        if _hab >= 1.0 or find_synapse_id_safe(graph, cid, tree_id) is None:
+            _cc_concept_link(graph, cid, tree_id, params["birth_down"] * _hab, params, journal)
         if params.get("match_exempt"):
             # the deposit of an exact repeat has just re-stamped this tree's damping (_cc_deposit_memory_node); its concept exists, so
             # the exemption applies again (Grok review 2026-11-30: without this a repeated matched tree was damped anew)
             _cc_concept_lift_damping(graph, tree_id, node, journal, params)   # [2026-12-06 review] the start state holds on a repeat too
-        _cc_concept_reactivate(graph, cid, params, journal)
+        _cc_concept_reactivate(graph, cid, params, journal, source=tree_id.split("::tree::", 1)[0])
         if int(params.get("also", 0) or 0) > 0:   # TRIAL: the same idea again reaches its other concepts too
             for c2 in list(node.metadata.get("_cc_concept_also") or []):
                 if c2 != cid and c2 in graph.nodes:
                     _cc_concept_link(graph, tree_id, c2, params["birth_up"], params, journal)
                     _cc_concept_link(graph, c2, tree_id, params["birth_down"], params, journal)
-                    _cc_concept_reactivate(graph, c2, params, journal)
+                    _cc_concept_reactivate(graph, c2, params, journal, source=tree_id.split("::tree::", 1)[0])
         return "recurred"
     if mark and mark in graph.nodes:
         cid, outcome = mark, "repaired"
@@ -5185,21 +5845,75 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
         else:
             _cc_concept_set_meta(cnode, cid, "_cc_label_sim", holder_sim, journal)
         _cc_concept_write_row(graph, vector_db, cid, new, journal)
+    # [2026-12-06] #1267: an instance of a concept that keeps being matched is laid down more weakly (the link by
+    # which the concept would bring it back to mind, and the firing of the new phrase itself); the concept is touched
+    # as always, and the phrase still evokes its concept.
+    _hab = _cc_concept_habit(graph, cid, tree_id, params, journal) if (encoding and outcome == "matched") else 1.0
+    if outcome == "matched" and _hab < 1.0:
+        _cc_concept_set_meta(node, tree_id, "_cc_habit_f", float(_hab), journal)   # how strongly it was laid down
+    elif outcome == "repaired" and params.get("habit"):
+        # [2026-12-06 review] a repair lays the link down as strongly as the phrase was laid down, not at full weight
+        _hab = min(1.0, max(0.0, float(node.metadata.get("_cc_habit_f", 1.0) or 0.0)))
     _cc_concept_link(graph, tree_id, cid, params["birth_up"], params, journal)
-    _cc_concept_link(graph, cid, tree_id, params["birth_down"], params, journal)
+    _cc_concept_link(graph, cid, tree_id, params["birth_down"] * _hab, params, journal)
     if node.metadata.get("_cc_concept_id") != cid:
         _cc_concept_detach_row_meta(graph, vector_db, tree_id, node, journal)
         _cc_concept_set_meta(node, tree_id, "_cc_concept_id", cid, journal)
     if outcome == "matched" and params.get("match_exempt"):
         _cc_concept_lift_damping(graph, tree_id, node, journal, params)
     if outcome != "repaired":
-        _cc_concept_reactivate(graph, cid, params, journal)
+        _cc_concept_reactivate(graph, cid, params, journal, source=tree_id.split("::tree::", 1)[0])
     if outcome == "matched" and int(params.get("also", 0) or 0) > 0:
         _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, journal)
     if encoding and outcome in ("matched", "created") and params.get("fire_tree", 0.0) > 0.0:
         # the experience fires its own idea (TRIAL, default off): the same stimulus the concept gets, on the tree itself
-        _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"]}, journal)
+        _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"] * _hab}, journal, source=tree_id.split("::tree::", 1)[0])
     return outcome
+
+
+def find_synapse_id_safe(graph, pre, post):
+    """The tree<->concept synapse between two nodes, or None (also None when the lookup itself fails)."""
+    try:
+        from cc_topology_merge import find_synapse_id
+        return find_synapse_id(graph, pre, post, match=_cc_is_bind_tree_synapse)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _cc_concept_habit(graph, cid, tree_id, params, journal) -> float:
+    """#1267, habituation at encoding. How strongly THIS instance of concept `cid` is laid down, 0..1: 1 / (1 +
+    (h / habit_half)^2), h = the concept's trace of recent matches as it stood BEFORE this turn (it fades with the
+    mind's own steps over habit_steps and gains 1 per turn that matches it, however many of the turn's phrases do).
+    A line that ends every report reaches a large trace and its further copies are laid down at almost nothing; an
+    idea that comes up a few times a day keeps nearly full strength. No list of phrases, no bar on a concept's size:
+    the concept's own repetition decides, by degrees. Off = 1.0 and nothing is written."""
+    try:
+        if not params.get("habit"):
+            return 1.0
+        import math
+        cnode = graph.nodes[cid]
+        md = cnode.metadata
+        now = int(graph.timestep)
+        forest = str(tree_id).split("::tree::", 1)[0]
+        h = float(md.get("_cc_habit", 0.0) or 0.0)
+        _l = md.get("_cc_habit_step")
+        last = now if _l is None else int(_l)          # (a step of 0 is a step, not "missing")
+        if now > last:
+            h *= math.exp(-float(now - last) / float(params["habit_steps"]))
+        if md.get("_cc_habit_turn") == forest:
+            h_before = float(md.get("_cc_habit_before", 0.0) or 0.0)      # this turn was already counted
+        else:
+            h_before = h
+            _cc_concept_set_meta(cnode, cid, "_cc_habit_before", h_before, journal)
+            _cc_concept_set_meta(cnode, cid, "_cc_habit_turn", forest, journal)
+            h += 1.0
+        _cc_concept_set_meta(cnode, cid, "_cc_habit", h, journal)
+        _cc_concept_set_meta(cnode, cid, "_cc_habit_step", now, journal)
+        x = h_before / float(params["habit_half"])
+        return 1.0 / (1.0 + x * x)
+    except Exception as exc:  # noqa: BLE001 -- never costs a deposit: full strength
+        logger.debug("_cc_concept_habit failed (%r)", exc)
+        return 1.0
 
 
 def _cc_concept_lift_damping(graph, tree_id, node, journal, params=None) -> bool:
@@ -5235,7 +5949,7 @@ def _cc_concept_lift_damping(graph, tree_id, node, journal, params=None) -> bool
     return True
 
 
-def _cc_concept_reactivate(graph, cid, params, journal):
+def _cc_concept_reactivate(graph, cid, params, journal, source=None):
     """Make the recognised concept fire with the turn (spec §5.1): a stimulus of `reactivate` x what brings it from
     its current voltage to its own threshold (graph.stimulate scales by intrinsic_excitability)."""
     if params["reactivate"] <= 0.0:
@@ -5243,11 +5957,13 @@ def _cc_concept_reactivate(graph, cid, params, journal):
     cnode = graph.nodes[cid]
     exc = max(float(getattr(cnode, "intrinsic_excitability", 1.0) or 1.0), 1e-6)
     need = max(0.0, float(cnode.threshold) - float(cnode.voltage)) / exc
+    if cid.startswith("cc:concept::"):      # [2026-12-06] the replay tag: the turns under this concept are revisited
+        _cc_replay_tag_revisit(graph, cid)  # (queued; also when the concept is already at threshold: review 12-06)
     if need <= 0.0:
         return
     _cc_concept_journal_add(journal, ("volt", cid, float(cnode.voltage)))
     # [2026-12-04] regulation follows cause: the experience stimulates this on purpose, by this much
-    cc_cause_seed(graph, [cid], [params["reactivate"] * need])
+    cc_cause_seed(graph, [cid], [params["reactivate"] * need], source=source)   # [2026-12-07] the depositing turn
     graph.stimulate(cid, params["reactivate"] * need)
 
 
@@ -5820,7 +6536,8 @@ def cc_update_probation(graph) -> list:
         return graduated
 
 
-def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: dict, prepared: dict = None) -> bool:
+def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: dict, prepared: dict = None,
+                                 line=None) -> bool:
     """Core dual-pass on one turn's text. Returns True on success, False on
     failure -- caller decides retry policy (this function does not enqueue).
     Mirrors canonical's _run_conversational_dual_pass, parameterized, EXCEPT that
@@ -5847,9 +6564,15 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
     The windows and the TID extraction + tree embeddings come from it, so this call only WRITES (the caller can hold its
     lock for the writes alone). A prepared extraction failure still goes through dual_record_outcome's R3 path (WARNING,
     DualPassIncompleteError, no write); a prepare that could not even embed returns False before any write.
+
+    line (2026-12-13; default None = unchanged): the input line the text came in by ("out" = this mind's own reply,
+    "in" = a prompt; any short token), stated by the PATH and never worked out from the text. Nothing is written on
+    the turn's nodes. After the turn is fully written, that line's own node is stimulated as part of the turn's cause
+    (_cc_line_felt). A value that is not a short token is refused loudly and the turn lands with no line.
     """
     if graph is None or embedding is None:
         return False
+    line = _cc_line_checked(line)
     if prepared is not None and prepared.get("ndr") is None:
         return False   # the prepare could not embed / had no prepare_dual_record: nothing written, nothing to undo
     eco = None
@@ -5926,6 +6649,11 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
                     state["bind_reinforced_hyperedges_total"] = int(state.get("bind_reinforced_hyperedges_total", 0)) + 1
             except Exception:  # noqa: BLE001 -- bookkeeping only; the turn is written
                 pass
+        if line is not None:
+            _cc_line_count("turns_with_line")
+            _cc_line_felt(graph, line, target_id)
+        else:
+            _cc_line_count("turns_without_line")
         return True
     except Exception as exc:
         if eco is None or not eco.writes:
@@ -6004,7 +6732,9 @@ def cc_deposit_step(graph, ingested):
             if ingested and graph.config.get("three_factor_enabled", False):
                 graph.inject_reward(0.1)
             if result.fired_node_ids:
-                graph.discover_hyperedges(list(result.fired_node_ids))
+                for _grp in cc_growth_groups(graph, list(result.fired_node_ids)):   # [2026-12-07] one cause at a time
+                    if _grp:
+                        graph.discover_hyperedges(_grp)
         return result
     except Exception as exc:
         logger.debug("CC deposit step failed (non-fatal): %s", exc)
@@ -6099,12 +6829,15 @@ def cc_gateway_tract_path() -> str:
 def _apply_gateway_experience(graph, vector_db, state, entry, prepared: dict = None):
     """Canonical raw conversation embedding/dual-pass, shared by both drains. prepared (2026-10-23, #920): a
     prepare_conversational_dual_pass result for this entry's text -- the call then only writes."""
+    # [2026-12-13] the line the source id names. A bare id states none, and then the call is made exactly as before.
+    _line = cc_gateway_source_line(getattr(entry, "source", None))
+    _kw = {"line": _line} if _line is not None else {}
     if prepared is not None:
         return run_conversational_dual_pass(
-            graph, vector_db, entry.content, prepared.get("embedding"), state, prepared=prepared)
+            graph, vector_db, entry.content, prepared.get("embedding"), state, prepared=prepared, **_kw)
     from ng_embed import embed
     return run_conversational_dual_pass(
-        graph, vector_db, entry.content, embed(entry.content), state)
+        graph, vector_db, entry.content, embed(entry.content), state, **_kw)
 
 
 # ---- #920 (2026-10-23): compute outside the lock, commit inside; bounded retry -> quarantine on the retry tract ----
@@ -6205,7 +6938,7 @@ def prepare_ingest_tract(tract_path: str, cache: dict, max_entries: int, defer_o
         off = 0
         for entry in reader:
             start, off = off, reader.position()
-            if entry.entry_type != ng_tract.ENTRY_EXPERIENCE or entry.source != "cc_gateway":
+            if entry.entry_type != ng_tract.ENTRY_EXPERIENCE or not cc_gateway_source_ok(entry.source):
                 continue
             text = entry.content
             if not text or not text.strip():
@@ -6741,7 +7474,7 @@ def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
             if entry.entry_type != ng_tract.ENTRY_EXPERIENCE:
                 safe_offset = consumed_offset
                 continue
-            if entry.source != "cc_gateway":
+            if not cc_gateway_source_ok(entry.source):   # [2026-12-13] bare, .self, .user; nothing else
                 safe_offset = consumed_offset
                 continue
             text = entry.content
@@ -7298,7 +8031,7 @@ def drain_gateway_conduit(graph, vector_db, state: dict, conduit_dir: str = None
                                 if not start < end <= len(raw):
                                     raise ValueError('invalid tract byte interval')
                                 if (entry.entry_type != ng_tract.ENTRY_EXPERIENCE or
-                                        entry.source != 'cc_gateway' or not entry.content.strip()):
+                                        not cc_gateway_source_ok(entry.source) or not entry.content.strip()):
                                     raise ValueError('unexpected or empty gateway record')
                                 records.append((start, end, entry))
                                 start = end
@@ -7447,6 +8180,16 @@ def _cc_evoked_kwargs() -> Dict[str, Any]:
     return {"evoked_override": True} if _CC_RECALL_EVOKED else {}
 
 
+_CC_RECALL_KEEP_UNINDEXED = os.environ.get("CC_RECALL_KEEP_UNINDEXED", "0") == "1"
+
+
+def _cc_unindexed_kwargs() -> Dict[str, Any]:
+    """[2026-11-27] #1254c: with CC_RECALL_KEEP_UNINDEXED on, ask the harvest to keep a fired node the vector DB has no
+    row for. Empty when the switch is off, so the harvest call is the one it always was (and an engine checkout without
+    the keyword is never handed it)."""
+    return {"keep_unindexed_override": True} if _CC_RECALL_KEEP_UNINDEXED else {}
+
+
 def _cc_recall_harvest_steps(graph: Any, novelty: float) -> int:
     """The propagation depth the recall harvest actually runs, so the spontaneous sweep
     covers the same window.  Mirrors openclaw_hook._harvest_associations' step choice
@@ -7589,6 +8332,7 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
                 ),
                 **_cc_evoked_kwargs(),
                 **_cue_kw,
+                **_cc_unindexed_kwargs(),
             )
         else:
             # Existing hook recall temporarily overrides the graph's harvest
@@ -7600,7 +8344,7 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
                 cfg["propagation_steps"] = _CC_RECALL_PROP_STEPS
             try:
                 surfaced = [] if harvest_skip else ng._harvest_associations(
-                    query, novelty=novelty, **_cc_evoked_kwargs(), **_cue_kw)
+                    query, novelty=novelty, **_cc_evoked_kwargs(), **_cue_kw, **_cc_unindexed_kwargs())
             finally:
                 cfg["max_surfaced"] = old_max
                 cfg["prime_threshold"] = old_thresh

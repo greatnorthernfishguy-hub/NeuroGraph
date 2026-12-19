@@ -1,3 +1,11 @@
+# [2026-12-12] DudeMan CC (Claude Fable 5.2, laptop; SQ11; Josh 2026-12-12: the neighbour rule "doesn't seem applicable as
+#   written anymore") -- _get_activation_candidates: with graph.config['tonic_follow_links'] truthy (read live; absent =
+#   the order below, unchanged) the thread's top three nodes offer where they LEAD, strongest link first, one per
+#   thread node in turn, and those places alternate with the generally active / recently fired nodes after the thread's
+#   own nodes. Why: as written (first build, 2026-03) the neighbours came LAST, in set order with no regard to link
+#   strength, behind up to 10 thread + 20 active + 20 recent nodes for a list cut at 20: on a mind where something is
+#   always active they never got a place, and a hub in the thread would have offered all its neighbours in arbitrary
+#   order. How: one ordering branch; the same sources, the same cut, no new numbers.
 # [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a tick during a sleep replay generates nothing: no token counted, no
 #   ouroboros cycle on dropped activations (replay design s7.3; review Grok 4.7 2026-12-06). Absent floor = unchanged.
 # [2026-10-05] Claude (lane rust-hotpaths-onto-s4) — _extract_graph_features_for_model reads native column copies (overnight d0e3a40 rebased onto trial s4), per-SynapseRef fallback kept / why: ~0.2-0.3 s of SynapseRef churn per Tonic tick; review branch
@@ -293,7 +301,9 @@ def _tonic_unified_on(graph) -> bool:
 def _tonic_unified_drive(graph, node_ids, currents, steps, stats):
     """[2026-10-21] RD §2: stimulate + real step() — the one function both Tonic sweeps use (tonic_thread)."""
     from tonic_thread import tonic_unified_drive
-    return tonic_unified_drive(graph, node_ids, currents, steps, stats)
+    # [2026-12-07 review, Grok 4.7] the engine's drive is the Tonic too: the same source as the thread's own drives
+    # (growth follows cause asks for one cause at both ends). No observer installed = nothing changes.
+    return tonic_unified_drive(graph, node_ids, currents, steps, stats, source="tonic")
 
 # Try to import torch — the engine is a no-op without it
 _TORCH_AVAILABLE = False
@@ -1200,6 +1210,76 @@ class TonicEngine:
             if nid not in seen:
                 candidates.append((nid, 1.0))
                 seen.add(nid)
+
+        # [2026-12-12] where the thread leads, alternating with what is active elsewhere (config tonic_follow_links)
+        try:
+            _follow = bool((getattr(self._graph, "config", None) or {}).get("tonic_follow_links", False))
+        except Exception:
+            _follow = False
+        if _follow:
+            limit = self._config.max_activation_nodes * 2
+            # each of the top three thread nodes' outgoing links, strongest first (ties: by id, so the order does not
+            # depend on set order)
+            leads: List[List[Tuple[str, float]]] = []
+            import heapq
+            for nid in features.get("thread_nodes", [])[:3]:
+                row: List[Tuple[str, float]] = []
+                # [review 2026-12-12, Codex] this read runs beside a concurrent step: a link removed under it costs
+                # this thread node its leads for one tick, not the tick; and only the `limit` strongest are kept
+                # (no full sort of a hub's thousands of links).
+                try:
+                    for syn_id in list(self._graph._outgoing.get(nid, ())):
+                        syn = self._graph.synapses.get(syn_id)
+                        if syn:
+                            row.append((syn.post_node_id, float(syn.weight)))
+                except (RuntimeError, KeyError, AttributeError):
+                    row = []
+                leads.append(heapq.nsmallest(limit, row, key=lambda x: (-x[1], x[0])))
+
+            def _lead_iter():
+                pos = [0] * len(leads)
+                while True:
+                    moved = False
+                    for i, row in enumerate(leads):     # one per thread node in turn
+                        while pos[i] < len(row):
+                            item = row[pos[i]]
+                            pos[i] += 1
+                            if item[0] not in seen:
+                                moved = True
+                                yield item
+                                break
+                    if not moved:
+                        return
+
+            def _other_iter():
+                for nid, activity in features.get("active_nodes", []):
+                    if nid not in seen:
+                        yield (nid, activity)
+                for nid, steps_since in features.get("recent_spikes", []):
+                    if nid not in seen:
+                        yield (nid, 1.0 / (1.0 + steps_since))
+
+            its = [_lead_iter(), _other_iter()]
+            live = [True, True]
+            n_lead = 0
+            while len(candidates) < limit and any(live):
+                for j in (0, 1):
+                    if not live[j] or len(candidates) >= limit:
+                        continue
+                    item = next(its[j], None)
+                    while item is not None and item[0] in seen:   # the other stream may have taken it meanwhile
+                        item = next(its[j], None)
+                    if item is None:
+                        live[j] = False
+                        continue
+                    candidates.append(item)
+                    seen.add(item[0])
+                    n_lead += (j == 0)
+            self._follow_stats = getattr(self, "_follow_stats", None) or {"calls": 0, "lead_places": 0, "places": 0}
+            self._follow_stats["calls"] += 1
+            self._follow_stats["lead_places"] += n_lead
+            self._follow_stats["places"] += len(candidates)
+            return candidates[:limit]
 
         # Active nodes
         for nid, activity in features.get("active_nodes", []):

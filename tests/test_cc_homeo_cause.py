@@ -83,11 +83,16 @@ def fake_mark(monkeypatch):
     for k in ("CC_NG_HOMEO_CAUSE", "CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_HOMEO_CAUSE_RESET",
               "CC_NG_HOMEO_TIME", "CC_NG_HOMEO_TIME_STEP_SECS", "CC_NG_HOMEO_TIME_GAP_SECS", "CC_NG_HOMEO_TIME_ADD_CAP"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False, False])
+    monkeypatch.delenv("CC_NG_CAUSE_GROUPS", raising=False)
+    for k in ("CC_NG_HE_FOLLOW", "CC_NG_HE_FOLLOW_MIN", "CC_NG_HE_FOLLOW_FADE", "CC_NG_HE_FOLLOW_GAP"):
+        monkeypatch.delenv(k, raising=False)
+    for k in ("CC_NG_GROWTH_CAUSE", "CC_NG_TONIC_HE_BONUS", "CC_NG_HE_FADE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False] * 6)
 
 
 def test_off_by_default_nothing_is_called(fake_mark):
-    assert org.cc_cause_params() == {"on": False, "depth": 2, "window": 20, "reset": False}
+    assert org.cc_cause_params() == {"on": False, "depth": 2, "window": 20, "reset": False, "groups": False}
     st = _Store(); g = _G(st)
     assert org.cc_cause_mark(g) is None and org.cc_enable_cause(g) is False
     assert org.cc_cause_seed(g, ["a"]) == 0
@@ -242,7 +247,7 @@ def test_concept_reactivation_seeds_before_it_stimulates(fake_mark, monkeypatch)
     order = []
     amounts = []
     monkeypatch.setattr(org, "cc_cause_seed",
-                        lambda graph, ids, currents=None: (order.append(("seed", list(ids))), amounts.extend(currents or [])) and 0)
+                        lambda graph, ids, currents=None, source=None: (order.append(("seed", list(ids))), amounts.extend(currents or [])) and 0)
     g = Graph()
     g.create_node(node_id="cc:concept::x")
     real = g.stimulate
@@ -310,3 +315,524 @@ def test_a_real_step_leaves_background_out_of_the_regulators_input(monkeypatch):
     assert on_v == off_v                                     # what the nodes received is the same
     assert on_ema["seed"] > 0                                # the stimulation itself is caused input
     assert g.nodes.cause_state()["events_total"] >= 2
+
+
+# ---- [2026-12-07] the mark passes through hyperedges (CC_NG_CAUSE_GROUPS) ----
+class _MarkG(_Mark):
+    through_groups = False
+
+
+def test_groups_switch_builds_the_mark_with_through_groups_and_a_change_rebuilds_it(fake_mark, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkG))
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    st = _Store(); g = _G(st)
+    m0 = org.cc_cause_mark(g)
+    assert "through_groups" not in m0.kw                     # off: the call as before
+    monkeypatch.setenv("CC_NG_CAUSE_GROUPS", "1")
+    m1 = org.cc_cause_mark(g)
+    assert m1 is not m0 and m1.kw["through_groups"] is True
+    assert st.calls[-1] is m1 and g.hyperedges.calls[-1] is m1
+    assert org.cc_cause_mark(g) is m1                        # idempotent
+
+
+def test_groups_switch_on_an_older_wheel_logs_once_and_the_mark_is_as_before(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_CAUSE_GROUPS", "1")
+    g = _G(_Store())
+    with caplog.at_level("ERROR"):
+        m = org.cc_cause_mark(g)
+        monkeypatch.setenv("CC_NG_HOMEO_CAUSE_DEPTH", "3")
+        org.cc_cause_mark(g)
+    assert m.kw == dict(max_depth=2, min_inputs=1, min_share=0.0, window=20, lookback=3)
+    assert sum("CC_NG_CAUSE_GROUPS" in r.getMessage() for r in caplog.records) == 1
+
+
+def _group_mind():
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "through_groups"):
+        pytest.skip("ng_tract without through_groups")
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True}
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("m1", "m2", "tgt", "other"):
+        g.create_node(node_id=nid)
+    he = g.create_hyperedge({"m1", "m2"}, output_targets=["tgt"], hyperedge_id="h0")
+    he.activation_count = 100                                # an experienced group: its output is at full strength
+    if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()
+            and hasattr(g.hyperedges, "set_cause_mark")):
+        pytest.skip("this build does not run the native step with a native hyperedge store")
+    return g
+
+
+def _group_run(g):
+    g.step()
+    for nid in ("m1", "m2"):
+        cur = 2.0 * float(g.nodes[nid].threshold)
+        org.cc_cause_seed(g, [nid], [cur])
+        g.stimulate(nid, cur)
+    g.step()                                                 # the members fire and the group with them
+    for nid in ("tgt", "other"):
+        g.stimulate(nid, 2.0 * float(g.nodes[nid].threshold))    # both then fire; only tgt was driven by the group
+    g.step(); g.step()
+    mark = g.__dict__["_cc_cause_state"][1]
+    return dict(zip(("m1", "m2", "tgt", "other"), mark.depths(g.nodes, ["m1", "m2", "tgt", "other"], int(g.timestep))))
+
+
+def test_a_real_step_marks_what_a_caused_group_brings_up_only_with_the_switch(monkeypatch):
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_CAUSE_GROUPS"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _group_mind()
+    assert org.cc_enable_cause(g) is True
+    d = _group_run(g)
+    assert g.hyperedges.cause_counts()[1] >= 1               # the group fired caused
+    assert d["m1"] == 0 and d["m2"] == 0 and d["tgt"] == -1 and d["other"] == -1
+    monkeypatch.setenv("CC_NG_CAUSE_GROUPS", "1")
+    g = _group_mind()
+    assert org.cc_enable_cause(g) is True
+    d = _group_run(g)
+    assert d["m1"] == 0 and d["m2"] == 0 and d["tgt"] == 1 and d["other"] == -1
+
+
+# ---- [2026-12-07] hyperedge output targets by occasions (CC_NG_HE_FOLLOW) ----
+class _FollowStore(_Store):
+    def __init__(self):
+        super().__init__()
+        self.follow = None
+        self.sets = 0
+
+    def set_follow_occasions(self, *a):
+        self.sets += 1
+        self.follow = tuple(a) if a else None
+
+    def follow_occasions(self):
+        return self.follow
+
+
+def test_follow_switch_sets_the_store_once_and_follows_a_change(fake_mark, monkeypatch):
+    g = _G(_Store()); g.hyperedges = _FollowStore()
+    org.cc_cause_mark(g)
+    assert g.hyperedges.sets == 0                             # off: the store is asked, never set
+    monkeypatch.setenv("CC_NG_HE_FOLLOW", "1")
+    org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert g.hyperedges.follow == (3.0, 20000.0, 50, False) and g.hyperedges.sets == 1
+    monkeypatch.setenv("CC_NG_HE_FOLLOW", "2"); monkeypatch.setenv("CC_NG_HE_FOLLOW_MIN", "2")
+    org.cc_cause_mark(g)
+    assert g.hyperedges.follow == (2.0, 20000.0, 50, True) and g.hyperedges.sets == 2
+    g.hyperedges.follow = None                                # a restore cleared the store: put back
+    org.cc_cause_mark(g)
+    assert g.hyperedges.follow == (2.0, 20000.0, 50, True)
+    monkeypatch.setenv("CC_NG_HE_FOLLOW", "0")
+    org.cc_cause_mark(g)
+    assert g.hyperedges.follow is None
+
+
+def test_follow_switch_on_a_store_without_it_logs_once(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HE_FOLLOW", "1")
+    g = _G(_Store())
+    with caplog.at_level("ERROR"):
+        org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert sum("CC_NG_HE_FOLLOW" in r.getMessage() for r in caplog.records) == 1
+
+
+# ---- [2026-12-07] growth follows cause (CC_NG_GROWTH_CAUSE): sources, the stores' switch, the discovery filter ----
+class _MarkS(_Mark):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.src = {}
+
+    def seed(self, nodes, ids, ts, source=None):
+        self.seeds.append((list(ids), ts, source))
+        for i in ids:
+            self.src[i] = -2 if source is None else source
+        return len(ids)
+
+    def sources(self, nodes, ids, ts):
+        return [self.src.get(i, -1) for i in ids]
+
+
+class _GrowStore(_FollowStore):
+    def __init__(self):
+        super().__init__()
+        self.growth = False
+        self.growth_sets = 0
+
+    def set_growth_cause(self, on=False):
+        self.growth_sets += 1
+        self.growth = bool(on)
+
+    def growth_cause(self):
+        return self.growth
+
+
+def _grow_world(monkeypatch, mark_cls=_MarkS):
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=mark_cls))
+    g = _G(_GrowStore()); g.hyperedges = _GrowStore(); g.config = {}
+    return g
+
+
+def test_a_source_number_is_stable_and_the_tonic_has_its_own():
+    a = org._cc_source_id("cc:conv::abc")
+    assert a == org._cc_source_id("cc:conv::abc") and 2 <= a < 2 ** 31
+    assert org._cc_source_id("cc:conv::abd") != a and org._cc_source_id("tonic") == 1
+
+
+def test_a_seed_carries_its_source_from_the_caller_or_from_the_driver(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _grow_world(monkeypatch)
+    m = org.cc_cause_mark(g)
+    org.cc_cause_seed(g, ["a"])                                  # nobody says: the mark's own source
+    org.cc_cause_seed(g, ["b"], source="cc:conv::t1")
+    g.__dict__["_evoked_source"] = "tonic"
+    g.__dict__["_evoked_seed"](["c"])                            # the hook the Tonic's drive calls
+    assert [x[2] for x in m.seeds] == [None, org._cc_source_id("cc:conv::t1"), 1]
+
+
+def test_a_wheel_without_sources_is_seeded_as_before(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _G(_Store())
+    m = org.cc_cause_mark(g)
+    assert org.cc_cause_seed(g, ["a"], source="cc:conv::t1") == 1 and m.seeds == [(["a"], 7)]
+
+
+def test_growth_switch_sets_both_stores_and_follows_the_settings(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _grow_world(monkeypatch)
+    org.cc_cause_mark(g)
+    assert g.synapses.growth_sets == 0 and g.hyperedges.growth_sets == 0     # off: asked, never set
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1")
+    org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert g.synapses.growth and g.hyperedges.growth and g.synapses.growth_sets == 1
+    g.synapses.growth = False                                    # a restore cleared one store
+    org.cc_cause_mark(g)
+    assert g.synapses.growth
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "0")                 # the mark goes: growth cannot follow it
+    org.cc_cause_mark(g)
+    assert not g.synapses.growth and not g.hyperedges.growth
+
+
+def test_growth_switch_without_the_mark_or_on_an_older_wheel_logs_once(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1")
+    g = _grow_world(monkeypatch)
+    with caplog.at_level("ERROR"):
+        org.cc_cause_mark(g); org.cc_cause_mark(g)               # no CC_NG_HOMEO_CAUSE
+    assert not g.synapses.growth
+    assert sum("CC_NG_GROWTH_CAUSE" in r.getMessage() for r in caplog.records) == 1
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False] * 6)
+    caplog.clear()
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g2 = _G(_Store())                                            # stores with no growth setting
+    with caplog.at_level("ERROR"):
+        org.cc_cause_mark(g2); org.cc_cause_mark(g2)
+    assert sum("CC_NG_GROWTH_CAUSE" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_the_tonic_bonus_is_set_only_when_asked(fake_mark, monkeypatch):
+    g = _grow_world(monkeypatch)
+    org.cc_cause_mark(g)
+    assert "tonic_he_bonus" not in g.config
+    monkeypatch.setenv("CC_NG_TONIC_HE_BONUS", "0")
+    org.cc_cause_mark(g)
+    assert g.config["tonic_he_bonus"] == 0.0
+    monkeypatch.setenv("CC_NG_TONIC_HE_BONUS", "junk")
+    org.cc_cause_mark(g)
+    assert g.config["tonic_he_bonus"] == 0.0                     # a bad value changes nothing
+
+
+def test_discovery_is_offered_marked_nodes_one_cause_at_a_time(fake_mark, monkeypatch):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _grow_world(monkeypatch)
+    m = org.cc_cause_mark(g)
+    fired = ["a", "b", "c", "d", "e"]
+    assert org.cc_growth_groups(g, fired) == [fired]             # off: as given
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1")
+    org.cc_cause_mark(g)
+    assert org.cc_growth_groups(g, fired) == []                  # nothing marked: nothing offered
+    m.src.update({"a": 5, "b": 5, "c": 9})
+    assert org.cc_growth_groups(g, fired) == [["a", "b"], ["c"]] # every cause, each apart (review 12-07)
+
+
+def test_the_drive_names_its_source_while_the_observer_runs_and_puts_the_key_back():
+    g = Graph(config={"tonic_unified_step": True})
+    for nid in ("a", "b"):
+        g.create_node(node_id=nid)
+    seen = []
+    g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append(g.__dict__.get("_evoked_source"))
+    tonic_unified_drive(g, ["a"], [1.0], 1)
+    tonic_unified_drive(g, ["a"], [1.0], 1, None, source="tonic")
+    assert seen == [None, "tonic"] and "_evoked_source" not in g.__dict__
+    g.__dict__["_evoked_source"] = "cc:conv::t1"                 # a replay left its turn there
+    tonic_unified_drive(g, ["a"], [1.0], 1, None, source="tonic")
+    assert seen[-1] == "tonic" and g.__dict__["_evoked_source"] == "cc:conv::t1"
+
+
+# ---- [2026-12-07] growth follows cause on the real engine: a caused pair strengthens, a background pair does not ----
+def _growth_run(monkeypatch, growth):
+    import ng_tract
+    if not hasattr(ng_tract.SynapseStore, "set_growth_cause"):
+        pytest.skip("ng_tract without growth follows cause")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_CAUSE_GROUPS", "CC_NG_HE_FOLLOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1" if growth else "0")
+    # seed -> t1 and bgx -> t2, three-factor on by default; both stores native (the switch asks for both)
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True}
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("seed", "bgx", "t1", "t2"):
+        g.create_node(node_id=nid)
+    g.create_synapse("seed", "t1", weight=0.3, delay=1)
+    g.create_synapse("bgx", "t2", weight=0.3, delay=1)
+    if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()):
+        pytest.skip("this build does not run the native step with both native stores")
+    assert org.cc_enable_cause(g) is True
+    assert bool(g.synapses.growth_cause()) is growth and bool(g.hyperedges.growth_cause()) is growth
+    g.step()
+    for nid in ("seed", "bgx"):
+        cur = 2.0 * float(g.nodes[nid].threshold)
+        if nid == "seed":
+            org.cc_cause_seed(g, [nid], [cur], source="cc:conv::turn-1")
+        g.stimulate(nid, cur)
+    g.step()                                                 # seed and bgx fire
+    for nid in ("t1", "t2"):
+        g.stimulate(nid, 2.0 * float(g.nodes[nid].threshold))
+    g.step()                                                 # t1 (fed by the seeded node) and t2 (fed by background) fire
+    tr = {}
+    for syn in g.synapses.values():
+        tr[(syn.pre_node_id, syn.post_node_id)] = float(syn.eligibility_trace)
+    return tr, g
+
+
+def test_a_real_step_strengthens_only_the_caused_pair_with_the_switch(monkeypatch):
+    off, _g = _growth_run(monkeypatch, False)
+    assert off[("seed", "t1")] > 0 and off[("bgx", "t2")] > 0            # without the switch every pair is traced
+    on, g = _growth_run(monkeypatch, True)
+    assert on[("seed", "t1")] == pytest.approx(off[("seed", "t1")])      # the caused pair: as before
+    assert on[("bgx", "t2")] == 0.0                                      # the background pair: nothing
+    kept, held = g.synapses.growth_counts()[:2]
+    assert kept >= 1 and held >= 1
+
+
+# ---- [2026-12-07] a hyperedge fades from disuse (CC_NG_HE_FADE) ----
+def _fade_mind():
+    import ng_tract
+    if not hasattr(ng_tract.HyperedgeStore, "fade_members"):
+        pytest.skip("ng_tract without fade_members")
+    g = Graph(config={"sleep_downscale_d0": 0.1, "sleep_downscale_h": 0.05}, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("a", "b", "c", "d"):
+        g.create_node(node_id=nid)
+    g.create_synapse("a", "b", weight=0.3)
+    g.create_hyperedge({"a", "b", "c"}, hyperedge_id="kept")
+    g.create_hyperedge({"b", "c", "d"}, member_weights={"b": 0.02, "c": 0.02, "d": 0.015}, hyperedge_id="faded")
+    if not getattr(g, "_native_he", False):
+        pytest.skip("this build has no native hyperedge store")
+    return g
+
+
+def test_fade_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("CC_NG_HE_FADE", raising=False)
+    g = _fade_mind()
+    assert org.cc_group_fade(g) == {"ran": False, "hyperedges": 0, "members": 0, "removed": 0}
+    assert set(g.hyperedges.keys()) == {"kept", "faded"} and g.hyperedges["kept"].member_weights["a"] == 1.0
+
+
+def test_fade_scales_every_group_and_removes_the_one_with_nothing_left(monkeypatch):
+    monkeypatch.setenv("CC_NG_HE_FADE", "1")
+    g = _fade_mind()
+    res = org.cc_group_fade(g)
+    assert res["ran"] and res["hyperedges"] == 2 and res["removed"] == 1
+    assert set(g.hyperedges.keys()) == {"kept"}
+    assert g.hyperedges["kept"].member_weights["a"] == pytest.approx(1.0 * (1 - 0.1 * 0.05 / 1.05))
+    assert set(g.nodes.keys()) >= {"a", "b", "c", "d"} and len(list(g.synapses.keys())) == 1     # nodes and links stay
+    assert "faded" not in g._node_hyperedges.get("d", set())
+
+
+def test_fade_does_nothing_when_the_sleep_does_not_scale_links(monkeypatch):
+    monkeypatch.setenv("CC_NG_HE_FADE", "1")
+    g = _fade_mind()
+    g.config["sleep_downscale_d0"] = 0.0
+    assert org.cc_group_fade(g)["ran"] is False and set(g.hyperedges.keys()) == {"kept", "faded"}
+
+
+def test_fade_on_a_store_without_it_logs_once(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HE_FADE", "1")
+    g = _G(_Store())
+    with caplog.at_level("ERROR"):
+        assert org.cc_group_fade(g)["ran"] is False and org.cc_group_fade(g)["ran"] is False
+    assert sum("CC_NG_HE_FADE" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_the_tonic_engines_drive_names_the_tonic_too():
+    import tonic_engine
+    g = Graph(config={"tonic_unified_step": True})
+    g.create_node(node_id="a")
+    seen = []
+    g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append(g.__dict__.get("_evoked_source"))
+    tonic_engine._tonic_unified_drive(g, ["a"], [1.0], 1, None)
+    assert seen == ["tonic"] and "_evoked_source" not in g.__dict__
+
+
+# ---- [2026-12-07] CC_NG_GROWTH_CAUSE=2: both ways ----
+class _GrowStore2(_GrowStore):
+    def __init__(self):
+        super().__init__()
+        self.both = False
+
+    def set_growth_cause(self, on=False, both_ways=False):
+        self.growth_sets += 1
+        self.growth, self.both = bool(on), bool(on and both_ways)
+
+    def growth_both_ways(self):
+        return self.both
+
+
+def test_growth_value_two_sets_the_both_ways_form_and_a_change_is_followed(fake_mark, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkS))
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _G(_GrowStore2()); g.hyperedges = _GrowStore2(); g.config = {}
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "2")
+    org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert g.synapses.growth and g.synapses.both and g.hyperedges.both and g.synapses.growth_sets == 1
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "1")
+    org.cc_cause_mark(g)
+    assert g.synapses.growth and not g.synapses.both and not g.hyperedges.both
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "0")
+    org.cc_cause_mark(g)
+    assert not g.synapses.growth and not g.synapses.both
+
+
+def test_growth_value_two_on_a_wheel_without_it_logs_once_and_runs_the_plain_form(fake_mark, monkeypatch, caplog):
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "2")
+    g = _grow_world(monkeypatch)                                # stores with growth but no both-ways form
+    with caplog.at_level("ERROR"):
+        org.cc_cause_mark(g); org.cc_cause_mark(g)
+    assert g.synapses.growth and g.hyperedges.growth
+    assert sum("CC_NG_GROWTH_CAUSE=2" in r.getMessage() for r in caplog.records) == 1
+
+
+# ---- [2026-12-07] growth follows cause on the real engine: SPROUTING, by both of the engine's paths into the tally ----
+# Why: GROWTH1_1207's first two hours showed "tally fed 0, left out 0": the native step reaches the tally through
+#      PredictionBook.sprout_tally_feed, which the gate did not cover, so links sprouted from background as before.
+def _sprout_run(monkeypatch, growth, native_feed):
+    import ng_tract
+    if not hasattr(ng_tract.SynapseStore, "growth_both_ways"):
+        pytest.skip("ng_tract without growth follows cause")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_CAUSE_GROUPS", "CC_NG_HE_FOLLOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "2" if growth else "0")
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True,
+           "sprout_tally_enabled": True, "sprout_tally_slots": 8, "sprout_tally_theta": 2.0,
+           "sprout_tally_horizon_steps": 50, "native_sprout_feed_enabled": bool(native_feed)}
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("a", "e", "c", "d"):
+        g.create_node(node_id=nid)
+    if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()):
+        pytest.skip("this build does not run the native step with both native stores")
+    assert org.cc_enable_cause(g) is True
+    g.step()
+    for _occasion in range(3):                               # three occasions, more than the co-activation gap apart
+        for first, second in ((("a", "c"), ("e", "d")),):
+            org.cc_cause_seed(g, ["a", "e"], [1.0, 1.0], source="cc:conv::turn-1")     # a and e: one cause; c, d: none
+            for nid in first:
+                g.stimulate(nid, 2.0 * float(g.nodes[nid].threshold))
+            g.step()
+            for nid in second:
+                g.stimulate(nid, 2.0 * float(g.nodes[nid].threshold))
+            g.step()
+        for _ in range(8):
+            g.step()
+    pairs = {(s.pre_node_id, s.post_node_id) for s in g.synapses.values()}
+    return pairs, g
+
+
+@pytest.mark.parametrize("native_feed", [False, True])
+def test_a_real_step_sprouts_only_between_nodes_of_one_cause_with_the_switch(monkeypatch, native_feed):
+    off, _g = _sprout_run(monkeypatch, False, native_feed)
+    assert ("a", "e") in off and ("c", "d") in off           # without the switch any repeated co-firing sprouts
+    on, g = _sprout_run(monkeypatch, True, native_feed)
+    assert ("a", "e") in on                                  # one cause at both ends
+    assert not ({("c", "d"), ("a", "d"), ("c", "e")} & on)   # background, and a cause on one side only
+    fed, left = g.synapses.growth_counts()[2:]
+    assert fed >= 1 and left >= 1
+
+
+# ---- [2026-12-12] the Tonic cycle's sprout damper follows the pair's cause (config sprout_keep_source) ----
+# Why: since 10-21 the Tonic's drive runs the whole mind's step, so the RD s5 (B) damper was halving every pair that
+#      reached the bar in a step the Tonic ran, a turn's included (Josh 2026-12-12: "You can begin it").
+def _damped_run(monkeypatch, source, keep_source, native_feed=True):
+    import ng_tract
+    if not hasattr(ng_tract.SynapseStore, "cofire_tally_last_sources"):
+        pytest.skip("ng_tract without cofire_tally_last_sources")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW", "CC_NG_CAUSE_GROUPS", "CC_NG_HE_FOLLOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_GROWTH_CAUSE", "2")
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True,
+           "sprout_tally_enabled": True, "sprout_tally_slots": 8, "sprout_tally_theta": 2.0,
+           "sprout_tally_horizon_steps": 50, "native_sprout_feed_enabled": bool(native_feed)}
+    if keep_source is not None:
+        cfg["sprout_keep_source"] = keep_source
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for nid in ("a", "e", "c", "d"):
+        g.create_node(node_id=nid)
+    if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()):
+        pytest.skip("this build does not run the native step with both native stores")
+    assert org.cc_enable_cause(g) is True
+    damp = (1.5, 0.0)                                        # the damper at its hardest: every drawn pair is dropped
+    g.step(structural_damping=damp)
+    for _occasion in range(3):
+        org.cc_cause_seed(g, ["a", "e"], [1.0, 1.0], source=source)
+        g.stimulate("a", 2.0 * float(g.nodes["a"].threshold))
+        g.step(structural_damping=damp)
+        g.stimulate("e", 2.0 * float(g.nodes["e"].threshold))
+        g.step(structural_damping=damp)
+        for _ in range(8):
+            g.step(structural_damping=damp)
+    pairs = {(s.pre_node_id, s.post_node_id) for s in g.synapses.values()}
+    return pairs, g._sprout_tally_stats_dict()
+
+
+# [review 2026-12-12, Codex] both of the engine's paths into the tally (the daemon's default is the candidate-list one)
+@pytest.mark.parametrize("native_feed", [False, True])
+def test_without_the_key_the_damper_is_drawn_for_every_pair_as_before(monkeypatch, native_feed):
+    import neuro_foundation as NFm
+    draws = []
+    real = NFm.random.random
+    monkeypatch.setattr(NFm.random, "random", lambda: (draws.append(1), real())[1])
+    pairs, st = _damped_run(monkeypatch, "cc:conv::turn-1", None, native_feed)
+    assert ("a", "e") not in pairs and st.get("damped_dropped", 0) >= 1 and "damped_spared" not in st
+    assert len(draws) == st["damped_dropped"]                # one draw per accepted pair, as before
+
+
+@pytest.mark.parametrize("native_feed", [False, True])
+def test_with_the_key_a_turns_pair_is_kept_whole_in_a_damped_step(monkeypatch, native_feed):
+    import neuro_foundation as NFm
+    draws = []
+    real = NFm.random.random
+    monkeypatch.setattr(NFm.random, "random", lambda: (draws.append(1), real())[1])
+    pairs, st = _damped_run(monkeypatch, "cc:conv::turn-1", org._CC_SRC_TONIC, native_feed)
+    assert ("a", "e") in pairs
+    assert st.get("damped_spared", 0) >= 1 and st.get("damped_dropped", 0) == 0 and draws == []
+    assert st.get("sprouted_src_other", 0) >= 1 and st.get("sprouted_src_keep", 0) == 0
+    assert st.get("sprouted_src_unknown", 0) == 0
+
+
+@pytest.mark.parametrize("native_feed", [False, True])
+def test_with_the_key_the_threads_own_pair_is_still_drawn(monkeypatch, native_feed):
+    pairs, st = _damped_run(monkeypatch, "tonic", org._CC_SRC_TONIC, native_feed)
+    assert ("a", "e") not in pairs
+    assert st.get("damped_dropped", 0) >= 1 and st.get("damped_spared", 0) == 0
+
+
+def test_the_present_cause_for_the_queue_is_the_turns_own_source_number():
+    """[2026-12-08] cc_surfacing_present leaves the number the turn's recognition seeds the mark with."""
+    import types
+    import cc_ng_organism as O
+    g = types.SimpleNamespace()
+    k = O.cc_surfacing_present(g, "cc:conv::abc")
+    assert k == O._cc_source_id("cc:conv::abc") and g.__dict__["_surfacing_cause"] == k and k >= 2
+    assert O.cc_surfacing_present(g, None) == 0 and "_surfacing_cause" not in g.__dict__
