@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; punch #1297) -- feed_batch calls ng_tract.deposit_experience with its real
+#   signature (raw, source, [tract_path]). What: the call. Why: it raised TypeError on every batch since it was written
+#   (found by tests/test_cc_refeed.py, failing on every line). How: the form cc_ng_organism already uses.
 # [2026-07-07] Claude Code (Fable 5) — Orphaned-memory refeed through the conversational path
 # What: Trickle-feeds CC's orphaned vector_db memories (entries whose graph node was
 #   pruned) back through the LIVE daemon's existing ingest tract, where
@@ -204,12 +207,9 @@ def feed_batch(batch: list, tract_path: str) -> int:
     import ng_tract
     written = 0
     for _h, content in batch:
-        ng_tract.deposit_experience(
-            content=content.encode("utf-8"),
-            source="cc_gateway",
-            tract_path=tract_path,
-            content_type="text",
-        )
+        # [2026-12-19] the native function takes (raw, source, tract_paths) -- positional, a LIST of paths -- and has
+        # since ng-tract-rs e3c071a (2026-05-25); the keyword form written here 07-07 raised TypeError on the first frame.
+        ng_tract.deposit_experience(content.encode("utf-8"), "cc_gateway", [tract_path])
         written += 1
     return written
 
