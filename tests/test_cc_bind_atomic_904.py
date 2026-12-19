@@ -1,4 +1,8 @@
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; punch #1297) -- RETIRED test_ng_embed_is_unedited_vendored_file (Josh 2026-12-19:
+#   "yes, sounds good"). It asserted ng_embed.py, neuro_foundation.py, openclaw_hook.py, stream_parser.py and activation_persistence.py
+#   were byte-identical to the October base c5684334: a guard for that ONE build. All five have been changed on purpose since, with
+#   Josh's go, so it could not pass again. The file's other tests are untouched.
 # [2026-11-16] DudeMan CC (Claude Fable 5.2, laptop; NG suite repair #761) -- stale pin: test_generate_emergent_want_is_untouched compared the function
 #   to #905's version (ee94f7d2); two later deliberate commits changed that function: 26a0a11 ("CC emergent want text from the nodes' own words, never
 #   raw node ids") and d16df64 ("H2 #1136: hyperedge readers outside the step lock read member sets under it (H1 reader audit)"). RE-BASED again (same
@@ -213,15 +217,6 @@ def test_signatures_are_pinned():
     assert list(inspect.signature(org.drain_ingest_tract).parameters)[-2:] == ['hold_on_failure', 'per_text']
     assert inspect.signature(org.drain_ingest_tract).parameters['hold_on_failure'].default is False
     assert inspect.signature(org.drain_ingest_tract).parameters['per_text'].default is False
-
-
-def test_ng_embed_is_unedited_vendored_file():
-    """ng_embed.py is VENDORED (LAW 2): this build must not have touched it."""
-    import subprocess
-    out = subprocess.run(['git', '-C', str(_WORKTREE), 'diff', '--name-only', 'c568433434a99154b9f7652b77cbe43752d34324', '--',
-                          'ng_embed.py', 'neuro_foundation.py', 'openclaw_hook.py', 'stream_parser.py', 'activation_persistence.py'],
-                         capture_output=True, text=True)
-    assert out.stdout.strip() == ''
 
 
 # ------------------------------------------------------------------ A: the success path is byte-identical (golden: pass on base AND fix)
