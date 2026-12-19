@@ -1,4 +1,8 @@
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; punch #1297) -- _hook_ng imports its helper as tests.test_cc_recall_evoked (was the
+#   bare `import test_cc_recall_evoked`, which resolves only when some other test file has already put tests/ on sys.path: the two hook-path
+#   tests failed with ModuleNotFoundError when this file ran alone; so since 5435d5f, which added them). conftest puts the repo root on
+#   sys.path and tests/ is a package, the form test_cc_concept_habit.py and test_sprout_tally_sleep_keep.py use. No assertion changed.
 # [2026-11-27] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1201) -- CREATE
 # What: cc_recall_prepare with CC_RECALL_ONE_EMBED: one model run when the harvest embedder is ng_embed-backed, the
 #       old two runs otherwise; the re-score direction is the same to rounding.
@@ -90,7 +94,7 @@ def test_the_rescore_takes_the_vector_and_does_not_embed(monkeypatch):
 
 
 def _hook_ng(monkeypatch):
-    import test_cc_recall_evoked as ev
+    from tests import test_cc_recall_evoked as ev   # [2026-12-19 #1297] was a bare import (needs tests/ on sys.path)
     ng = ev._build_ng()
     emb = _Emb()
     emb.embed_text = lambda text, _e=emb: (setattr(_e, "calls", _e.calls + 1), np.array([1.0, 0.0], dtype=np.float32))[1]
