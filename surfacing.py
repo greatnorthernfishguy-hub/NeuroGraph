@@ -17,6 +17,15 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11 stack landing, outside review Codex gpt-6.3-astra) -- two fixes
+#   What: (1) the three "in force" notes a read leaves for its own merge (_mark_in_force, _cause_in_force,
+#         _one_place_in_force) are kept PER THREAD. (2) a failed question to the mark (depths, sources) is logged at
+#         WARNING, first and every 100th, and counted (mark_ask_failed), where it was DEBUG only.
+#   Why:  (1) the daemon answers a prompt, a tool call and the end of a turn on separate threads with no lock around
+#         get_surfaced; one read could reset the notes between another's scan and its merge, letting unmarked warm
+#         items in or losing one-place-per-idea. (2) Josh P370: no silent failures.
+#   How:  three class properties over one threading.local held on the instance; the code that reads and writes them is
+#         unchanged. Switches off = the notes are None / False for every thread, as before.
 # [2026-11-24] DudeMan CC (Claude Fable 5.2, laptop; punch #1251) -- tuned_weights() reports samples_in_cycle
 #   What: the number of shown nodes already scored into the weights' open cycle (ng_tract NodeStore.sf_weights_samples;
 #         the key is left out on a wheel without it). Why: after the 2026-11-24 go-live "0 cycles" could not be told
@@ -174,6 +183,7 @@ from __future__ import annotations
 
 import heapq
 import logging
+import threading
 from typing import Any, Dict, List, Optional
 
 from ces_config import CESConfig
@@ -212,6 +222,16 @@ class _SurfacedItem:
         return self.node_id == other.node_id
 
 
+def _per_thread(name, default):
+    """A SurfacingMonitor attribute kept per thread (2026-12-19: concurrent reads must not share their notes)."""
+    def _get(self):
+        return getattr(self.__dict__.setdefault("_in_force_local", threading.local()), name, default)
+
+    def _set(self, value):
+        setattr(self.__dict__.setdefault("_in_force_local", threading.local()), name, value)
+    return property(_get, _set)
+
+
 class SurfacingMonitor:
     """Monitors SNN firings and surfaces relevant knowledge.
 
@@ -220,6 +240,19 @@ class SurfacingMonitor:
         vector_db: ``SimpleVectorDB`` for content retrieval.
         ces_config: ``CESConfig`` with surfacing parameters.
     """
+
+    _mark_in_force = _per_thread("mark", None)
+    _cause_in_force = _per_thread("cause", None)
+    _one_place_in_force = _per_thread("one_place", False)
+
+    def _mark_ask_failed(self, what: str, exc: BaseException) -> None:
+        """Count a failed question to the cause mark and say it: first and every 100th (no silent failure)."""
+        n = self.__dict__.get("mark_ask_failed", 0) + 1
+        self.__dict__["mark_ask_failed"] = n
+        if n == 1 or n % 100 == 0:
+            logger.warning("surfacing: the cause mark could not be asked for %s (%s); %d such failures so far. "
+                           "The warm reading is %s for this read.", what, type(exc).__name__, n,
+                           "left out" if what == "depths" else "left in its own order")
 
     def __init__(
         self,
@@ -686,7 +719,7 @@ class SurfacingMonitor:
                 _d = _mk.depths(self._graph.nodes, [t["node_id"] for t in tuned], int(getattr(self._graph, "timestep", 0)))
                 tuned = [t for t, d in zip(tuned, _d) if int(d) >= 1]
             except Exception as exc:  # noqa: BLE001 -- the mark is busy or the read failed: show nothing unmarked
-                logger.debug("surfacing: the mark could not be asked about the tuned reading (%s)", type(exc).__name__)
+                self._mark_ask_failed("depths", exc)
                 tuned = []
         if tuned is not None:
             # [2026-11-24] two readings of what is on the mind, shown side by side (CES: sources are concatenated,
@@ -724,7 +757,7 @@ class SurfacingMonitor:
                         warm = [e for e, x in zip(warm, _s) if int(x) == _cause] + \
                                [e for e, x in zip(warm, _s) if int(x) != _cause]
                     except Exception as exc:  # noqa: BLE001 -- the mark is busy: the warm order stands
-                        logger.debug("surfacing: the mark could not be asked for sources (%s)", type(exc).__name__)
+                        self._mark_ask_failed("sources", exc)
                 return (merged + warm)[:max_items]
             for k in range(max(len(native), len(tuned))):
                 for src in (native, tuned):
