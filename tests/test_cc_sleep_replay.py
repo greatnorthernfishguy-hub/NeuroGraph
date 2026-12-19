@@ -9,6 +9,8 @@
 # Why:  docs superpowers/specs/2026-11-29-sleep-replay-design.md s7 (Josh 2026-12-05: "yes to build the replay half").
 # [2026-12-06] review fixes (Grok 4.7): the commit is the links-only sweep (no hyperedge thresholds), with a fallback; the
 #       floor is renewed before every drive.
+# [2026-12-19] the tag's ceiling is approached, never reached (ng-tract-rs replay_tag_add): expected tags go
+#       through soft(); needs the wheel that carries that change.
 # How:  fakes for the graph and the drive where the sequencing is tested; the real tonic_unified_drive for giving way.
 # -------------------
 """
@@ -78,6 +80,15 @@ def rig(monkeypatch):
     monkeypatch.setattr(tonic_thread, "tonic_unified_drive", drive)
     monkeypatch.setattr(org, "cc_cause_mark", lambda g, params=None: object())
     return drives
+
+
+def soft(*amounts, cap=4.0):
+    """What a replay tag reads after these raises: each closes part of what is left to the ceiling."""
+    import math
+    v = 0.0
+    for x in amounts:
+        v = cap - (cap - v) * math.exp(-x / cap)
+    return v
 
 
 def test_off_by_default_and_the_settings(rig):
@@ -300,17 +311,17 @@ def test_a_turn_is_tagged_by_its_surprise_after_its_deposit(monkeypatch):
     assert isinstance(org.cc_prediction_misses(g), int)         # the engine's own counter is there
     monkeypatch.setattr(org, "cc_prediction_misses", lambda graph: graph.__dict__.get("_misses", 0))
     assert org.cc_replay_tag_note(g, "cc:conv::t1") is True
-    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [0.1]     # taggable from the deposit on
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(soft(0.1))]     # taggable from the deposit on
     g.step(); g.step()
     g.__dict__["_misses"] = 4                                   # 2 a step: the first turn has no average yet -> 0.5
     assert org.cc_replay_tag_note(g, "cc:conv::t2") is True     # settles t1, notes t2
-    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.5)]
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(soft(0.1, 0.4))]
     g.step(); g.step()
     g.__dict__["_misses"] = 16                                  # 6 a step against the usual 2 -> 0.75
     assert org.cc_replay_tag_note(g, "cc:conv::t3") is True
-    assert g.nodes.replay_tag_get(["cc:conv::t2"]) == [pytest.approx(0.75)]
+    assert g.nodes.replay_tag_get(["cc:conv::t2"]) == [pytest.approx(soft(0.1, 0.65))]
     assert org.cc_replay_tag_settle(g) == 1                     # no step behind t3 yet: the neutral 0.5
-    assert g.nodes.replay_tag_get(["cc:conv::t3"]) == [pytest.approx(0.5)]
+    assert g.nodes.replay_tag_get(["cc:conv::t3"]) == [pytest.approx(soft(0.1, 0.4))]
     assert org.cc_replay_tag_settle(g) == 0                     # settled once, not twice
 
 
@@ -321,7 +332,7 @@ def test_a_note_from_before_a_restore_is_dropped_and_the_turn_keeps_its_first_ta
     assert org.cc_replay_tag_note(g, "cc:conv::t1") is True
     g.__dict__["_misses"] = 10                                  # the mind's counter is now behind the note
     assert org.cc_replay_tag_settle(g) == 0
-    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [0.1] and g.__dict__["_cc_tag_pending"] == []
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(soft(0.1))] and g.__dict__["_cc_tag_pending"] == []
 
 
 def test_a_revisit_waits_for_the_deposit_is_shared_and_leaves_the_turns_own_phrases_out(monkeypatch):
@@ -337,8 +348,8 @@ def test_a_revisit_waits_for_the_deposit_is_shared_and_leaves_the_turns_own_phra
     org._cc_replay_tag_revisit(g, c)                                                 # t2's own deposit brings c up
     assert org.cc_replay_tag_note(g, "cc:conv::t2") is True
     t1, t2 = g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2"])
-    assert t1 == pytest.approx(0.4)             # all of it to the OTHER turn under the concept (3 of 3 phrases)
-    assert t2 == pytest.approx(0.1)             # the depositing turn gets its first tag only, no revisit of itself
+    assert t1 == pytest.approx(soft(0.4))             # all of it to the OTHER turn under the concept (3 of 3 phrases)
+    assert t2 == pytest.approx(soft(0.1))             # the depositing turn gets its first tag only, no revisit of itself
 
 
 def test_a_concept_already_at_threshold_still_counts_as_a_revisit(monkeypatch):
@@ -357,9 +368,9 @@ def test_replay_takes_the_largest_tags_spends_them_and_fades_the_rest(monkeypatc
     res = org.cc_sleep_replay(g, -1)
     assert res["stopped"] is None and res["episodes"] == 2 and res["tags_left"] == 3, res
     t1, t2, t3 = g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"])
-    assert t2 == pytest.approx(0.9 * 0.3 * 0.7) and t3 == pytest.approx(0.6 * 0.3 * 0.7)    # replayed: spent, then faded
-    assert t1 == pytest.approx(0.2 * 0.7)                                                  # not replayed: faded only
+    assert t2 == pytest.approx(soft(0.9) * 0.3 * 0.7) and t3 == pytest.approx(soft(0.6) * 0.3 * 0.7)    # replayed: spent, then faded
+    assert t1 == pytest.approx(soft(0.2) * 0.7)                                                  # not replayed: faded only
     assert [x[0] for x in g.nodes.replay_by_tag(1)] == ["cc:conv::t2"]
     res = org.cc_sleep_replay(g, -1, should_stop=lambda: True)                             # a night cut short fades nothing
     assert res["stopped"] == "a turn arrived" and "tags_left" not in res
-    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.2 * 0.7)]
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(soft(0.2) * 0.7)]
