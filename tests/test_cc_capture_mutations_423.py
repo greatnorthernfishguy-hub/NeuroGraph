@@ -1,5 +1,8 @@
 """Real CC application functions extracted via AST; no NG constructors/models."""
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; stack landing #1295) -- the dual-pass test's namespace also carries
+#   `_cc_line_checked` and `_cc_line_count` (the input lines' value check and counter, read by the deposit path since the
+#   12-13 input lines work even when no line is passed). Harness-only; NO assertion changed.
 # [2026-11-16] DudeMan CC (Claude Fable 5.2, laptop; NG suite repair #761) -- the `functions()` namespace also carries
 #   `VDB_META_SLIM=False` (the module-level switch's default, off = the unchanged deposit this harness tests). Commit 6fa8ba0
 #   ("#1216 S1: CC_NG_VDB_META_SLIM (default off = unchanged) ...") made _cc_deposit_memory_node read that module constant,
@@ -152,6 +155,8 @@ def test_dual_pass_outcome_and_embedding_outside_lock(packer,monkeypatch,fail_in
     import sys
     ns=functions('_cc_deposit_memory_node','_CCConversationalDualPassEco','run_conversational_dual_pass','_cc_bind_conversational_topology','_cc_concepts_runnable')
     ns['_cc_concept_passes_floor']=lambda c:True
+    ns['_cc_line_checked']=lambda line:line   # [2026-12-19] the input lines' value check (stack landing); no line is passed here
+    ns['_cc_line_count']=lambda key,n=1:None   # [2026-12-19] the deposit counts 'turns_without_line' after the write (stack landing)
     g=Graph()
     class Embed:
         def dual_record_outcome(self,ecosystem,embedding,target_id,metadata,**kw):
