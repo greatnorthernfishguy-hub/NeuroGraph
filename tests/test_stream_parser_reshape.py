@@ -196,3 +196,20 @@ def test_feed_items_goes_through_the_queue():
         p.stop()
     assert p._chunks_processed == 1
     assert [i for i in IDS if g.nodes[i].voltage > 0] == ["n0", "n2", "n3"]
+
+
+def test_feed_items_says_whether_the_pieces_were_queued():
+    """[2026-12-19 second review] True only when queued; False when stopped, the items are empty or bad, or the queue
+    is full (the host counted a dropped hand-off as handed)."""
+    import queue
+    import types
+    from stream_parser import StreamParser
+    p = types.SimpleNamespace(_stopped=False, _queue=queue.Queue(maxsize=1))
+    assert StreamParser.feed_items(p, [("idea", [1.0])], source="t1") is True
+    assert StreamParser.feed_items(p, [("idea", [1.0])]) is False            # the queue is full
+    p._queue = queue.Queue(maxsize=5)
+    assert StreamParser.feed_items(p, [("idea", None)]) is False             # nothing usable
+    assert StreamParser.feed_items(p, [("only one value",)]) is False        # bad items
+    assert StreamParser.feed_items(p, [("idea", [1.0])]) is True and p._queue.qsize() == 1
+    p._stopped = True
+    assert StreamParser.feed_items(p, [("idea", [1.0])]) is False

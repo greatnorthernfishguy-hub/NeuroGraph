@@ -20,6 +20,12 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- second outside review (Codex gpt-6.3-astra), finding 4
+# What: feed_items returns True when the pieces were queued and False when they were not (stopped, bad or empty items,
+#       queue full). It returned None either way.
+# Why:  the host counted a dropped hand-off as handed. Josh P370: no silent failures.
+# How:  return values only; nothing about nudging, the queue or the thread changes. A caller that ignores the return
+#       behaves exactly as before.
 # [2026-02-22] Claude (Opus 4.6) — Initial implementation.
 #   What: StreamParser with background thread, Ollama embedding, nudge
 #         pipeline, and graceful fallback to hash/sentence-transformers.
@@ -198,23 +204,26 @@ class StreamParser:
         except queue.Full:
             logger.debug("Stream parser queue full, dropping text")
 
-    def feed_items(self, items: Any, exclude: Any = None, source: Any = None) -> None:
+    def feed_items(self, items: Any, exclude: Any = None, source: Any = None) -> bool:
         """[2026-12-01] Queue pieces that are already cut and embedded: ``items`` is a list of ``(text, vector)``.
 
         Each is nudged as one piece (no chunking, no embedding here). ``exclude`` is a set of node ids that are never
         nudged for these items (a turn's own new nodes). Non-blocking, same backpressure as ``feed``.
+
+        [2026-12-19] Returns True only when the pieces were QUEUED; False when the parser is stopped, the items were
+        bad or empty, or the queue was full (the caller counts what was really handed).
         """
         if self._stopped:
-            return
+            return False
         try:
             pairs = [(str(t), v) for t, v in items if v is not None]
             if isinstance(exclude, str):    # review 12-02: one id given bare, not a set of its letters
                 exclude = (exclude,)
         except Exception as exc:
             logger.debug("Stream parser feed_items: bad items: %s", exc)
-            return
+            return False
         if not pairs:
-            return
+            return False
         try:
             if source is None:
                 self._queue.put_nowait(("items", pairs, frozenset(exclude or ())))
@@ -222,6 +231,8 @@ class StreamParser:
                 self._queue.put_nowait(("items", pairs, frozenset(exclude or ()), source))
         except queue.Full:
             logger.debug("Stream parser queue full, dropping items")
+            return False
+        return True
 
     def pause(self) -> None:
         """Pause processing (thread stays alive, queue accumulates)."""
