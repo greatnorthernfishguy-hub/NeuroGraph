@@ -3,6 +3,12 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-20 10:05] DudeMan CC (SQ11) -- LOG ONLY: a recall of a second or more says where its seconds went
+#       ("recall parts: ..."), and an embedding of a second or more says how long, how many windows, which thread
+#       ("embed once: ..."). What: two helper functions and five clock marks in cc_pattern_completion_recall, two in
+#       cc_embed_windows_once. Why: WIN1_1219 (dev log 12-20): every prompt of 1,928 characters or more took 11 to
+#       276 s to answer and every one of 1,471 or fewer took 2.3 to 6.3 s, with no lock busy at the start; which
+#       stage takes the seconds is not logged anywhere. How: time.monotonic marks; no behaviour change.
 # [2026-12-19 21:12] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the replay tags fade once per SLEEP
 # What: cc_replay_tag_fade (new); cc_sleep_replay no longer fades at its end.
 # Why:  replay design s9.3 says a tag "fades in lived time"; as built it faded only on a night replay finished (found
@@ -8431,6 +8437,7 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
     try:
         from surface_resolver import resolve_surface_content
         harvest_skip = prepared is not None and prepared.harvest_status == "failed"
+        _parts = [("start", time.monotonic())]   # [2026-12-20] where a slow recall's seconds go (log only)
         cue_vec = None   # [2026-11-27] CC_RECALL_CUE_NG_EMBED: the cue's vector from ng_embed, handed to the harvest
         if prepared is not None and prepared.harvest_status == "warm":
             if getattr(prepared, "cue_direct", False):
@@ -8443,6 +8450,7 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
             except Exception as exc:
                 logger.debug("recall: direct cue embed failed, the harvest embeds as before: %s", type(exc).__name__)
         _cue_kw = {"query_vec_override": cue_vec} if cue_vec is not None else {}
+        _parts.append(("cue_embed", time.monotonic()))
         novelty = cc_novelty(state, ng.graph) if state is not None else 0.5
         cfg = ng.graph.config
         old_max = cfg.get("max_surfaced", 10)
@@ -8486,6 +8494,7 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
                 cfg["prime_threshold"] = old_thresh
                 cfg["propagation_steps"] = old_steps
 
+        _parts.append(("harvest", time.monotonic()))
         # #1131 F (gated): evoked minus spontaneous. The stimulus-free sweep runs right
         # AFTER the harvest (not before) so the two propagations are adjacent: the
         # harvest embeds the query first, and read mode restores every voltage, so the
@@ -8559,6 +8568,7 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
         # as a keyframe -- is removed.  It discarded the keyframe's delta, which is a
         # cut; a promoted node now stays whole at every distance and the budget
         # decides whether it survives.)
+        _parts.append(("evoked_rescore", time.monotonic()))
         out = []
         for r in surfaced:
             nid = r.get("node_id") or r.get("id")
@@ -8573,6 +8583,7 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
             out.append({"node_id": nid, "score": r.get("strength", 0.0), "content": text,
                         "prefetch_origin": nid in promoted_ids})
 
+        _parts.append(("resolve", time.monotonic()))
         # Lever 2: selectivity re-rank (gated). Divide each candidate's strength
         # by its baseline firing rate so hubs (fire for everything) sink and
         # nodes that fired unusually for THIS query rise; then take top-k from
@@ -8603,11 +8614,31 @@ def cc_pattern_completion_recall(ng: Any, query: str, k: int = 5,
             if survived:
                 _PITH_METRICS.prefetch_hits += survived
 
+        _cc_recall_parts_log(_parts, query, out)
         return final
     except Exception as exc:
         logger.debug("cc_pattern_completion_recall failed (non-fatal): %s", exc)
         _cc_report(on_error, exc)
         return []
+
+
+_CC_RECALL_PARTS_LOG_S = 1.0   # a recall at least this long says where its seconds went (a log line, nothing else)
+
+
+def _cc_recall_parts_log(parts, query, out) -> None:
+    """[2026-12-20] One INFO line for a recall of a second or more: seconds per stage (cue embed, harvest = vector
+    search + the sweep, evoked / rescore, whole-text resolve, rank). Never raises; changes nothing."""
+    try:
+        now = time.monotonic()
+        total = now - parts[0][1]
+        if total < _CC_RECALL_PARTS_LOG_S:
+            return
+        seq = list(parts) + [("rank", now)]
+        spans = " ".join("%s=%.2f" % (seq[i][0], seq[i][1] - seq[i - 1][1]) for i in range(1, len(seq)))
+        logger.info("recall parts: total=%.2fs %s query_chars=%d results=%d resolved_chars=%d", total, spans,
+                    len(query or ""), len(out), sum(len(i.get("content") or "") for i in out))
+    except Exception as exc:
+        logger.debug("recall parts line failed: %r", exc)
 
 
 def _format_cc_recall_block(results: List[Dict[str, Any]]) -> str:
@@ -8975,6 +9006,17 @@ def cc_embed_once_stats() -> dict:
                 "waited": st["waited"], "kept": len(st["done"])}
 
 
+def _cc_embed_once_log(what, t0, text, res) -> None:
+    """[2026-12-20] One INFO line when embedding a text took a second or more (log only; never raises)."""
+    try:
+        secs = time.monotonic() - t0
+        if secs >= _CC_RECALL_PARTS_LOG_S:
+            logger.info("embed once: %s %.2fs chars=%d windows=%s thread=%s", what, secs, len(text or ""),
+                        len(getattr(res, "windows", ()) or ()) if res is not None else "-", threading.current_thread().name[:24])
+    except Exception as exc:
+        logger.debug("embed once line failed: %r", exc)
+
+
 def cc_embed_windows_once(text: str) -> Any:
     """ng_embed's WindowedEmbedding for `text` (pooled vector + window vectors), computed once while the text is
     among the last few asked for. Switch off: a plain embed_windows call. RAISES when ng_embed does; a failure is
@@ -8996,7 +9038,9 @@ def cc_embed_windows_once(text: str) -> Any:
         if mine:
             ev = st["flying"][key] = threading.Event()
     if not mine:
+        _t0 = time.monotonic()
         ev.wait(timeout=_CC_EMBED_ONCE_WAIT_S)
+        _cc_embed_once_log("waited for another thread's run", _t0, text, None)
         with st["lock"]:
             hit = st["done"].get(key)
             if hit is not None:
@@ -9004,7 +9048,9 @@ def cc_embed_windows_once(text: str) -> Any:
                 return hit
         return NGEmbed.get_instance().embed_windows(text)   # the first asker failed or timed out: this one's own try
     try:
+        _t0 = time.monotonic()
         res = NGEmbed.get_instance().embed_windows(text)
+        _cc_embed_once_log("ran the model", _t0, text, res)
         with st["lock"]:
             st["computed"] += 1
             if len(getattr(res, "windows", ()) or ()) <= _CC_EMBED_ONCE_MAX_WINDOWS:
