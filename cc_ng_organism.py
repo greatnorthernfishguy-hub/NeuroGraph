@@ -5476,8 +5476,11 @@ def cc_replay_tag_fade(graph, params=None):
     # [2026-12-19 outside review] turns still waiting for their surprise are settled first, so a turn's whole tag
     # ages together (a sleep forced in mid conversation runs no replay, and replay was the only other place that
     # settled before a night): unsettled, 0.1 faded to 0.07 and then gained its full surprise unfaded.
-    cc_replay_tag_settle(graph)
-    return int(fade(float(p["tag_fade"])))
+    # One hold of the step lock (re-entrant) over both: a deposit that slipped in between them was noted at 0.1,
+    # faded to 0.07, and then gained its whole surprise unfaded [second outside review].
+    with graph._step_lock:
+        cc_replay_tag_settle(graph)
+        return int(fade(float(p["tag_fade"])))
 
 
 def _cc_replay_commit(graph, reward: float, scope) -> None:

@@ -385,12 +385,30 @@ def test_replay_takes_the_largest_tags_and_spends_them_and_the_sleep_fades_every
 
 
 def test_the_sleeps_fade_settles_waiting_turns_first(monkeypatch):
-    # [2026-12-19 outside review] a forced sleep runs no replay, so nothing had settled the day's last turns
+    # [2026-12-19 outside reviews] a forced sleep runs no replay, so nothing had settled the day's last turns; and
+    # the settling and the fade are one hold of the step lock
     g, c = _tag_graph(monkeypatch)
     monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
-    calls = []
-    monkeypatch.setattr(org, "cc_replay_tag_settle", lambda graph: calls.append("settle") or 0)
-    real = g.nodes.replay_tag_fade
-    g.nodes.replay_tag_add(["cc:conv::t1"], [0.5])
-    assert org.cc_replay_tag_fade(g) == 1 and calls == ["settle"]
-    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.35)]
+    monkeypatch.setattr(org, "cc_prediction_misses", lambda graph: 0)
+    assert org.cc_replay_tag_note(g, "cc:conv::t1") is True     # a real waiting turn: 0.1 until it is settled
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [0.1] and g.__dict__["_cc_tag_pending"]
+    held, real_settle, real_fade = [], org.cc_replay_tag_settle, g.nodes.replay_tag_fade
+
+    class Nodes:
+        def __getattr__(self, name):
+            return getattr(real_nodes, name)
+
+        def replay_tag_fade(self, keep, *a):
+            held.append(("fade", g._step_lock._is_owned()))
+            return real_fade(keep, *a)
+    real_nodes = g.nodes
+    monkeypatch.setattr(org, "cc_replay_tag_settle",
+                        lambda graph: (held.append(("settle", graph._step_lock._is_owned())), real_settle(graph))[1])
+    g.nodes = Nodes()
+    try:
+        assert org.cc_replay_tag_fade(g) == 1
+    finally:
+        g.nodes = real_nodes
+    assert held == [("settle", True), ("fade", True)]           # in that order, under one hold
+    assert not g.__dict__["_cc_tag_pending"]
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.5 * 0.7)]    # settled to 0.5, THEN faded
