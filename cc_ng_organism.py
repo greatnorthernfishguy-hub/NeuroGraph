@@ -5473,6 +5473,10 @@ def cc_replay_tag_fade(graph, params=None):
     if fade is None:
         logger.warning("cc_replay_tag_fade: the node store has no replay_tag_fade; the tags do not fade")
         return None
+    # [2026-12-19 outside review] turns still waiting for their surprise are settled first, so a turn's whole tag
+    # ages together (a sleep forced in mid conversation runs no replay, and replay was the only other place that
+    # settled before a night): unsettled, 0.1 faded to 0.07 and then gained its full surprise unfaded.
+    cc_replay_tag_settle(graph)
     return int(fade(float(p["tag_fade"])))
 
 

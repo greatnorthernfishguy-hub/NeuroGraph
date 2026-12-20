@@ -382,3 +382,15 @@ def test_replay_takes_the_largest_tags_and_spends_them_and_the_sleep_fades_every
     monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "0")
     assert org.cc_replay_tag_fade(g) is None                                               # tag off: nothing fades
     assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.2 * 0.7 * 0.7)]
+
+
+def test_the_sleeps_fade_settles_waiting_turns_first(monkeypatch):
+    # [2026-12-19 outside review] a forced sleep runs no replay, so nothing had settled the day's last turns
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    calls = []
+    monkeypatch.setattr(org, "cc_replay_tag_settle", lambda graph: calls.append("settle") or 0)
+    real = g.nodes.replay_tag_fade
+    g.nodes.replay_tag_add(["cc:conv::t1"], [0.5])
+    assert org.cc_replay_tag_fade(g) == 1 and calls == ["settle"]
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.35)]
