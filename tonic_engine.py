@@ -37,6 +37,7 @@ Laws observed:
     - All thresholds are bootstrap scaffolding.
 
 # ---- Changelog ----
+# [2026-12-20] DudeMan CC (Claude Fable 5.2, laptop; SQ11, assembly G3 Part A) -- log only: the over-budget line gains step_lock_wait / step_lock_hold / holds / mind_scan for THAT tick, and autostep_lock_wait. What: deltas of the thread's _unified_stats sums across the tick. Why: design 2026-12-20-the-tick-off-the-lock s4 Part A (which of a slow tick's seconds are waiting for the step lock, which are the Python scan, which are steps). How: _tick_lock_mark() at the tick's start, _tick_lock_delta() in the log call; appended fields only, the existing ones unchanged.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11, outside review Codex gpt-6.3-astra, punch #1299 (2)) -- follow links
 #   What: a thread node's leads hold one entry per destination (its strongest link); a failed read of its links is
 #         counted (_follow_read_failed) and logged at WARNING, first and every 100th.
@@ -876,6 +877,18 @@ class TonicEngine:
         except Exception:
             pass
 
+    def _tick_lock_mark(self):
+        """[2026-12-20] Part A, log only: the thread's running sums (step-lock wait, hold, holds, mind scan)."""
+        st = getattr(self._tonic_thread, "_unified_stats", None) or {}
+        return (float(st.get("wait_ms_sum", 0.0)), float(st.get("hold_ms_sum", 0.0)),
+                int(st.get("holds", 0)), float(st.get("scan_ms_sum", 0.0)))
+
+    def _tick_lock_delta(self):
+        """This tick's share of those sums: (wait ms, hold ms, holds, scan ms)."""
+        a = getattr(self, "_tick_lock_mark0", None) or (0.0, 0.0, 0, 0.0)
+        b = self._tick_lock_mark()
+        return (b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3])
+
     def _record_stage_ms(self, name: str, elapsed_ms: float) -> None:
         """Store one stage sample. Never raises; never grows storage."""
         try:
@@ -927,6 +940,7 @@ class TonicEngine:
         know to skip, but it never blocks waiting for anyone.
         """
         self._reset_stage_samples()
+        self._tick_lock_mark0 = self._tick_lock_mark()   # [2026-12-20] Part A, log only
         t_latent = time.perf_counter()
         try:
             return self._generate_latent_token_inner()
@@ -1480,6 +1494,7 @@ class TonicEngine:
                     t_auto = time.perf_counter()
                     try:
                         with self._graph._step_lock:
+                            self._autostep_lock_wait_ms = (time.perf_counter() - t_auto) * 1000.0   # [2026-12-20] Part A
                             self._graph.step()
                     except Exception as exc:
                         logger.debug("Autostep error: %s", exc)
@@ -1503,7 +1518,9 @@ class TonicEngine:
                         "Tonic tick over budget: %.3fs (budget %.1fs, nodes=%d, ema=%.1fms, "
                         "feature_extract=%.1fms model_feature_extract=%.1fms "
                         "body_lock_wait=%.1fms transformer_forward=%.1fms "
-                        "propagate=%.1fms ouroboros=%.1fms latent=%.1fms autostep=%.1fms)",
+                        "propagate=%.1fms ouroboros=%.1fms latent=%.1fms autostep=%.1fms "
+                        "step_lock_wait=%.1fms step_lock_hold=%.1fms holds=%d mind_scan=%.1fms "
+                        "autostep_lock_wait=%.1fms)",
                         elapsed, self._config.tick_budget_seconds,
                         len(self._graph.nodes), self._ema_tick_ms,
                         self._stage_last_ms.get("feature_extract", 0.0),
@@ -1514,6 +1531,8 @@ class TonicEngine:
                         self._stage_last_ms.get("ouroboros", 0.0),
                         self._stage_last_ms.get("latent", 0.0),
                         self._stage_last_ms.get("autostep", 0.0),
+                        *self._tick_lock_delta(),
+                        getattr(self, "_autostep_lock_wait_ms", 0.0),
                     )
                 except Exception:
                     try:

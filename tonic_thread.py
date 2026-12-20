@@ -26,6 +26,7 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
+# [2026-12-20] DudeMan CC (Claude Fable 5.2, laptop; SQ11, assembly G3 Part A) -- log only: the drive's step-lock waits are SUMMED (wait_ms_sum) and the Ouroboros's read of the mind is timed (scan_ms_sum, scans) in _unified_stats. What: three counters, nothing else. Why: design 2026-12-20-the-tick-off-the-lock s4 Part A: a tick's seconds were never split into waiting for the step lock, scanning in Python, and stepping. How: added beside the existing wait_ms_last / hold_ms_sum; read by status() and by the engine's over-budget line.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- review fix (Codex, stack landing): a fallback that was silent now logs a WARNING. What/Why/How: see the dated comment at the spot; Josh P370, no silent failures.
 # [2026-12-13 14:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- narrowed read: failures and gates made visible
 # What: (1) a failed lookup of the setting logs ERROR and is counted (_read_own_config_errors) instead of switching the
@@ -246,7 +247,8 @@ def tonic_unified_damping(graph: Any) -> Tuple[float, float]:
 def new_unified_stats() -> Dict[str, Any]:
     return {"drives": 0, "holds": 0, "steps": 0, "fired": 0, "sprouted": 0, "pruned": 0, "primed": 0,
             "timestep_advance": 0, "interleaved_steps": 0, "wait_ms_last": 0.0, "wait_ms_max": 0.0,
-            "hold_ms_last": 0.0, "hold_ms_max": 0.0, "hold_ms_sum": 0.0, "errors": 0}
+            "hold_ms_last": 0.0, "hold_ms_max": 0.0, "hold_ms_sum": 0.0, "errors": 0,
+            "wait_ms_sum": 0.0, "scan_ms_sum": 0.0, "scans": 0}
 
 
 def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], steps: int,
@@ -355,6 +357,7 @@ def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], 
                     stats["holds"] = stats.get("holds", 0) + 1
                     stats["wait_ms_last"] = wait_ms
                     stats["wait_ms_max"] = max(stats.get("wait_ms_max", 0.0), wait_ms)
+                    stats["wait_ms_sum"] = stats.get("wait_ms_sum", 0.0) + wait_ms   # [2026-12-20] Part A, log only
                     stats["hold_ms_last"] = hold_ms
                     stats["hold_ms_max"] = max(stats.get("hold_ms_max", 0.0), hold_ms)
                     stats["hold_ms_sum"] = stats.get("hold_ms_sum", 0.0) + hold_ms
@@ -606,8 +609,12 @@ class TonicThread:
             self._valence_refresh_counter += 1
 
         # READ: what does the graph consider active right now?
+        _t_scan = time.perf_counter()   # [2026-12-20] Part A, log only: the read of the whole mind, timed
         he_index = self._build_he_index()  # #347: built once, O(1) lookups below
         active_nodes = self._read_active_nodes(he_index)
+        _us = self._unified_stats
+        _us["scan_ms_sum"] = _us.get("scan_ms_sum", 0.0) + (time.perf_counter() - _t_scan) * 1000.0
+        _us["scans"] = _us.get("scans", 0) + 1
 
         if not active_nodes:
             # Nothing active. That's ok — rest is valid.

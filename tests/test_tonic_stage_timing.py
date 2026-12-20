@@ -477,6 +477,11 @@ def test_over_budget_log_includes_stages_only_when_over(loader, monkeypatch, cap
         "ouroboros",
         "latent",
         "autostep",
+        "step_lock_wait",      # [2026-12-20] Part A of the tick-off-the-lock design, log only
+        "step_lock_hold",
+        "holds",
+        "mind_scan",
+        "autostep_lock_wait",
     ):
         assert name in msg
 
