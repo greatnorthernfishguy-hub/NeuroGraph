@@ -5350,7 +5350,7 @@ def cc_replay_tag_note(graph, forest_id) -> bool:
             if int(graph.nodes.replay_tag_add([str(forest_id)], [_CC_TAG_FIRST])) < 1:
                 # [2026-12-19 outside review] the store does not hold this turn: it was reported as noted and a
                 # settlement was queued for a node that is not there
-                logger.warning("cc_replay_tag_note: the store holds no node %s: no replay tag noted", str(forest_id)[:60])
+                logger.warning("cc_replay_tag_note: the store holds no node for this turn: no replay tag noted")   # no id in the log (review)
                 return False
             m = cc_prediction_misses(graph)
             if m is None:
