@@ -5553,6 +5553,9 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
             if done:
                 res["episodes"] += 1
                 res["today" if int(tier) == 0 else "stirred"] += 1
+                # [2026-12-19] what each replayed turn carried and was paid, in the night's order (design s10.7:
+                # "the pay each turn got is not logged per turn today"): [tag or surprise, reward a pass, passes]
+                res.setdefault("turns", []).append([round(float(surprise), 4), round(reward, 4), done])
                 if _tag:        # capture spends the tag: a replayed turn drops down the list
                     graph.nodes.replay_tag_spend([forest], float(p["tag_spend"]))
             if res["stopped"]:

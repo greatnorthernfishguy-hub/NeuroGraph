@@ -366,6 +366,8 @@ def test_replay_takes_the_largest_tags_and_spends_them_and_the_sleep_fades_every
     g.nodes.replay_tag_add(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"], [0.2, 0.9, 0.6])
     res = org.cc_sleep_replay(g, -1)
     assert res["stopped"] is None and res["episodes"] == 2 and "tags_left" not in res, res
+    assert [t[0] for t in res["turns"]] == [0.9, 0.6] and all(t[2] >= 1 for t in res["turns"])    # tag, pay, passes
+    assert res["turns"][0][1] == pytest.approx(1.0) and res["turns"][1][1] == pytest.approx(0.5 + 0.5 * 0.6 / 0.9, abs=1e-3)
     t1, t2, t3 = g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"])
     assert (t1, t2, t3) == (pytest.approx(0.2), pytest.approx(0.9 * 0.3), pytest.approx(0.6 * 0.3))   # spent, not faded
     assert org.cc_replay_tag_fade(g) == 3                                                  # the sleep's own fade
