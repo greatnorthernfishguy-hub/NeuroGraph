@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-19 20:20] DudeMan CC (SQ11; outside review Codex gpt-6.3-astra of the replay tag) -- cc_replay_tag_note says
+#       False (and logs) when the store holds no node for the turn, instead of queueing a settlement for it;
+#       cc_replay_tag_settle's failure is a WARNING. The tag itself has no ceiling now (ng-tract-rs 61977e0).
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- second outside review (Codex gpt-6.3-astra) of the 12-19 fixes
 # What: (1) cc_growth_params: CC_NG_TONIC_HE_BONUS is "unset" only when the name is absent; an empty, malformed or
 #       non-finite value is a bad value: said once per value, changes nothing, never removes a saved bonus.
@@ -5329,7 +5332,7 @@ def cc_replay_tag_settle(graph) -> int:
                     ids.append(str(forest)); amounts.append(float(sv) - _CC_TAG_FIRST)
             return int(graph.nodes.replay_tag_add(ids, amounts)) if ids else 0
     except Exception as exc:  # noqa: BLE001 -- a tag must never break a deposit or a sleep
-        logger.debug("cc_replay_tag_settle failed (%r)", exc)
+        logger.warning("cc_replay_tag_settle failed (%r): the waiting turns keep their first tag only", exc)   # [2026-12-19] was debug
         return 0
 
 
@@ -5344,7 +5347,11 @@ def cc_replay_tag_note(graph, forest_id) -> bool:
         with graph._step_lock:
             cc_replay_tag_settle(graph)
             _cc_replay_tag_revisit_apply(graph, str(forest_id))
-            graph.nodes.replay_tag_add([str(forest_id)], [_CC_TAG_FIRST])
+            if int(graph.nodes.replay_tag_add([str(forest_id)], [_CC_TAG_FIRST])) < 1:
+                # [2026-12-19 outside review] the store does not hold this turn: it was reported as noted and a
+                # settlement was queued for a node that is not there
+                logger.warning("cc_replay_tag_note: the store holds no node %s: no replay tag noted", str(forest_id)[:60])
+                return False
             m = cc_prediction_misses(graph)
             if m is None:
                 return False

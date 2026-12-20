@@ -1,6 +1,8 @@
 """Sleep replay, stage A (TRIAL, CC_NG_SLEEP_REPLAY): the engine side.
 
 # ---- Changelog ----
+# [2026-12-19 20:20] the replay tag has NO ceiling (ng-tract-rs 61977e0; the approached ceiling of 0c2d45b's wheel was
+#       rejected in outside review): expected tags are plain sums again; a turn the store does not hold is not noted.
 # [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- CREATE
 # What: off by default; it does not run without the cause mark or without the store's chooser; an episode is driven
 #       forward (turn, phrases, concepts), spaced, with a commit scoped to it after each pass, sized by surprise; a turn
@@ -312,6 +314,14 @@ def test_a_turn_is_tagged_by_its_surprise_after_its_deposit(monkeypatch):
     assert org.cc_replay_tag_settle(g) == 1                     # no step behind t3 yet: the neutral 0.5
     assert g.nodes.replay_tag_get(["cc:conv::t3"]) == [pytest.approx(0.5)]
     assert org.cc_replay_tag_settle(g) == 0                     # settled once, not twice
+
+
+def test_a_turn_the_store_does_not_hold_is_not_reported_as_noted(monkeypatch):
+    # [2026-12-19 outside review] the note said True and queued a settlement for a node that is not there
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    assert org.cc_replay_tag_note(g, "cc:conv::nobody") is False
+    assert not g.__dict__.get("_cc_tag_pending")
 
 
 def test_a_note_from_before_a_restore_is_dropped_and_the_turn_keeps_its_first_tag(monkeypatch):
