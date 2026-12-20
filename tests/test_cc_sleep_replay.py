@@ -359,17 +359,24 @@ def test_a_concept_already_at_threshold_still_counts_as_a_revisit(monkeypatch):
     assert g.__dict__.get("_cc_tag_revisits") == [c]
 
 
-def test_replay_takes_the_largest_tags_spends_them_and_fades_the_rest(monkeypatch):
+def test_replay_takes_the_largest_tags_and_spends_them_and_the_sleep_fades_every_tag(monkeypatch):
     g, c = _tag_graph(monkeypatch)
     monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
     monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "2")
     g.nodes.replay_tag_add(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"], [0.2, 0.9, 0.6])
     res = org.cc_sleep_replay(g, -1)
-    assert res["stopped"] is None and res["episodes"] == 2 and res["tags_left"] == 3, res
+    assert res["stopped"] is None and res["episodes"] == 2 and "tags_left" not in res, res
+    t1, t2, t3 = g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"])
+    assert (t1, t2, t3) == (pytest.approx(0.2), pytest.approx(0.9 * 0.3), pytest.approx(0.6 * 0.3))   # spent, not faded
+    assert org.cc_replay_tag_fade(g) == 3                                                  # the sleep's own fade
     t1, t2, t3 = g.nodes.replay_tag_get(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"])
     assert t2 == pytest.approx(0.9 * 0.3 * 0.7) and t3 == pytest.approx(0.6 * 0.3 * 0.7)    # replayed: spent, then faded
     assert t1 == pytest.approx(0.2 * 0.7)                                                  # not replayed: faded only
     assert [x[0] for x in g.nodes.replay_by_tag(1)] == ["cc:conv::t2"]
-    res = org.cc_sleep_replay(g, -1, should_stop=lambda: True)                             # a night cut short fades nothing
-    assert res["stopped"] == "a turn arrived" and "tags_left" not in res
-    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.2 * 0.7)]
+    res = org.cc_sleep_replay(g, -1, should_stop=lambda: True)                             # a night cut short ...
+    assert res["stopped"] == "a turn arrived"
+    assert org.cc_replay_tag_fade(g) == 3                                                  # ... still fades at its sleep
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.2 * 0.7 * 0.7)]
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "0")
+    assert org.cc_replay_tag_fade(g) is None                                               # tag off: nothing fades
+    assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.2 * 0.7 * 0.7)]

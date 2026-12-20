@@ -3,6 +3,12 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-19 21:12] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the replay tags fade once per SLEEP
+# What: cc_replay_tag_fade (new); cc_sleep_replay no longer fades at its end.
+# Why:  replay design s9.3 says a tag "fades in lived time"; as built it faded only on a night replay finished (found
+#       by the law review of design s10, 12-19). Josh 12-19: "get started on some of the work fixing the fault in the
+#       replay. Then finish it after the run."
+# How:  the daemon calls it at each completed sleep (its _sleep_tag_fade). NOT in a run, NOT reviewed, NOT landed.
 # [2026-12-19 20:20] DudeMan CC (SQ11; outside review Codex gpt-6.3-astra of the replay tag) -- cc_replay_tag_note says
 #       False (and logs) when the store holds no node for the turn, instead of queueing a settlement for it;
 #       cc_replay_tag_settle's failure is a WARNING. The tag itself has no ceiling now (ng-tract-rs 61977e0).
@@ -5452,6 +5458,24 @@ def _cc_replay_drive(graph, ids, strength: float, drive_fn, source=None) -> int:
     return len(nn)
 
 
+def cc_replay_tag_fade(graph, params=None):
+    """One sleep's fade of every replay tag (replay design s9.3: "Time passes: fades in lived time"). Called by the
+    daemon once per COMPLETED sleep, whether or not that sleep's replay ran, finished or was woken; the sleep comes
+    round by the mind's own awake clock, so one sleep is the unit of time the tags fade by. Returns how many tags are
+    still above 0, or None when replay or its tag is off or the store has no tag column. Raises nothing it does not
+    log: the caller's sleep goes on.
+    [2026-12-19 law review of design s10] the fade used to sit at the end of cc_sleep_replay and ran only on a night
+    replay FINISHED: on a mind that is often woken the tags never faded and the same turns led every night."""
+    p = params or cc_replay_params()
+    if not p.get("on") or not p.get("tag"):
+        return None
+    fade = getattr(graph.nodes, "replay_tag_fade", None)
+    if fade is None:
+        logger.warning("cc_replay_tag_fade: the node store has no replay_tag_fade; the tags do not fade")
+        return None
+    return int(fade(float(p["tag_fade"])))
+
+
 def _cc_replay_commit(graph, reward: float, scope) -> None:
     """The capture: commit the eligibility traces of the links that touch the episode, by `reward`. Links only. The
     hyperedge-threshold half of Graph.inject_reward is left out on purpose (review 2026-12-06): it lowers the threshold
@@ -5533,8 +5557,8 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
                     graph.nodes.replay_tag_spend([forest], float(p["tag_spend"]))
             if res["stopped"]:
                 break
-        if _tag and not res["stopped"]:      # a night's replay that ran to its end fades what is left
-            res["tags_left"] = int(graph.nodes.replay_tag_fade(float(p["tag_fade"])))
+        # [2026-12-19] the tags' fade is no longer here: it belongs to the sleep (cc_replay_tag_fade below), so a
+        # night that a turn cut short, and a sleep that ran no replay at all, fade the tags too
         res["steps"] = int(graph.timestep) - ts0
     except Exception as exc:  # noqa: BLE001 -- a replay must never break a sleep
         res["stopped"] = "error: %r" % (exc,)
