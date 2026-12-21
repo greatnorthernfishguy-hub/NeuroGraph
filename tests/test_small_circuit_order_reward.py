@@ -9,6 +9,9 @@
 # How:  six nodes, links at 0.3. Homeostatic scaling is set out of reach, because the rig fires b by stimulation and
 #       scaling would then lower every input of b alike (measured: 0.300 to 0.224 in 30 occasions, a link from a
 #       silent node the same), which is the rig and not the rule under test.
+# [2026-12-21 00:01] DudeMan CC -- the timing test replaced by a single-pairing one at full precision (the trace fades
+#   over about 100 steps; the earlier claim of no timing effect was wrong), and two pins added: the rate enters
+#   twice; one reward weakens the reverse link more than it strengthens the forward one.
 # -------------------
 import logging
 
@@ -85,10 +88,46 @@ def test_KNOWN_STATE_thirty_full_rewards_move_the_forward_link_by_less_than_a_hu
     assert plain > 5 * rewarded
 
 
-def test_KNOWN_STATE_a_reward_twelve_steps_later_commits_as_much_as_one_two_steps_later():
-    soon = _run(reward=1.0, scope=("a", "b"), reward_at=3)["a>b"]
-    late = _run(reward=1.0, scope=("a", "b"), reward_at=15)["a>b"]
-    assert late == pytest.approx(soon, abs=1e-3)
+def _one_pairing(delay, rate=0.03):
+    """a fires, b the next step, then `delay` quiet steps, then ONE global reward of +1. Returns (the forward link's
+    trace just before the reward, its weight change, the reverse link's weight change)."""
+    logging.disable(logging.WARNING)
+    try:
+        g, ids = _mind({"learning_rate": rate})
+        for _ in range(5):
+            g.step()
+        _fire(g, "a"); g.step()
+        _fire(g, "b"); g.step()
+        for _ in range(delay):
+            g.step()
+        f, r = g.synapses.get(ids["a>b"]), g.synapses.get(ids["b>a"])
+        e0, w0, rw0 = f.eligibility_trace, f.weight, r.weight
+        g.inject_reward(1.0)
+        return e0, g.synapses.get(ids["a>b"]).weight - w0, g.synapses.get(ids["b>a"]).weight - rw0
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+def test_a_later_reward_commits_less_the_trace_fades_over_about_a_hundred_steps():
+    """[2026-12-21] replaces a test of mine named "twelve steps later commits as much": that compared repeated
+    pairings at three decimals (the outside reviewer's objection, and right). One pairing, one reward, full
+    precision: the commit falls with the delay, to about 0.37 of its size at 100 steps."""
+    now, soon, late = _one_pairing(0)[1], _one_pairing(10)[1], _one_pairing(100)[1]
+    assert now > soon > late > 0.0
+    assert late / now == pytest.approx(0.368, abs=0.03)
+
+
+def test_KNOWN_STATE_the_commit_is_the_trace_times_the_rate_and_the_trace_already_carries_the_rate():
+    """The rate enters twice: tripling it multiplies one pairing's rewarded change by about nine."""
+    e1, d1, _ = _one_pairing(0, rate=0.01)
+    e3, d3, _ = _one_pairing(0, rate=0.03)
+    assert d1 == pytest.approx(e1 * 0.01, rel=1e-6) and d3 == pytest.approx(e3 * 0.03, rel=1e-6)
+    assert d3 / d1 == pytest.approx(9.0, rel=0.02)
+
+
+def test_KNOWN_STATE_one_reward_weakens_the_reverse_link_more_than_it_strengthens_the_forward_one():
+    _, fwd, rev = _one_pairing(0)
+    assert rev < 0.0 < fwd and abs(rev) > abs(fwd)
 
 
 def test_KNOWN_STATE_a_reward_naming_one_end_of_a_link_reaches_it():
