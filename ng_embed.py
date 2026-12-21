@@ -1291,6 +1291,14 @@ class NGEmbed:
 
         return result
 
+    def _call_fail(self):
+        """This thread's record of its own last extraction call's failure (cls, status). Made on first use, so an
+        instance built without __init__ (tests do) has one too."""
+        cf = self.__dict__.get("_call_failure")
+        if cf is None:
+            cf = self.__dict__.setdefault("_call_failure", threading.local())
+        return cf
+
     def prepare_dual_record(self, content: str) -> Dict[str, Any]:
         """The pure COMPUTE half of dual_record_outcome (2026-10-23, #920/#922).
 
@@ -1307,13 +1315,13 @@ class NGEmbed:
         inside dual_record_outcome, before any write.
         """
         self._last_failure_class = None
-        self._call_failure.cls = None
-        self._call_failure.status = None
+        self._call_fail().cls = None
+        self._call_fail().status = None
         concepts = self._extract_concepts(content)
         if concepts is None:
             return {"concepts": None, "tree_embeddings": [],
-                    "failure_class": getattr(self._call_failure, "cls", None) or "extraction_failed",
-                    "failure_status": getattr(self._call_failure, "status", None)}
+                    "failure_class": getattr(self._call_fail(), "cls", None) or "extraction_failed",
+                    "failure_status": getattr(self._call_fail(), "status", None)}
         tree_embeddings = self.embed_batch(concepts) if concepts else []
         return {"concepts": concepts, "tree_embeddings": list(tree_embeddings), "failure_class": None}
 
@@ -1383,7 +1391,7 @@ class NGEmbed:
         attempts = max(1, int(self._config.get("tid_extract_attempts", 1)))
         for attempt in range(attempts):
             out = self._tid_extract_window_once(content)
-            if out is not None or getattr(self._call_failure, "cls", None) not in (
+            if out is not None or getattr(self._call_fail(), "cls", None) not in (
                     "ExtractionCutOffError", "ExtractionUnreadableError"):
                 return out
         return None
@@ -1392,6 +1400,8 @@ class NGEmbed:
         """One TID call for one extraction window. None = this call failed."""
         import requests
 
+        self._call_fail().cls = None      # this call's own outcome (a turn stops at its first failed window)
+        self._call_fail().status = None
         prompt = _EXTRACTION_PROMPT.format(content=content)
         try:
             resp = requests.post(
@@ -1433,8 +1443,8 @@ class NGEmbed:
             # the log; the per-call exception detail stays at debug.
             self._failures += 1
             self._last_failure_class = type(exc).__name__
-            self._call_failure.cls = type(exc).__name__
-            self._call_failure.status = getattr(getattr(exc, "response", None), "status_code", None)
+            self._call_fail().cls = type(exc).__name__
+            self._call_fail().status = getattr(getattr(exc, "response", None), "status_code", None)
             logger.debug("Concept extraction failed (TID): %s", exc)
             return None
 
