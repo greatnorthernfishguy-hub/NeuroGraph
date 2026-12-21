@@ -99,6 +99,13 @@ Dual-pass (Punchlist #81 — Josh's invention):
 #   never fired; NG-Lite and the vector store need the dimension to fail loud on wrong-dim vectors
 #   (tests/test_dim_guard.py pins ng_lite.DEFAULT_CONFIG["embedding_dim"] to EMBEDDING_DIM).
 # How: Two assignments after _DEFAULT_CONFIG.
+# [2026-12-20] DudeMan CC -- #1302: a failed extraction call's class is kept PER CALLING THREAD, with its HTTP status
+# What: self._call_failure (threading.local: cls, status), set where _last_failure_class is set. prepare_dual_record
+#       returns its own call's class and a new "failure_status" (the HTTP status of an error answer, else None).
+#       _tid_extract_window's re-ask test reads the per-thread class. _last_failure_class stays (the stats line).
+# Why:  outside review of the retry repair: prepares run on several threads; one shared attribute let one prepare's
+#       failure class overwrite another's, and "HTTPError" alone cannot tell a refused turn (4xx) from a service down.
+# How:  two attributes on a thread-local; no behaviour change for a single-threaded caller.
 # -------------------
 # [2026-09-26] openrouter/deepseek/deepseek-v4.1-flash (OpenCode harness on T3 Code),
 #   lane z2-ngembed-cap-roundrobin-20260926 — #666.
@@ -485,6 +492,9 @@ class NGEmbed:
         self._last_extract_warn = 0.0
         self._failures_at_last_warn = 0
         self._last_failure_class = None   # [2026-10-23] #920: class name of the last failed TID call
+        # [2026-12-20] #1302: the SAME fact per calling thread (prepares run on several threads and each needs its
+        # own call's class, not whichever thread failed last), plus the HTTP status when the service sent one.
+        self._call_failure = threading.local()
 
     # -- Singleton -----------------------------------------------------------
 
@@ -1297,10 +1307,13 @@ class NGEmbed:
         inside dual_record_outcome, before any write.
         """
         self._last_failure_class = None
+        self._call_failure.cls = None
+        self._call_failure.status = None
         concepts = self._extract_concepts(content)
         if concepts is None:
             return {"concepts": None, "tree_embeddings": [],
-                    "failure_class": self._last_failure_class or "extraction_failed"}
+                    "failure_class": getattr(self._call_failure, "cls", None) or "extraction_failed",
+                    "failure_status": getattr(self._call_failure, "status", None)}
         tree_embeddings = self.embed_batch(concepts) if concepts else []
         return {"concepts": concepts, "tree_embeddings": list(tree_embeddings), "failure_class": None}
 
@@ -1370,7 +1383,8 @@ class NGEmbed:
         attempts = max(1, int(self._config.get("tid_extract_attempts", 1)))
         for attempt in range(attempts):
             out = self._tid_extract_window_once(content)
-            if out is not None or self._last_failure_class not in ("ExtractionCutOffError", "ExtractionUnreadableError"):
+            if out is not None or getattr(self._call_failure, "cls", None) not in (
+                    "ExtractionCutOffError", "ExtractionUnreadableError"):
                 return out
         return None
 
@@ -1419,6 +1433,8 @@ class NGEmbed:
             # the log; the per-call exception detail stays at debug.
             self._failures += 1
             self._last_failure_class = type(exc).__name__
+            self._call_failure.cls = type(exc).__name__
+            self._call_failure.status = getattr(getattr(exc, "response", None), "status_code", None)
             logger.debug("Concept extraction failed (TID): %s", exc)
             return None
 
