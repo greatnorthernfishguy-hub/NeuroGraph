@@ -407,6 +407,14 @@
 # How:  every new behaviour is behind a keyword whose default is the previous behaviour, or (the trim) strictly safer.
 #       No protected or vendored file. Tests: tests/test_cc_bind_reinforce_1173.py, tests/test_cc_drain_per_text_920.py,
 #       tests/test_cc_drain_trim_lock_1176.py.
+# [2026-12-20, fifth review] DudeMan CC -- #1302 re-offer: the list is keyed by the quarantined FRAME, order is FILE order
+# What: the list is {sha256(frame bytes): ["open"|"done", stamp]}; per text only its LAST frame in the append-only
+#       quarantine counts; "set aside again after an offer" = the last frame is not in the list while an earlier one
+#       is. No stamp is compared to decide what was offered. The quarantine is read under the lock. A list of any
+#       other shape stops the run (no earlier form of this file was ever landed or run on a live mind).
+# Why:  fifth outside review, four sequences, all from keying by TEXT and comparing clocks: the wrong speaker's
+#       frame on a forced re-offer; a run deciding on a view of the quarantine read before it held the lock; an old
+#       record without a frame stamp; a clock set back making an offered frame look newly set aside.
 # [2026-12-20, fourth review] DudeMan CC -- #1302 re-offer: the list keeps the offered FRAME's stamp; done needs a flush
 # What: entries are [offer stamp, "open"|"done", offered frame's stamp]; an open offer is made again from that same
 #       frame. "done" is written only after the main tract is flushed with the frame in it (a failed flush leaves the
@@ -7316,7 +7324,7 @@ def drain_copy_window_s() -> float:
         return 1800.0
 
 
-_DRAIN_REOFFERED_SUFFIX = ".quarantine.reoffered"   # beside the quarantine: {sha1(text): [offer stamp, "open"|"done"]}
+_DRAIN_REOFFERED_SUFFIX = ".quarantine.reoffered"   # beside the quarantine: {sha256(frame): ["open"|"done", offer stamp]}
 _DRAIN_REOFFER_LOCK = threading.Lock()
 
 
@@ -7371,8 +7379,9 @@ def _drain_pending_text_keys(*tract_paths) -> set:
 
 
 def _drain_reoffered_load(rpath: str) -> dict:
-    """{text key: [offer stamp, state]}; state "open" = written before a deposit whose outcome was never recorded,
-    "done" = deposited. A bare number (the first form of this file) reads as done. RAISES if unreadable."""
+    """{frame key: [state, offer stamp]}; the key is sha256 of the quarantined FRAME's own bytes, state "open" (written
+    before a deposit whose outcome was never recorded) or "done". RAISES if unreadable or of any other shape (the
+    caller stops: a list it cannot read is never guessed at)."""
     try:
         with open(rpath, "r", encoding="utf-8") as rf:
             raw = json.load(rf)
@@ -7380,11 +7389,9 @@ def _drain_reoffered_load(rpath: str) -> dict:
         return {}
     done = {}
     for k, v in raw.items():
-        if isinstance(v, (list, tuple)) and len(v) >= 2:
-            ft = float(v[2]) if len(v) > 2 and v[2] is not None else None
-            done[str(k)] = [float(v[0]), "open" if v[1] == "open" else "done", ft]   # ft: the offered frame's stamp
-        else:
-            done[str(k)] = [float(v), "done", None]
+        if not (isinstance(v, list) and len(v) == 2 and v[0] in ("open", "done") and len(str(k)) == 64):
+            raise ValueError("re-offer list has an entry of an unknown shape")
+        done[str(k)] = [v[0], float(v[1])]
     return done
 
 
@@ -7392,55 +7399,44 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                                  already_known=None, reoffer_done_if_absent: bool = False) -> dict:
     """#1302: the deliberate re-ingest act (#920: "re-ingest is a deliberate separate act") for turns an outage set
     aside. Reads <retry_tract_path>.quarantine READ-ONLY (it stays whole, append-only, the record) and deposits each
-    distinct quarantined TEXT stamped at or after since_ts once more through the ordinary door: one new entry in the
-    main tract, same source, stamped NOW. The cost: the turn lands at today's place in the order of turns.
+    distinct quarantined TEXT once more through the ordinary door: one new entry in the main tract, same source,
+    stamped NOW. The cost: the turn lands at today's place in the order of turns.
 
-    THE LIST <retry tract>.quarantine.reoffered holds, per text, [offer stamp, "open" | "done"]. An offer is written
-    "open" BEFORE its deposit and "done" after it. Nothing is ever taken back out of the list: an "open" entry means
-    "the deposit may or may not have happened", and the next run SETTLES it from what can be seen: a frame of the text
-    waiting in the main or retry tract, or already_known saying the mind holds it -> done; a frame of it quarantined
-    after the offer -> offered again (came_back); none of those, with already_known given and false -> the deposit
-    never happened, offered again; none of those and NO already_known -> "unresolved" (not offered; give the check).
-    So no failure between the two writes can deposit a turn twice, and none can shut a turn out for good.
-    The entry also holds the stamp of the FRAME that was offered, so an open offer is made again from that same frame.
-    An entry becomes "done" only once the main tract has been flushed to disk with the frame in it; if that flush
-    fails the offer stays open. already_known must speak for the mind AS IT IS NOW (not an older copy): a turn that
-    landed since the copy was taken would be offered twice.
-    done_not_in_mind: a "done" text that already_known says is NOT in the mind, with no frame waiting and none set
-    aside since (a landed turn lost before the mind was saved). Reported, not offered, unless the caller passes
-    reoffer_done_if_absent=True, the deliberate way back in for it.
+    WHICH FRAME, AND THE LIST. The quarantine is append-only, so its FILE ORDER is the order things were set aside;
+    no clock is compared to decide what was offered. For each text only its LAST frame in the file counts (earlier
+    frames of the same text are copies or older events: "skipped_duplicate"). The list
+    <retry tract>.quarantine.reoffered is keyed by that exact frame (sha256 of its bytes): [state, offer stamp].
+      last frame not in the list -> it is offered (if an EARLIER frame of the text is in the list, the text was set
+                                    aside again after an offer: also counted "came_back"; the frame offered is the
+                                    one set aside last, with its own source).
+      last frame "done"          -> already_reoffered.
+      last frame "open"          -> an offer whose outcome was never recorded; SETTLED from what can be seen: a
+                                    frame of the text waiting in the main or retry tract (both flushed to disk), or
+                                    already_known true -> done; already_known false and nothing waiting -> the
+                                    deposit never happened, offered again (the same frame); no already_known ->
+                                    "unresolved", not offered.
+    "open" is written BEFORE the deposit and "done" only after the main tract is flushed with the frame in it. An
+    entry is never removed. So no failure between the writes deposits a turn twice or shuts one out.
 
-    Not offered, each counted in the result and the one log line:
-      too_recent         its latest quarantined stamp is inside the copy window (the drain would send the new entry
-                         straight back unattempted); run this again later.
-      pending_copy       a frame of the same text still waits in the main or the retry tract.
-      already_reoffered  offered before ("done") and not quarantined again since. A text quarantined again AFTER its
-                         offer is offered again, from the frame quarantined after that offer (its own source), and
-                         counted in "came_back".
-      already_in_mind    already_known(text_key) -> bool said so (the caller's check on the graph's own ids).
-      known_check_failed already_known raised for it: not offered, logged.
-      unresolved         see above.
-    One run at a time (a lock in the process and a file lock beside the list). If the list cannot be written the run
-    STOPS, loudly, "stopped" = 1. "bytes_not_read" is the tail the reader stopped before. KNOWN LIMIT (#1303): a frame
-    whose checksum fails in the MIDDLE of the file is passed over by the tract reader without a count.
-    NEVER raises."""
+    Not offered, each counted in the result and the one log line: too_recent (the text's latest quarantined stamp is
+    inside the copy window: the drain would send the new entry straight back; run again later), pending_copy (a
+    frame of the text still waits in a tract), already_in_mind (already_known said so), known_check_failed
+    (already_known raised: logged), unresolved, done_not_in_mind (a "done" frame whose text already_known says is not
+    in the mind, with nothing waiting: a landed turn lost before the mind was saved; offered only with
+    reoffer_done_if_absent=True), skipped_older (the last frame's stamp is before since_ts).
+    already_known(text_key) must speak for the mind AS IT IS NOW, not an older copy.
+    One run at a time: a lock in the process and a file lock beside the list, BOTH taken before the quarantine is
+    read. If the list cannot be read or written the run STOPS, loudly, "stopped" = 1. "bytes_not_read" is the tail
+    the reader stopped before. KNOWN LIMIT (#1303): a frame whose checksum fails in the MIDDLE of the file is passed
+    over by the tract reader without a count. NEVER raises."""
     out = {"read": 0, "reoffered": 0, "skipped_older": 0, "skipped_duplicate": 0, "too_recent": 0, "pending_copy": 0,
            "already_reoffered": 0, "came_back": 0, "already_in_mind": 0, "known_check_failed": 0, "unresolved": 0,
            "settled": 0, "done_not_in_mind": 0, "not_a_turn": 0, "bytes_not_read": 0, "failed": 0, "stopped": 0}
     qpath = retry_tract_path + _DRAIN_QUARANTINE_SUFFIX
     rpath = retry_tract_path + _DRAIN_REOFFERED_SUFFIX
-    try:
-        with open(qpath, "rb") as fh:
-            data = fh.read()
-    except FileNotFoundError:
+    if not os.path.exists(qpath):
         logger.warning("CC ingest-tract re-offer: no quarantine file beside %s; nothing to do",
                        os.path.basename(retry_tract_path))
-        return out
-    except Exception as exc:  # noqa: BLE001
-        out["failed"] += 1
-        out["stopped"] = 1
-        logger.error("CC ingest-tract re-offer STOPPED: the quarantine could not be read (%s); nothing was offered",
-                     type(exc).__name__)
         return out
     lock_fh = None
     with _DRAIN_REOFFER_LOCK:
@@ -7449,20 +7445,30 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
             import ng_tract
             lock_fh = open(rpath + ".lock", "a")
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            with open(qpath, "rb") as fh:          # read UNDER the lock: no run decides on an older view of it
+                data = fh.read()
             done = _drain_reoffered_load(rpath)
-            # One pass over the record: every turn in it, in order, and each text's latest stamp.
-            entries = []
+            # One pass over the record, in file order: per text, its frames' keys, its LAST frame, its latest stamp.
+            order = []        # text keys in order of first appearance
+            frames = {}       # text key -> [frame key, ...] in file order
+            last = {}         # text key -> (entry, frame key) of its last frame
             latest = {}
-            stamps = {}
+            off = 0
             reader = ng_tract.TractReader(data)
             for entry in reader:
+                start, off = off, int(reader.position())
                 if entry.entry_type != ng_tract.ENTRY_EXPERIENCE or not entry.content or not entry.content.strip():
                     out["not_a_turn"] += 1
                     continue
-                entries.append(entry)
+                out["read"] += 1
                 k = _drain_text_key(entry.content)
+                fk = _drain_frame_key(data[start:off])
+                if k not in frames:
+                    order.append(k)
+                    frames[k] = []
+                frames[k].append(fk)
+                last[k] = (entry, fk)
                 latest[k] = max(latest.get(k, 0.0), float(entry.timestamp))
-                stamps.setdefault(k, set()).add(float(entry.timestamp))
             out["bytes_not_read"] = max(0, len(data) - int(reader.position()))
             pending = _drain_pending_text_keys(main_tract_path, retry_tract_path)
             # A waiting frame settles an open offer only if the tracts are on disk (else a power cut could lose it).
@@ -7476,24 +7482,14 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                     logger.error("CC ingest-tract re-offer: a tract could not be flushed to disk (%s); open offers "
                                  "with a waiting frame stay open this run", type(sexc).__name__)
             window = drain_copy_window_s()
-            seen = set()
-            for entry in entries:
-                out["read"] += 1
+            for k in order:
+                entry, fk = last[k]
+                out["skipped_duplicate"] += len(frames[k]) - 1
                 if float(entry.timestamp) < float(since_ts):
                     out["skipped_older"] += 1
                     continue
-                k = _drain_text_key(entry.content)
-                if k in seen:
-                    out["skipped_duplicate"] += 1
-                    continue
-                rec = done.get(k)
-                came_back = rec is not None and latest.get(k, 0.0) >= rec[0]
-                if came_back and float(entry.timestamp) < rec[0]:
-                    continue                 # an earlier frame of it; the one quarantined AFTER the offer is the one
-                if (rec is not None and not came_back and rec[1] == "open" and rec[2] is not None
-                        and float(entry.timestamp) != rec[2] and rec[2] in stamps.get(k, ())):
-                    continue                 # an open offer is made again from the SAME frame it was made from
-                seen.add(k)
+                rec = done.get(fk)
+                came_back = rec is None and any(f in done for f in frames[k][:-1])
                 known = None                 # None = not checked
                 if already_known is not None:
                     try:
@@ -7503,27 +7499,27 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                         logger.error("CC ingest-tract re-offer: the check for a turn already in the mind FAILED (%s); "
                                      "that turn is not offered this run", type(kexc).__name__)
                         continue
-                if rec is not None and rec[1] == "done" and not came_back:
+                if rec is not None and rec[0] == "done":
                     if known is False and k not in pending:
                         out["done_not_in_mind"] += 1
                         if not reoffer_done_if_absent:
                             logger.error("CC ingest-tract re-offer: one turn is recorded as offered, is not in the "
-                                         "mind, waits in no tract and was not set aside again; not offered (pass "
-                                         "reoffer_done_if_absent=True to offer it)")
+                                         "mind and waits in no tract; not offered (pass reoffer_done_if_absent=True "
+                                         "to offer it)")
                             continue
                     else:
                         out["already_reoffered"] += 1
                         continue
-                if rec is not None and rec[1] == "open" and not came_back:
-                    # An offer whose deposit was never recorded: settle it from what can be seen.
+                elif rec is not None:        # "open": an offer whose outcome was never recorded
                     if k in pending and not known and not tracts_on_disk:
                         out["unresolved"] += 1
                         continue
                     if k in pending or known:
-                        rec[1] = "done"
+                        rec[0] = "done"
                         try:
                             _drain_reoffered_save(rpath, done)
                         except Exception as lexc:  # noqa: BLE001 -- it stays "open" on disk and is settled next run
+                            rec[0] = "open"
                             logger.error("CC ingest-tract re-offer: a settled offer could not be recorded (%s); it "
                                          "is settled again next run", type(lexc).__name__)
                         out["settled"] += 1
@@ -7533,10 +7529,11 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                         logger.error("CC ingest-tract re-offer: one earlier offer has no recorded outcome and "
                                      "cannot be settled without the already-in-the-mind check; not offered")
                         continue
-                    # known is False, no frame waits, none came back: that deposit never happened. Offer it now.
-                if known:
-                    out["already_in_mind"] += 1
-                    continue
+                    # known is False and nothing waits: that deposit never happened. Offer the same frame now.
+                else:
+                    if known:
+                        out["already_in_mind"] += 1
+                        continue
                 if k in pending:
                     out["pending_copy"] += 1
                     continue
@@ -7544,7 +7541,7 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                 if abs(now - latest.get(k, 0.0)) <= window:
                     out["too_recent"] += 1
                     continue
-                done[k] = [now, "open", float(entry.timestamp)]
+                done[fk] = ["open", now]
                 try:
                     _drain_reoffered_save(rpath, done)
                 except Exception as lexc:  # noqa: BLE001
@@ -7553,7 +7550,6 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                                  "(%s); the turn in hand was NOT deposited; if the list did take the entry it is "
                                  "settled by the next run", type(lexc).__name__)
                     break
-                deposited = True
                 try:
                     ng_tract.deposit_experience(entry.content.encode("utf-8"), entry.source, [main_tract_path])
                 except Exception as dexc:  # noqa: BLE001 -- the writer can fail AFTER the whole frame is in the file
@@ -7582,7 +7578,7 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                                  "deposit (%s); the turn is in the tract and its offer stays OPEN until a later run "
                                  "can see where it went", type(fexc).__name__)
                     continue
-                done[k][1] = "done"
+                done[fk][0] = "done"
                 try:
                     _drain_reoffered_save(rpath, done)
                 except Exception as lexc:  # noqa: BLE001
