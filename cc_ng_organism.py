@@ -9,6 +9,7 @@
 #   for what it is (link ROWS the reward was applied to, limits and repeats included); (3) cc_novelty_read_log's
 #   'links' are PREDICTIONS (one per prediction): fields prediction_confirmed/_missed, wording changed. Also the
 #   replay's fired-count sets are built after the graph's lock is released. No behaviour of the mind changes.
+#   [11:10, re-check] and 'steps' is counted in the finally, so a night that failed part way says how far it advanced.
 # [2026-12-20 23:22] DudeMan CC (SQ11) -- cc_novelty_read_log (new): one INFO line per recall, novelty as given beside
 #   the ratio with the link-level counters added, with the outcome counts behind each. Observation only (alertness
 #   design 2026-12-20 s3 step 1): novelty's live value had never been logged. No reader sees anything different.
@@ -5598,6 +5599,7 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
     are "today's"). `should_stop()` true (a turn arrived) ends it at once, between two passes. Returns counts; never
     raises. The caller runs the clearing half afterwards, or at the next quiet moment if this was stopped."""
     p = params or cc_replay_params()
+    ts0 = None
     res = {"ran": False, "episodes": 0, "passes": 0, "stimulated": 0, "steps": 0, "stopped": None, "today": 0,
            "stirred": 0, "seconds": 0.0, "fired": 0, "fired_all": 0, "missing": 0, "no_need": 0, "committed": 0}
     if not p["on"] or p["episodes"] <= 0:
@@ -5684,12 +5686,18 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
                 break
         # [2026-12-19] the tags' fade is no longer here: it belongs to the sleep (cc_replay_tag_fade below), so a
         # night that a turn cut short, and a sleep that ran no replay at all, fade the tags too
-        res["steps"] = int(graph.timestep) - ts0
     except Exception as exc:  # noqa: BLE001 -- a replay must never break a sleep
         res["stopped"] = "error: %r" % (exc,)
         logger.error("cc_sleep_replay failed (%r): the sleep goes on without it", exc)
     finally:
         graph.__dict__.pop("_cc_replay_floor", None)
+        # [2026-12-21 outside review] the steps the mind advanced are counted here, so a night that failed part way
+        # says how far it went (it said steps=0 after advancing seven)
+        if ts0 is not None:
+            try:
+                res["steps"] = int(graph.timestep) - ts0
+            except Exception:  # noqa: BLE001
+                res["steps"] = None
         res["seconds"] = round(time.monotonic() - t0, 2)
     return res
 

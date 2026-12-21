@@ -473,20 +473,18 @@ def test_the_commit_returns_how_many_links_it_changed(rig):
 def test_a_night_that_fails_part_way_still_reports_what_it_did(monkeypatch):
     g, c = _tag_graph(monkeypatch)
     monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
-    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "2")
-    g.nodes.replay_tag_add(["cc:conv::t2", "cc:conv::t3"], [0.9, 0.6])
-    real, n = org._cc_replay_commit, {"i": 0}
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "1")     # ONE turn, failing in its FIRST commit: without the
+    g.nodes.replay_tag_add(["cc:conv::t2"], [0.9])             # fix every total below is 0
+    ts0 = int(g.timestep)
 
-    def second_commit_fails(graph, reward, scope):
-        n["i"] += 1
-        if n["i"] == 2:
-            raise RuntimeError("commit failed")
-        return real(graph, reward, scope)
-    monkeypatch.setattr(org, "_cc_replay_commit", second_commit_fails)
+    def first_commit_fails(graph, reward, scope):
+        raise RuntimeError("commit failed")
+    monkeypatch.setattr(org, "_cc_replay_commit", first_commit_fails)
     res = org.cc_sleep_replay(g, -1)
     assert str(res["stopped"]).startswith("error")
-    assert res["passes"] == 1                                   # one whole pass was done before the failure
-    assert res["stimulated"] > 0 and res["fired"] > 0           # and BOTH passes' drives are in the totals
+    assert res["passes"] == 0                                   # no whole pass was done
+    assert res["stimulated"] > 0 and res["fired"] > 0           # but its drives were, and are in the totals
+    assert int(g.timestep) > ts0 and res["steps"] == int(g.timestep) - ts0     # and the steps it advanced
 
 
 def test_a_commit_that_cannot_count_makes_the_total_unknown_not_zero(monkeypatch):
