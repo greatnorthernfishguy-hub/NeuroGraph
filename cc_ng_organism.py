@@ -7474,7 +7474,12 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
     One run at a time: a lock in the process and a file lock beside the list, BOTH taken before the quarantine is
     read. If the list cannot be read or written the run STOPS, loudly, "stopped" = 1. "bytes_not_read" is the tail
     the reader stopped before. KNOWN LIMIT (#1303): a frame whose checksum fails in the MIDDLE of the file is passed
-    over by the tract reader without a count. NEVER raises."""
+    over by the tract reader without a count. NEVER raises.
+
+    ONLY WITH THE DAEMON STOPPED (Josh 2026-12-21). The drain quarantines and deposits on its own clock, and nothing
+    here excludes it: a run beside a live drain can decide on a view the drain has since changed (sixth outside
+    review). The one caller is the service script's `reoffer` action (cc-ng-service.py), which refuses while the
+    daemon is alive and holds daemon.pid for the run. Do not call this from the daemon or beside it."""
     out = {"read": 0, "reoffered": 0, "skipped_older": 0, "skipped_duplicate": 0, "too_recent": 0, "pending_copy": 0,
            "already_reoffered": 0, "came_back": 0, "already_in_mind": 0, "known_check_failed": 0, "unresolved": 0,
            "settled": 0, "done_not_in_mind": 0, "not_a_turn": 0, "bytes_not_read": 0, "failed": 0, "stopped": 0}
