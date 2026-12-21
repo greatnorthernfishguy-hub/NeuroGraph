@@ -10,6 +10,8 @@
 #   'links' are PREDICTIONS (one per prediction): fields prediction_confirmed/_missed, wording changed. Also the
 #   replay's fired-count sets are built after the graph's lock is released. No behaviour of the mind changes.
 #   [11:10, re-check] and 'steps' is counted in the finally, so a night that failed part way says how far it advanced.
+#   [11:13, third check] a turn whose replay raised is still counted and listed (_cc_replay_note_turn, the report
+#   lines lifted out unchanged), and a failed replay's report carries incomplete=True: its counts are 'at least'.
 # [2026-12-20 23:22] DudeMan CC (SQ11) -- cc_novelty_read_log (new): one INFO line per recall, novelty as given beside
 #   the ratio with the link-level counters added, with the outcome counts behind each. Observation only (alertness
 #   design 2026-12-20 s3 step 1): novelty's live value had never been logged. No reader sees anything different.
@@ -5506,6 +5508,30 @@ def _cc_replay_concepts(graph, trees) -> list:
     return out
 
 
+def _cc_replay_note_turn(res, tag, created, since_ts, tier, surprise, reward, done, forest, stim, seen, links):
+    """Report only: count one replayed turn in `res` and add its row. Never raises (a report must not break a replay).
+    [2026-12-21] lifted out of cc_sleep_replay unchanged so it can run for a turn whose replay raised part way."""
+    try:
+        if done:
+            res["episodes"] += 1
+            # [2026-12-20] with the tag chooser the store's tier field is a literal 0 for every row (it has no
+            # tiers), so "today" counted every replayed turn and said nothing (outside look 2026-12-20, checked).
+            # A turn is "today's" when it was created after the last completed replay, by its own creation step;
+            # the older chooser's tiers are read as before.
+        new = (int(created) > int(since_ts)) if tag else (int(tier) == 0)
+        if done:
+            res["today" if new else "stirred"] += 1
+        # [2026-12-19] what each replayed turn carried and was paid, in the night's order (design s10.7:
+        # "the pay each turn got is not logged per turn today"): [tag or surprise, reward a pass, passes]
+        # [2026-12-20] and which turn it was and what its replay did: + [turn id, new since the last replay,
+        # nodes stimulated, of those fired, link rows the commits' reward was applied to (None = unknown)]
+        res.setdefault("turns", []).append([round(float(surprise), 4), round(reward, 4), done, str(forest),
+                                            bool(new), stim, int(seen.get("fired", 0)), links])
+    except Exception as exc:  # noqa: BLE001
+        res["incomplete"] = True
+        logger.error("cc_sleep_replay: a turn's report could not be written (%r)", exc)
+
+
 def _cc_replay_drive(graph, ids, strength: float, drive_fn, source=None, seen=None) -> int:
     """Stimulate each id to `strength` x what it still needs to reach its threshold, and take one real step, in one
     hold of the step lock. Returns how many were stimulated.
@@ -5637,6 +5663,7 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
             reward = float(p["gain"]) * (0.5 + 0.5 * min(1.0, float(surprise) / top))
             done = 0
             _seen, _stim, _links = {}, 0, 0          # [2026-12-20] what this turn's replay did, for the log
+            _whole = False                           # [2026-12-21] True once this turn's passes ended without raising
             # [2026-12-21 outside review] the totals take in what was done even when a later drive, commit or gap
             # raises (the try/finally): before, a night that failed in its third turn reported the work of two, and a
             # turn that failed in its second pass lost its first. `_links` None = a commit that could not count.
@@ -5660,26 +5687,21 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
                         floor()
                         drive_fn(graph, [], [], 1, None)
                     done += 1
+                _whole = True
             finally:
                 res["passes"] += done
                 res["stimulated"] += _stim
                 res["committed"] = None if (_links is None or res["committed"] is None) else res["committed"] + _links
                 for _kk in ("fired", "fired_all", "missing", "no_need"):
                     res[_kk] += int(_seen.get(_kk, 0))
+                # [2026-12-21 outside review, third check] the turn is counted and listed here too, so a turn whose
+                # replay raised after a whole pass (or after any drive) is in "episodes", "today"/"stirred" and the
+                # rows, with the passes it completed. Only the tag's spend stays outside: it is the mind's, and a
+                # failed turn spent nothing before and spends nothing now.
+                if done or not _whole:
+                    _cc_replay_note_turn(res, _tag, _created, since_ts, tier, surprise, reward, done, forest, _stim,
+                                         _seen, _links)
             if done:
-                res["episodes"] += 1
-                # [2026-12-20] with the tag chooser the store's tier field is a literal 0 for every row (it has no
-                # tiers), so "today" counted every replayed turn and said nothing (outside look 2026-12-20, checked).
-                # A turn is "today's" when it was created after the last completed replay, by its own creation step;
-                # the older chooser's tiers are read as before.
-                _new = (int(_created) > int(since_ts)) if _tag else (int(tier) == 0)
-                res["today" if _new else "stirred"] += 1
-                # [2026-12-19] what each replayed turn carried and was paid, in the night's order (design s10.7:
-                # "the pay each turn got is not logged per turn today"): [tag or surprise, reward a pass, passes]
-                # [2026-12-20] and which turn it was and what its replay did: + [turn id, new since the last replay,
-                # nodes stimulated, of those fired, link rows the commits' reward was applied to (None = unknown)]
-                res.setdefault("turns", []).append([round(float(surprise), 4), round(reward, 4), done, str(forest),
-                                                    bool(_new), _stim, int(_seen.get("fired", 0)), _links])
                 if _tag:        # capture spends the tag: a replayed turn drops down the list
                     graph.nodes.replay_tag_spend([forest], float(p["tag_spend"]))
             if res["stopped"]:
@@ -5688,6 +5710,9 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
         # night that a turn cut short, and a sleep that ran no replay at all, fade the tags too
     except Exception as exc:  # noqa: BLE001 -- a replay must never break a sleep
         res["stopped"] = "error: %r" % (exc,)
+        # [2026-12-21 outside review, third check] a report from a failed replay says so. What a drive did before it
+        # raised cannot be known here (it may have stimulated and stepped), so every count is "at least".
+        res["incomplete"] = True
         logger.error("cc_sleep_replay failed (%r): the sleep goes on without it", exc)
     finally:
         graph.__dict__.pop("_cc_replay_floor", None)

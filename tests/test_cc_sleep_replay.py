@@ -495,3 +495,45 @@ def test_a_commit_that_cannot_count_makes_the_total_unknown_not_zero(monkeypatch
     monkeypatch.setattr(org, "_cc_replay_commit", lambda graph, reward, scope: None)   # the fallback path's answer
     res = org.cc_sleep_replay(g, -1)
     assert res["episodes"] == 1 and res["committed"] is None and res["turns"][0][7] is None
+
+
+def test_a_turn_that_fails_after_a_whole_pass_is_counted_and_listed_and_the_report_says_incomplete(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_PASSES", "3")       # the fixture replays one pass; this needs a second
+    g.nodes.replay_tag_add(["cc:conv::t2"], [0.9])
+    real, n = org._cc_replay_commit, {"i": 0}
+
+    def second_commit_fails(graph, reward, scope):
+        n["i"] += 1
+        if n["i"] == 2:
+            raise RuntimeError("commit failed")
+        return real(graph, reward, scope)
+    monkeypatch.setattr(org, "_cc_replay_commit", second_commit_fails)
+    res = org.cc_sleep_replay(g, -1)
+    assert res["incomplete"] is True and str(res["stopped"]).startswith("error")
+    assert res["passes"] == 1 and res["episodes"] == 1 and res["today"] + res["stirred"] == 1
+    assert len(res["turns"]) == 1 and res["turns"][0][2] == 1 and res["turns"][0][3] == "cc:conv::t2"
+    assert res["turns"][0][5] == res["stimulated"] > 0
+
+
+def test_a_whole_night_is_not_marked_incomplete(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    g.nodes.replay_tag_add(["cc:conv::t2"], [0.9])
+    res = org.cc_sleep_replay(g, -1)
+    assert res["ran"] and "incomplete" not in res and len(res["turns"]) == res["episodes"]
+
+
+def test_a_drive_that_raises_leaves_a_report_marked_incomplete(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "1")
+    g.nodes.replay_tag_add(["cc:conv::t2"], [0.9])
+
+    def drive_raises(*a, **k):
+        raise RuntimeError("drive failed")
+    monkeypatch.setattr(org, "_cc_replay_drive", drive_raises)
+    res = org.cc_sleep_replay(g, -1)
+    assert res["incomplete"] is True and res["turns"][0][2] == 0      # the turn is listed, with no whole pass
