@@ -407,6 +407,15 @@
 # How:  every new behaviour is behind a keyword whose default is the previous behaviour, or (the trim) strictly safer.
 #       No protected or vendored file. Tests: tests/test_cc_bind_reinforce_1173.py, tests/test_cc_drain_per_text_920.py,
 #       tests/test_cc_drain_trim_lock_1176.py.
+# [2026-12-20] DudeMan CC (Claude Fable 5.2, laptop; #1302, Josh 12-20 "the dropped turns need to be put back with that service repair")
+# What: the retry tract's bound (#920) no longer spends a turn's retry when the phrase service is the one failing: since
+#       the turn's previous try nothing was answered and another turn failed too. Otherwise it counts exactly as before.
+#       Evidence is counted at prepare_conversational_dual_pass; switch CC_NG_DRAIN_OUTAGE_AWARE (on by default; 0 = the
+#       old count); counter state["retries_uncounted_total"]; one WARNING per uncounted retry.
+#       cc_drain_reoffer_quarantined(): the deliberate re-ingest act for turns set aside by an outage.
+# Why:  2026-12-20 the internet was out four hours; four turns ran through six tries in under half an hour and were
+#       quarantined for good, though nothing was wrong with them. Repaired in the existing queue (LAW 3 / LAW 4).
+# How:  two in-memory counters and each turn's mark at its last failed retry; no status codes, no timer.
 # [2026-10-23] Claude Code (Opus 5.5, laptop; #920 finished on the retry tract; Josh "go ahead" 2026-10-23, Exec P497/P498/P503)
 # What: (1) COMPUTE OUTSIDE, COMMIT INSIDE: NEW prepare_conversational_dual_pass(text) (forest embedding, windows and
 #       ng_embed.prepare_dual_record: the TID extraction + tree embeddings; no graph, no lock, never raises) and NEW
@@ -6987,6 +6996,55 @@ _DRAIN_QUARANTINE_SUFFIX = ".quarantine"   # beside the tract: <tract>.quarantin
 _DRAIN_RETRIES_SUFFIX = ".retries"         # beside the tract: <tract>.retries, {sha256(frame): failed retries} (bookkeeping)
 
 
+# ---- #1302 (2026-12-20): the retry bound tells a failing TURN from an unreachable phrase SERVICE ----
+# Evidence only, no status codes and no clock: every extraction this process runs is counted as answered or failed,
+# with the failing text's key. Read by drain_ingest_tract's bound and by nothing else. In memory: a restart starts with
+# no evidence, and with no evidence a failed retry counts exactly as before.
+_DRAIN_EXTRACT_SEEN = {"ok": 0, "fail": 0, "own": {}}
+_DRAIN_TRY_MARK = {}     # count key -> (ok, fail, own) as they stood at that turn's previous failed retry
+_DRAIN_EXTRACT_LOCK = threading.Lock()
+
+
+def _drain_extract_note(text: str, ok: bool) -> None:
+    """One extraction answered (ok) or failed, by whatever door ran it. NEVER raises."""
+    try:
+        with _DRAIN_EXTRACT_LOCK:
+            if ok:
+                _DRAIN_EXTRACT_SEEN["ok"] += 1
+            else:
+                _DRAIN_EXTRACT_SEEN["fail"] += 1
+                k = _drain_text_key(text)
+                own = _DRAIN_EXTRACT_SEEN["own"]
+                own[k] = own.get(k, 0) + 1
+    except Exception:  # noqa: BLE001 -- evidence only; without it the bound counts as before
+        pass
+
+
+def drain_outage_aware() -> bool:
+    """#1302 switch (LAW 5), ON unless CC_NG_DRAIN_OUTAGE_AWARE is 0/false/off/no."""
+    return os.environ.get("CC_NG_DRAIN_OUTAGE_AWARE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _drain_service_down_since_last_try(count_key: str, text: str) -> bool:
+    """True when, since this turn's previous failed retry, the phrase service answered NOTHING and at least one OTHER
+    text's extraction failed too: the failure is then the service's, not the turn's, and the retry is not counted.
+    False on the turn's first failed retry in this process, when anything was answered in between (the service works
+    and this turn still fails: it counts), and when nothing else was tried (no evidence: it counts, as before #1302).
+    Always moves the turn's mark to now. NEVER raises."""
+    try:
+        with _DRAIN_EXTRACT_LOCK:
+            tk = _drain_text_key(text)
+            now = (_DRAIN_EXTRACT_SEEN["ok"], _DRAIN_EXTRACT_SEEN["fail"], _DRAIN_EXTRACT_SEEN["own"].get(tk, 0))
+            then = _DRAIN_TRY_MARK.get(count_key)
+            _DRAIN_TRY_MARK[count_key] = now
+            if then is None:
+                return False
+            others_failed = (now[1] - then[1]) - (now[2] - then[2])
+            return now[0] == then[0] and others_failed >= 1
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def prepared_dual_pass_supported() -> bool:
     """True when the loaded ng_embed has the compute/commit split (NGEmbed.prepare_dual_record + dual_record_outcome's
     prepared=). A caller uses the prepared path only then; otherwise it keeps the single in-lock call."""
@@ -7024,6 +7082,7 @@ def prepare_conversational_dual_pass(text: str) -> dict:
         out["ndr"] = ndr
         out["ok"] = ndr.get("concepts") is not None
         out["failure_class"] = None if out["ok"] else (ndr.get("failure_class") or "extraction_failed")
+        _drain_extract_note(text, out["ok"])   # #1302: evidence for the retry bound (service answered / failed)
     except Exception as exc:  # noqa: BLE001
         out["ndr"] = None
         out["ok"] = False
@@ -7211,6 +7270,53 @@ def drain_copy_window_s() -> float:
         return v if v > 0 else 1800.0
     except ValueError:
         return 1800.0
+
+
+def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, since_ts: float = 0.0) -> dict:
+    """#1302: the deliberate re-ingest act (#920: "re-ingest is a deliberate separate act") for turns an outage set
+    aside. Reads <retry_tract_path>.quarantine READ-ONLY (it stays whole, append-only, the record) and deposits each
+    distinct quarantined TEXT stamped at or after since_ts once more through the ordinary door: one new entry in the
+    main tract, same source, stamped NOW. The new stamp is what lets the drain attempt it (a frame within the copy
+    window of its quarantined stamp goes straight back unattempted); the cost is that the turn lands at today's place
+    in the order of turns, not its original one. A turn that fails again on a working service is quarantined again by
+    the ordinary bound. Safe while the daemon runs (the tract writer is the one every door uses).
+    Returns {"read", "reoffered", "skipped_older", "skipped_duplicate", "failed"}. NEVER raises."""
+    out = {"read": 0, "reoffered": 0, "skipped_older": 0, "skipped_duplicate": 0, "failed": 0}
+    try:
+        import ng_tract
+        with open(retry_tract_path + _DRAIN_QUARANTINE_SUFFIX, "rb") as fh:
+            data = fh.read()
+        seen = set()
+        for entry in ng_tract.TractReader(data):
+            if entry.entry_type != ng_tract.ENTRY_EXPERIENCE or not entry.content or not entry.content.strip():
+                continue
+            out["read"] += 1
+            if float(entry.timestamp) < float(since_ts):
+                out["skipped_older"] += 1
+                continue
+            k = _drain_text_key(entry.content)
+            if k in seen:
+                out["skipped_duplicate"] += 1
+                continue
+            seen.add(k)
+            try:
+                ng_tract.deposit_experience(entry.content.encode("utf-8"), entry.source, [main_tract_path])
+                out["reoffered"] += 1
+            except Exception as dexc:  # noqa: BLE001 -- the quarantine still holds it
+                out["failed"] += 1
+                logger.error("CC ingest-tract re-offer FAILED for one quarantined turn (%s); it stays in the "
+                             "quarantine; nothing was discarded", type(dexc).__name__)
+        logger.warning("CC ingest-tract re-offer: %d quarantined turn(s) deposited again through the main tract "
+                       "(read %d, older than the given time %d, duplicate texts %d, failed %d); the quarantine "
+                       "file is unchanged", out["reoffered"], out["read"], out["skipped_older"],
+                       out["skipped_duplicate"], out["failed"])
+    except FileNotFoundError:
+        logger.warning("CC ingest-tract re-offer: no quarantine file beside %s; nothing to do",
+                       os.path.basename(retry_tract_path))
+    except Exception as exc:  # noqa: BLE001
+        out["failed"] += 1
+        logger.error("CC ingest-tract re-offer FAILED (%s); the quarantine is untouched", type(exc).__name__)
+    return out
 
 
 def _drain_is_quarantined_copy(qtexts: dict, tkey: str, ts: float, window_s: float) -> bool:
@@ -7703,7 +7809,22 @@ def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
                 logger.debug("CC ingest-tract entry failed (non-fatal): %s", exc)
                 hold_reason = "absorb_raised"
                 hold_exc_type = type(exc).__name__
-            if hold_reason is not None and bounded is not None:
+            service_down = False
+            if hold_reason is not None and bounded is not None and drain_outage_aware():
+                # #1302: a retry is the TURN's only when the phrase service is not shown to be the one failing.
+                service_down = _drain_service_down_since_last_try(count_key, text)
+                if service_down:
+                    try:
+                        state["retries_uncounted_total"] = int(state.get("retries_uncounted_total", 0)) + 1
+                    except Exception:  # noqa: BLE001 -- bookkeeping
+                        pass
+                    _tt, _et = _drain_turn_tags(data[entry_start:consumed_offset], text)
+                    logger.warning(
+                        "CC ingest-tract retry NOT counted: turn=%s %s reason=%s -- since this turn's last try the "
+                        "phrase service answered nothing and another turn failed too, so the failure is the "
+                        "service's; retries stay at %d of max_retries=%d; rotated to the end of the retry tract",
+                        _tt, _et, hold_reason, int(retry_counts.get(count_key, 0)), bounded)
+            if hold_reason is not None and bounded is not None and not service_down:
                 # #920: one more retry for this frame (durable count); at the bound QUARANTINE it instead of rotating.
                 fail_class = ((prep.get("failure_class") or "commit_failed") if prep is not None
                               else ("absorb_raised:" + hold_exc_type if hold_exc_type != "-" else "absorb_returned_false"))
