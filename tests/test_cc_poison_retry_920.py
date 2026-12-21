@@ -795,8 +795,8 @@ def test_1302_a_failed_check_on_one_turn_does_not_lose_the_record_of_the_others(
     assert list(_ledger(qdir.retry)) == [cc_ng_organism._drain_text_key("turn a")]
     assert any("already in the mind FAILED" in r.getMessage() for r in caplog.records)
     os.remove(qdir.main)                                                   # the daemon took turn a
-    again = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main, already_known=lambda k: False)
-    assert (again["already_reoffered"], again["reoffered"]) == (1, 1)      # a is not deposited twice; b now is
+    again = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main, already_known=lambda k: k != kb)
+    assert (again["already_reoffered"], again["reoffered"]) == (1, 1)      # a (landed) is not deposited twice; b now is
     assert [e.content for e in ng_tract.TractReader(_read(qdir.main))] == ["turn b"]
 
 
@@ -854,11 +854,53 @@ def test_1302_a_flush_that_fails_after_the_deposit_keeps_the_offer_recorded(env,
     monkeypatch.setattr(cc_ng_organism, "_drain_fsync_path", no_fsync)
     caplog.set_level(logging.ERROR, logger="cc_ng_organism")
     out = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)
-    assert out["reoffered"] == 1 and [v[1] for v in _ledger(qdir.retry).values()] == ["done"]
+    assert out["reoffered"] == 1 and [v[1] for v in _ledger(qdir.retry).values()] == ["open"]   # not surely on disk
     assert any("could not be flushed" in r.getMessage() for r in caplog.records)
-    os.remove(qdir.main)
-    again = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)
-    assert (again["reoffered"], again["already_reoffered"]) == (0, 1) and _read(qdir.main) == b""
+    still = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)     # the flush still fails
+    assert (still["reoffered"], still["unresolved"]) == (0, 1)
+    assert len(list(ng_tract.TractReader(_read(qdir.main)))) == 1                   # and nothing is deposited twice
+    monkeypatch.undo()
+    monkeypatch.setenv("CC_NG_DRAIN_COPY_WINDOW_S", "0.0001")
+    os.remove(qdir.main)                                                            # a power cut lost the frame
+    lost = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main, already_known=lambda k: False)
+    assert lost["reoffered"] == 1 and [v[1] for v in _ledger(qdir.retry).values()] == ["done"]
+    assert [e.content for e in ng_tract.TractReader(_read(qdir.main))] == ["turn a"]
+
+
+def test_1302_a_done_turn_that_is_nowhere_is_reported_and_offered_only_on_request(env, qdir, caplog):
+    _write(qdir.retry + ".quarantine", [_frame(env.tmp, "turn a", 1)])
+    assert cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)["reoffered"] == 1
+    os.remove(qdir.main)                                    # it landed, then the mind was lost before its save
+    caplog.set_level(logging.ERROR, logger="cc_ng_organism")
+    rep = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main, already_known=lambda k: False)
+    assert (rep["done_not_in_mind"], rep["reoffered"]) == (1, 0) and _read(qdir.main) == b""
+    assert any("reoffer_done_if_absent" in r.getMessage() for r in caplog.records)
+    go = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main, already_known=lambda k: False,
+                                                     reoffer_done_if_absent=True)
+    assert go["reoffered"] == 1 and [e.content for e in ng_tract.TractReader(_read(qdir.main))] == ["turn a"]
+
+
+def test_1302_an_open_offer_of_a_came_back_text_is_made_again_from_the_same_frame(env, qdir, monkeypatch):
+    import time as _t
+    first = _sframe(env.tmp, "same words", 1, "cc_gateway.user")
+    _t.sleep(0.05)
+    offered_at = _t.time()
+    _t.sleep(0.05)
+    later = _sframe(env.tmp, "same words", 2, "cc_gateway.self")
+    _write(qdir.retry + ".quarantine", [first, later])
+    key = cc_ng_organism._drain_text_key("same words")
+    json.dump({key: [offered_at, "done", None]}, open(qdir.retry + ".quarantine.reoffered", "w"))
+    real = ng_tract.deposit_experience
+
+    def no_deposit(*a, **k):
+        raise OSError("tract not writable")
+    monkeypatch.setattr(ng_tract, "deposit_experience", no_deposit)
+    out = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)
+    assert (out["reoffered"], out["failed"]) == (0, 1)
+    monkeypatch.setattr(ng_tract, "deposit_experience", real)
+    nxt = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main, already_known=lambda k: False)
+    assert nxt["reoffered"] == 1
+    assert [(e.content, e.source) for e in ng_tract.TractReader(_read(qdir.main))] == [("same words", "cc_gateway.self")]
 
 
 def test_1302_a_list_write_that_fails_after_its_rename_does_not_shut_the_turn_out(env, qdir, monkeypatch):
