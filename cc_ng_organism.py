@@ -7475,7 +7475,12 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
     read. If the list cannot be read or written the run STOPS, loudly, "stopped" = 1. "bytes_not_read" is the tail
     the reader stopped before. KNOWN LIMIT (#1303): a frame whose checksum fails in the MIDDLE of the file is passed
     over by the tract reader without a count. "settle_unrecorded" and "flush_failed" count an offer left "open"
-    because its record or the tract's flush failed (seventh outside review: they were log lines only). NEVER raises.
+    because its record or the tract's flush failed (seventh outside review: they were log lines only).
+    "not_readable": a turn was appended and a reader cannot reach it (damage ahead of it in the main tract); the run
+    stops and the offer stays open. A REPEATED DEPOSIT IS NOT FREE (eighth outside review): the turn's own node is
+    reused, but binding reinforces or adds links, can add a predecessor link and updates priming, so a text offered
+    twice (a wrong --not-in-mind, or the gateway writing the same text in the same instant) is experienced twice.
+    NEVER raises.
 
     ONLY WITH THE DAEMON STOPPED (Josh 2026-12-21). The drain quarantines and deposits on its own clock, and nothing
     here excludes it: a run beside a live drain can decide on a view the drain has since changed (sixth outside
@@ -7484,7 +7489,7 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
     out = {"read": 0, "reoffered": 0, "skipped_older": 0, "skipped_duplicate": 0, "too_recent": 0, "pending_copy": 0,
            "already_reoffered": 0, "came_back": 0, "already_in_mind": 0, "known_check_failed": 0, "unresolved": 0,
            "settled": 0, "done_not_in_mind": 0, "not_a_turn": 0, "bytes_not_read": 0, "failed": 0, "stopped": 0,
-           "settle_unrecorded": 0, "flush_failed": 0}
+           "settle_unrecorded": 0, "flush_failed": 0, "not_readable": 0}
     qpath = retry_tract_path + _DRAIN_QUARANTINE_SUFFIX
     rpath = retry_tract_path + _DRAIN_REOFFERED_SUFFIX
     if not os.path.exists(qpath):
@@ -7633,6 +7638,20 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                                  "deposit (%s); the turn is in the tract and its offer stays OPEN until a later run "
                                  "can see where it went", type(fexc).__name__)
                     continue
+                # Eighth outside review: "done" only for a turn a READER can reach. An append behind damage the
+                # writer could not repair (a torn FIRST frame: no whole frame to measure the tail from) is in the
+                # file and hidden from every reader.
+                try:
+                    readable = k in _drain_pending_text_keys(main_tract_path)
+                except Exception:  # noqa: BLE001
+                    readable = False
+                if not readable:
+                    out["not_readable"] += 1
+                    out["stopped"] = 1
+                    logger.error("CC ingest-tract re-offer STOPPED: a turn was written to the main tract and a reader "
+                                 "cannot reach it (the tract is damaged ahead of it); its offer stays OPEN; nothing "
+                                 "more is offered until the tract reads clean")
+                    break
                 done[fk][0] = "done"
                 try:
                     _drain_reoffered_save(rpath, done)

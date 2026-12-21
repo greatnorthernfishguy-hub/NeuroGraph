@@ -856,6 +856,7 @@ def test_1302_a_flush_that_fails_after_the_deposit_keeps_the_offer_recorded(env,
     caplog.set_level(logging.ERROR, logger="cc_ng_organism")
     out = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)
     assert out["reoffered"] == 1 and [v[0] for v in _ledger(qdir.retry).values()] == ["open"]   # not surely on disk
+    assert out["flush_failed"] == 1                                # counted, not only logged (eighth outside review)
     assert any("could not be flushed" in r.getMessage() for r in caplog.records)
     still = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)     # the flush still fails
     assert (still["reoffered"], still["unresolved"]) == (0, 1)
@@ -938,6 +939,39 @@ def test_1302_a_done_record_that_cannot_be_written_is_settled_not_repeated(env, 
     assert (nxt["settled"], nxt["reoffered"]) == (1, 0)
     assert [e.content for e in ng_tract.TractReader(_read(qdir.main))] == ["turn a"]
     assert [v[0] for v in _ledger(qdir.retry).values()] == ["done"]
+
+
+def test_1302_a_settlement_that_cannot_be_recorded_is_counted(env, qdir, monkeypatch):
+    """Eighth outside review: the SETTLEMENT write (an open offer found waiting, marked done) failing, not the first done."""
+    a = _frame(env.tmp, "turn a", 1)
+    _write(qdir.retry + ".quarantine", [a])
+    json.dump({cc_ng_organism._drain_frame_key(a): ["open", 1.0]}, open(qdir.retry + ".quarantine.reoffered", "w"))
+    _write(qdir.main, [_frame(env.tmp, "turn a", 2)])               # its frame waits: the offer can be settled
+
+    def no_save(rpath, done):
+        raise OSError("disk full")
+    monkeypatch.setattr(cc_ng_organism, "_drain_reoffered_save", no_save)
+    out = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)
+    assert (out["settle_unrecorded"], out["reoffered"]) == (1, 0)
+    assert [v[0] for v in _ledger(qdir.retry).values()] == ["open"]
+
+
+def test_1302_a_turn_written_behind_a_torn_first_frame_is_not_called_done(env, qdir, caplog):
+    """Eighth outside review: the main tract holds ONE half-written frame (no whole frame for the writer's repair to
+    measure from). The put-back's append lands behind it where no reader reaches it: the offer must stay open."""
+    _write(qdir.retry + ".quarantine", [_frame(env.tmp, "turn a", 1), _frame(env.tmp, "turn b", 2)])
+    whole = _frame(env.tmp, "a turn the gateway was writing when the power went", 3)
+    with open(qdir.main, "wb") as f:
+        f.write(whole[:len(whole) - 9])
+    caplog.set_level(logging.ERROR, logger="cc_ng_organism")
+    out = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)
+    reachable = [e.content for e in ng_tract.TractReader(_read(qdir.main))]
+    if "turn a" in reachable:                                       # the writer repaired the tract: then done is true
+        assert out["not_readable"] == 0 and out["reoffered"] == 2
+        return
+    assert (out["not_readable"], out["stopped"], out["reoffered"]) == (1, 1, 1)   # stopped at the first; b not offered
+    assert [v[0] for v in _ledger(qdir.retry).values()] == ["open"]
+    assert any("a reader" in r.getMessage() and "cannot reach it" in r.getMessage() for r in caplog.records)
 
 
 def _sframe(tmp, text, n, source):
