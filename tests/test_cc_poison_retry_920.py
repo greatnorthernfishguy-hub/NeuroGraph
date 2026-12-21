@@ -974,6 +974,44 @@ def test_1302_a_turn_written_behind_a_torn_first_frame_is_not_called_done(env, q
     assert any("a reader" in r.getMessage() and "cannot reach it" in r.getMessage() for r in caplog.records)
 
 
+def test_1302_a_read_back_that_fails_is_not_reported_as_a_damaged_tract(env, qdir, monkeypatch, caplog):
+    """Ninth outside review: the check after the deposit raising is a failed READ; the frame may be fine."""
+    _write(qdir.retry + ".quarantine", [_frame(env.tmp, "turn a", 1)])
+    real = cc_ng_organism._drain_pending_text_keys
+    n = {"i": 0}
+
+    def second_read_fails(*paths):
+        n["i"] += 1
+        if n["i"] == 2:
+            raise OSError("read failed")
+        return real(*paths)
+    monkeypatch.setattr(cc_ng_organism, "_drain_pending_text_keys", second_read_fails)
+    caplog.set_level(logging.ERROR, logger="cc_ng_organism")
+    out = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)
+    assert (out["readback_failed"], out["not_readable"], out["stopped"]) == (1, 0, 1)
+    assert [v[0] for v in _ledger(qdir.retry).values()] == ["open"]
+    assert not any("damaged" in r.getMessage() for r in caplog.records)
+    monkeypatch.undo()
+    monkeypatch.setenv("CC_NG_DRAIN_COPY_WINDOW_S", "0.0001")
+    nxt = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)     # the frame waits: settled, not repeated
+    assert (nxt["settled"], nxt["reoffered"]) == (1, 0)
+    assert len(list(ng_tract.TractReader(_read(qdir.main)))) == 1
+
+
+def test_1302_the_very_frame_left_in_both_files_by_a_kill_is_reported_and_goes_straight_back(env, qdir):
+    """Ninth outside review: the daemon was killed after writing a turn to the quarantine and before trimming it from the
+    retry tract, so the IDENTICAL frame is in both. The put-back does not offer it (a copy waits), and the drain sends that
+    copy straight back (same stamp). So pending_copy is a turn NOT put back: the caller must not call the run complete."""
+    a = _frame(env.tmp, "turn a", 1)
+    _write(qdir.retry + ".quarantine", [a])
+    _write(qdir.retry, [a])
+    out = cc_ng_organism.cc_drain_reoffer_quarantined(qdir.retry, qdir.main)
+    assert (out["pending_copy"], out["reoffered"]) == (1, 0) and _ledger(qdir.retry) == {}
+    cache = {}
+    s = cc_ng_organism.prepare_ingest_tract(qdir.retry, cache, 4, quarantine_base=qdir.retry)
+    assert s["prepared"] == 0 and s["quarantined_skipped"] == 1     # the drain will not attempt it: it is a copy
+
+
 def _sframe(tmp, text, n, source):
     p = _safe(tmp / ("s%d.tract" % n))
     if os.path.exists(p):

@@ -7489,7 +7489,8 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
     out = {"read": 0, "reoffered": 0, "skipped_older": 0, "skipped_duplicate": 0, "too_recent": 0, "pending_copy": 0,
            "already_reoffered": 0, "came_back": 0, "already_in_mind": 0, "known_check_failed": 0, "unresolved": 0,
            "settled": 0, "done_not_in_mind": 0, "not_a_turn": 0, "bytes_not_read": 0, "failed": 0, "stopped": 0,
-           "settle_unrecorded": 0, "flush_failed": 0, "not_readable": 0}
+           "settle_unrecorded": 0, "flush_failed": 0, "not_readable": 0,
+           "readback_failed": 0}
     qpath = retry_tract_path + _DRAIN_QUARANTINE_SUFFIX
     rpath = retry_tract_path + _DRAIN_REOFFERED_SUFFIX
     if not os.path.exists(qpath):
@@ -7643,8 +7644,13 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                 # file and hidden from every reader.
                 try:
                     readable = k in _drain_pending_text_keys(main_tract_path)
-                except Exception:  # noqa: BLE001
-                    readable = False
+                except Exception as rexc:  # noqa: BLE001 -- a failed READ is not a damaged tract (ninth outside review)
+                    out["readback_failed"] += 1
+                    out["stopped"] = 1
+                    logger.error("CC ingest-tract re-offer STOPPED: a turn was written to the main tract and the "
+                                 "tract could not be read back to check it (%s); its offer stays OPEN and the next "
+                                 "run settles it", type(rexc).__name__)
+                    break
                 if not readable:
                     out["not_readable"] += 1
                     out["stopped"] = 1
