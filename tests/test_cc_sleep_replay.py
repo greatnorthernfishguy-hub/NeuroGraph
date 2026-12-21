@@ -412,3 +412,55 @@ def test_the_sleeps_fade_settles_waiting_turns_first(monkeypatch):
     assert held == [("settle", True), ("fade", True)]           # in that order, under one hold
     assert not g.__dict__["_cc_tag_pending"]
     assert g.nodes.replay_tag_get(["cc:conv::t1"]) == [pytest.approx(0.5 * 0.7)]    # settled to 0.5, THEN faded
+
+
+# ---- [2026-12-20] replay says what it did (outside look, order of work 1: trustworthy observation) ----
+
+def test_replay_reports_the_turns_what_fired_and_what_the_commits_changed(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "2")
+    g.nodes.replay_tag_add(["cc:conv::t1", "cc:conv::t2", "cc:conv::t3"], [0.2, 0.9, 0.6])
+    res = org.cc_sleep_replay(g, -1)
+    rows = res["turns"]
+    assert [t[3] for t in rows] == ["cc:conv::t2", "cc:conv::t3"]          # WHICH turns, in the night's order
+    assert all(t[4] is True for t in rows) and res["today"] == 2 and res["stirred"] == 0   # created after step -1
+    assert res["stimulated"] == sum(t[5] for t in rows) > 0
+    assert res["fired"] == sum(t[6] for t in rows)
+    assert res["committed"] == sum(t[7] for t in rows)
+    assert 0 < res["fired"] <= res["stimulated"] and res["fired_all"] >= res["fired"]      # a real drive fires them
+    assert res["missing"] == 0
+
+
+def test_with_the_tag_a_turn_older_than_the_last_replay_is_not_counted_as_todays(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "2")
+    g.nodes.replay_tag_add(["cc:conv::t2", "cc:conv::t3"], [0.9, 0.6])
+    res = org.cc_sleep_replay(g, int(g.timestep) + 5)          # the last replay was AFTER every turn was created
+    assert res["episodes"] == 2 and res["today"] == 0 and res["stirred"] == 2
+    assert all(t[4] is False for t in res["turns"])
+
+
+def test_the_drive_counts_an_id_with_no_node_and_what_fired(rig, monkeypatch):
+    g = _G([])
+    fired = types.SimpleNamespace(fired_entries=[types.SimpleNamespace(node_id="t1"),
+                                                 types.SimpleNamespace(node_id="elsewhere")])
+
+    def drive(graph, ids, currents, steps, stats):
+        return fired
+    seen = {}
+    n = org._cc_replay_drive(g, ["t1", "t1::tree::a", "gone"], 1.1, drive, source="t1", seen=seen)
+    assert n == 2 and seen == {"fired": 1, "fired_all": 2, "missing": 1, "no_need": 0}
+    g.nodes["t1"].voltage = g.nodes["t1"].threshold             # already there: stimulated with no current
+    org._cc_replay_drive(g, ["t1"], 1.1, drive, seen=seen)
+    assert seen["no_need"] == 1 and seen["fired"] == 2
+    assert org._cc_replay_drive(g, ["t1"], 1.1, lambda *a: None) == 1      # no `seen`, a drive returning nothing: as before
+
+
+def test_the_commit_returns_how_many_links_it_changed(rig):
+    g = _G([])
+    g.synapses = types.SimpleNamespace(apply_eligibility_reward=lambda s, lr, scope, **kw: 7)
+    assert org._cc_replay_commit(g, 1.0, {"t1"}) == 7
+    g.synapses = types.SimpleNamespace()
+    assert org._cc_replay_commit(g, 1.0, {"t1"}) is None and g.he_rewards       # the fallback does not count
