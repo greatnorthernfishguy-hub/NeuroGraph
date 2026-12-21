@@ -37,6 +37,8 @@ Laws observed:
     - All thresholds are bootstrap scaffolding.
 
 # ---- Changelog ----
+# [2026-12-21 11:06] DudeMan CC (Claude Fable 5.2, laptop; SQ11; outside review of the log-only lines) -- log only: autostep_lock_wait is
+#   reset every tick, so a tick that skips its autostep (interval floor) no longer logs an earlier tick's wait.
 # [2026-12-20] DudeMan CC (Claude Fable 5.2, laptop; SQ11, assembly G3 Part A) -- log only: the over-budget line gains step_lock_wait / step_lock_hold / holds / mind_scan for THAT tick, and autostep_lock_wait. What: deltas of the thread's _unified_stats sums across the tick. Why: design 2026-12-20-the-tick-off-the-lock s4 Part A (which of a slow tick's seconds are waiting for the step lock, which are the Python scan, which are steps). How: _tick_lock_mark() at the tick's start, _tick_lock_delta() in the log call; appended fields only, the existing ones unchanged.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11, outside review Codex gpt-6.3-astra, punch #1299 (2)) -- follow links
 #   What: a thread node's leads hold one entry per destination (its strongest link); a failed read of its links is
@@ -1487,6 +1489,9 @@ class TonicEngine:
             # step() self-acquires _step_lock (RLock); we hold it explicitly to match the
             # autosave/orphan-drain discipline. Error-isolated: a step failure must not kill
             # the awareness loop. Cost falls inside the tick -> counted by adaptive cadence.
+            # [2026-12-21 outside review] the wait is THIS tick's: a tick that skips its autostep (the interval floor) must
+            # not log the wait of an earlier tick.
+            self._autostep_lock_wait_ms = 0.0
             if _CC_NG_AUTOSTEP:
                 now = time.monotonic()
                 if now - self._last_autostep >= _CC_NG_AUTOSTEP_MIN_INTERVAL:

@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-21 11:06] DudeMan CC (Claude Fable 5.2, laptop; SQ11; outside review of the log-only lines): a tick that skips its autostep
+#   logs autostep_lock_wait=0.0, not an earlier tick's wait.
 # [2026-09-13] Grok Build (grok-4.6) — bounded per-stage Tonic timing tests
 # What: Isolated fakes prove status last/EMA schema stays constant-size; candidate
 #   and model-tensor feature extraction, lock wait, and transformer forward are
@@ -526,3 +528,40 @@ def test_autostep_timing_recorded_only_when_it_runs(loader, monkeypatch):
     assert stepped == [1]
     assert engine.status["last_autostep_ms"] >= 30
     assert engine.status["ema_autostep_ms"] >= 30
+
+
+def test_a_tick_that_skips_its_autostep_logs_no_wait_from_an_earlier_tick(loader, monkeypatch, caplog):
+    """[2026-12-21 outside review] tick A waits for the graph's lock in its autostep; tick B is inside the interval
+    floor and does no autostep: B's line must say autostep_lock_wait=0.0, not A's wait."""
+    engine = _engine(loader, require_shared_body=True)
+    _attach_ready(engine, loader)
+    _ready_inference(engine, monkeypatch)
+    monkeypatch.setattr(te, "_CC_NG_AUTOSTEP", True)
+    monkeypatch.setattr(te, "_CC_NG_AUTOSTEP_MIN_INTERVAL", 0.0)
+    engine._config.tick_budget_seconds = 0.0
+    engine._last_autostep = 0.0
+
+    class _SlowLock:
+        def __enter__(self):
+            time.sleep(0.05)
+
+        def __exit__(self, *a):
+            return False
+
+    engine._graph._step_lock = _SlowLock()
+
+    def one_wait(timeout=None):
+        engine._shutdown_event.set()
+        return True
+
+    engine._shutdown_event.wait = one_wait
+    with caplog.at_level(logging.WARNING, logger="neurograph.tonic.engine"):
+        engine._generation_loop()                                   # tick A: the autostep runs and waits
+        assert engine._autostep_lock_wait_ms >= 40
+        monkeypatch.setattr(te, "_CC_NG_AUTOSTEP_MIN_INTERVAL", 1e9)    # tick B: inside the floor
+        engine._shutdown_event.clear()
+        engine._generation_loop()
+    over = [r.getMessage() for r in caplog.records if "Tonic tick over budget" in r.getMessage()]
+    assert len(over) == 2
+    assert "autostep_lock_wait=0.0ms" not in over[0]
+    assert over[1].rstrip(")").endswith("autostep_lock_wait=0.0ms")

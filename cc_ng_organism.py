@@ -3,6 +3,12 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-21 11:06] DudeMan CC (Claude Fable 5.2, laptop; SQ11; outside review of the log-only lines) -- three log/report lines said
+#   something false: (1) cc_sleep_replay's totals now take in a turn's work even when a later drive/commit/gap raises;
+#   (2) a commit that cannot count (fallback path) makes 'committed' None = unknown, never 0, and the count is named
+#   for what it is (link ROWS the reward was applied to, limits and repeats included); (3) cc_novelty_read_log's
+#   'links' are PREDICTIONS (one per prediction): fields prediction_confirmed/_missed, wording changed. Also the
+#   replay's fired-count sets are built after the graph's lock is released. No behaviour of the mind changes.
 # [2026-12-20 23:22] DudeMan CC (SQ11) -- cc_novelty_read_log (new): one INFO line per recall, novelty as given beside
 #   the ratio with the link-level counters added, with the outcome counts behind each. Observation only (alertness
 #   design 2026-12-20 s3 step 1): novelty's live value had never been logged. No reader sees anything different.
@@ -5532,13 +5538,13 @@ def _cc_replay_drive(graph, ids, strength: float, drive_fn, source=None, seen=No
                     graph.__dict__["_evoked_source"] = _prev
                 else:
                     graph.__dict__.pop("_evoked_source", None)
-        if seen is not None:
-            _f = {getattr(e, "node_id", None) for e in (getattr(_r, "fired_entries", None) or ())}
-            _mine = set(nn)
-            seen["fired"] = seen.get("fired", 0) + len(_f & _mine)
-            seen["fired_all"] = seen.get("fired_all", 0) + len(_f)
-            seen["missing"] = seen.get("missing", 0) + _missing
-            seen["no_need"] = seen.get("no_need", 0) + _no_need
+    if seen is not None:        # [2026-12-21 outside review] counted AFTER the hold: the step's result is ours alone
+        _f = {getattr(e, "node_id", None) for e in (getattr(_r, "fired_entries", None) or ())}
+        _mine = set(nn)
+        seen["fired"] = seen.get("fired", 0) + len(_f & _mine)
+        seen["fired_all"] = seen.get("fired_all", 0) + len(_f)
+        seen["missing"] = seen.get("missing", 0) + _missing
+        seen["no_need"] = seen.get("no_need", 0) + _no_need
     return len(nn)
 
 
@@ -5573,8 +5579,11 @@ def _cc_replay_commit(graph, reward: float, scope):
     of every refractory hyperedge that touches the scope by lr x strength per call, and a hyperedge shared by a
     night's episodes could be driven to its floor by eighty commits. Graph.inject_reward itself is unchanged; a
     store without the native sweep falls back to it.
-    [2026-12-20] returns how many links the sweep changed (the native sweep always reported it; it was dropped
-    here), or None on the fallback path, which does not count."""
+    [2026-12-20] returns the native sweep's count (it always reported it; it was dropped here), or None on the
+    fallback path, which changes links and does not count: None means UNKNOWN, never zero.
+    [2026-12-21 outside review] what the count IS: link ROWS the reward was applied to in this call (a row whose
+    weight was already at a limit is counted; the same row is counted again by a later pass). Not "distinct links
+    whose weight moved"."""
     fn = getattr(graph.synapses, "apply_eligibility_reward", None)
     if fn is None:
         graph.inject_reward(reward, scope=scope)
@@ -5626,30 +5635,35 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
             reward = float(p["gain"]) * (0.5 + 0.5 * min(1.0, float(surprise) / top))
             done = 0
             _seen, _stim, _links = {}, 0, 0          # [2026-12-20] what this turn's replay did, for the log
-            for _ in range(int(p["passes"])):
-                if should_stop is not None and should_stop():
-                    res["stopped"] = "a turn arrived"
-                    break
-                if time.monotonic() - t0 > float(p["max_secs"]):
-                    res["stopped"] = "time limit"
-                    break
-                for ids in ([forest], trees, concepts):                              # forward: the stored order
-                    if ids:
-                        floor()
-                        _stim += _cc_replay_drive(graph, ids, float(p["strength"]), drive_fn, source=forest,
-                                                  seen=_seen)
-                floor()
-                _k = _cc_replay_commit(graph, reward, scope)    # the commit: tag (the traces just written) and capture
-                _links += int(_k or 0)
-                for _g in range(int(p["gap"])):                 # past the refractory gap before the next pass
+            # [2026-12-21 outside review] the totals take in what was done even when a later drive, commit or gap
+            # raises (the try/finally): before, a night that failed in its third turn reported the work of two, and a
+            # turn that failed in its second pass lost its first. `_links` None = a commit that could not count.
+            try:
+                for _ in range(int(p["passes"])):
+                    if should_stop is not None and should_stop():
+                        res["stopped"] = "a turn arrived"
+                        break
+                    if time.monotonic() - t0 > float(p["max_secs"]):
+                        res["stopped"] = "time limit"
+                        break
+                    for ids in ([forest], trees, concepts):                          # forward: the stored order
+                        if ids:
+                            floor()
+                            _stim += _cc_replay_drive(graph, ids, float(p["strength"]), drive_fn, source=forest,
+                                                      seen=_seen)
                     floor()
-                    drive_fn(graph, [], [], 1, None)
-                done += 1
-            res["passes"] += done
-            res["stimulated"] += _stim
-            res["committed"] += _links
-            for _kk in ("fired", "fired_all", "missing", "no_need"):
-                res[_kk] += int(_seen.get(_kk, 0))
+                    _k = _cc_replay_commit(graph, reward, scope)    # the commit: tag (the traces just written) and capture
+                    _links = None if (_k is None or _links is None) else _links + int(_k)
+                    for _g in range(int(p["gap"])):                 # past the refractory gap before the next pass
+                        floor()
+                        drive_fn(graph, [], [], 1, None)
+                    done += 1
+            finally:
+                res["passes"] += done
+                res["stimulated"] += _stim
+                res["committed"] = None if (_links is None or res["committed"] is None) else res["committed"] + _links
+                for _kk in ("fired", "fired_all", "missing", "no_need"):
+                    res[_kk] += int(_seen.get(_kk, 0))
             if done:
                 res["episodes"] += 1
                 # [2026-12-20] with the tag chooser the store's tier field is a literal 0 for every row (it has no
@@ -5661,7 +5675,7 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
                 # [2026-12-19] what each replayed turn carried and was paid, in the night's order (design s10.7:
                 # "the pay each turn got is not logged per turn today"): [tag or surprise, reward a pass, passes]
                 # [2026-12-20] and which turn it was and what its replay did: + [turn id, new since the last replay,
-                # nodes stimulated, of those fired, links the commits changed]
+                # nodes stimulated, of those fired, link rows the commits' reward was applied to (None = unknown)]
                 res.setdefault("turns", []).append([round(float(surprise), 4), round(reward, 4), done, str(forest),
                                                     bool(_new), _stim, int(_seen.get("fired", 0)), _links])
                 if _tag:        # capture spends the tag: a replayed turn drops down the list
@@ -9461,7 +9475,8 @@ def cc_novelty(state: dict, graph) -> float:
 def cc_novelty_read_log(state: dict, graph, novelty) -> Optional[dict]:
     """[2026-12-20] Observation only (alertness design 2026-12-20 s3 step 1, s6): one INFO line per recall with the
     novelty the readers were just given (A: group outcomes only, the 07-07 read) beside what the ratio would be with
-    the link-level prediction counters added (B: the sum the engine's own telemetry already makes,
+    the engine's other prediction outcomes added, ONE per prediction however many links fed it ([2026-12-21 outside
+    review]: they were labelled "links") (B: the sum the engine's own telemetry already makes,
     neuro_foundation `combined_confirmed` / `combined_errors`), each with the number of outcomes since the last
     recall behind it. A reading from zero outcomes is printed as "-": it is the value the readers get (the last
     average), not a measurement.
@@ -9483,8 +9498,9 @@ def cc_novelty_read_log(state: dict, graph, novelty) -> Optional[dict]:
         n_a, n_b = d_gc + d_gs, d_gc + d_gs + d_lc + d_le
         out = {"given": float(novelty), "group_outcomes": n_a, "group_ratio": (d_gs / n_a) if n_a else None,
                "all_outcomes": n_b, "all_ratio": ((d_gs + d_le) / n_b) if n_b else None,
-               "link_confirmed": d_lc, "link_missed": d_le}
-        logger.info("novelty read: given=%.3f groups n=%d ratio=%s | groups+links n=%d ratio=%s (links hit=%d miss=%d)",
+               "prediction_confirmed": d_lc, "prediction_missed": d_le}
+        logger.info("novelty read: given=%.3f groups n=%d ratio=%s | groups+predictions n=%d ratio=%s "
+                    "(predictions hit=%d miss=%d)",
                     out["given"], n_a, "-" if out["group_ratio"] is None else "%.3f" % out["group_ratio"],
                     n_b, "-" if out["all_ratio"] is None else "%.3f" % out["all_ratio"], d_lc, d_le)
         return out

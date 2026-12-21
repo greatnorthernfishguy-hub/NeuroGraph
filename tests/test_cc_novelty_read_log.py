@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-21 11:06] DudeMan CC (Claude Fable 5.2, laptop; SQ11; outside review of the log-only lines): the line says predictions, not links.
 # [2026-12-20] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- CREATE
 # What: tests for cc_novelty_read_log (observation line for the novelty reading).
 # Why:  alertness design 2026-12-20 s3 step 1: read before any input is switched.
@@ -30,7 +31,7 @@ def test_it_reports_both_ratios_with_their_counts_and_leaves_the_readers_keys_al
     assert out["group_outcomes"] == 0 and out["group_ratio"] is None
     assert out["all_outcomes"] == 12 and out["all_ratio"] == 0.75
     msg = [r.getMessage() for r in caplog.records if "novelty read" in r.getMessage()]
-    assert msg == ["novelty read: given=0.500 groups n=0 ratio=- | groups+links n=12 ratio=0.750 (links hit=3 miss=9)"]
+    assert msg == ["novelty read: given=0.500 groups n=0 ratio=- | groups+predictions n=12 ratio=0.750 (predictions hit=3 miss=9)"]
     assert (st["novelty_ema"], st["last_confirmed"], st["last_surprised"]) == (0.5, 9, 9)
 
 

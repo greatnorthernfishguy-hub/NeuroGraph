@@ -1,6 +1,8 @@
 """Sleep replay, stage A (TRIAL, CC_NG_SLEEP_REPLAY): the engine side.
 
 # ---- Changelog ----
+# [2026-12-21 11:06] DudeMan CC (Claude Fable 5.2, laptop; SQ11; outside review of the log-only lines): a night that fails part way
+#       still reports its work; a commit that cannot count reads None.
 # [2026-12-19 20:20] the replay tag has NO ceiling (ng-tract-rs 61977e0; the approached ceiling of 0c2d45b's wheel was
 #       rejected in outside review): expected tags are plain sums again; a turn the store does not hold is not noted.
 # [2026-12-05] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- CREATE
@@ -464,3 +466,34 @@ def test_the_commit_returns_how_many_links_it_changed(rig):
     assert org._cc_replay_commit(g, 1.0, {"t1"}) == 7
     g.synapses = types.SimpleNamespace()
     assert org._cc_replay_commit(g, 1.0, {"t1"}) is None and g.he_rewards       # the fallback does not count
+
+
+# ---- [2026-12-21] outside review of the report: partial work is reported, an uncounted commit is unknown ----
+
+def test_a_night_that_fails_part_way_still_reports_what_it_did(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "2")
+    g.nodes.replay_tag_add(["cc:conv::t2", "cc:conv::t3"], [0.9, 0.6])
+    real, n = org._cc_replay_commit, {"i": 0}
+
+    def second_commit_fails(graph, reward, scope):
+        n["i"] += 1
+        if n["i"] == 2:
+            raise RuntimeError("commit failed")
+        return real(graph, reward, scope)
+    monkeypatch.setattr(org, "_cc_replay_commit", second_commit_fails)
+    res = org.cc_sleep_replay(g, -1)
+    assert str(res["stopped"]).startswith("error")
+    assert res["passes"] == 1                                   # one whole pass was done before the failure
+    assert res["stimulated"] > 0 and res["fired"] > 0           # and BOTH passes' drives are in the totals
+
+
+def test_a_commit_that_cannot_count_makes_the_total_unknown_not_zero(monkeypatch):
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "1")
+    g.nodes.replay_tag_add(["cc:conv::t2"], [0.9])
+    monkeypatch.setattr(org, "_cc_replay_commit", lambda graph, reward, scope: None)   # the fallback path's answer
+    res = org.cc_sleep_replay(g, -1)
+    assert res["episodes"] == 1 and res["committed"] is None and res["turns"][0][7] is None
