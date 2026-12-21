@@ -5509,27 +5509,25 @@ def _cc_replay_concepts(graph, trees) -> list:
 
 
 def _cc_replay_note_turn(res, tag, created, since_ts, tier, surprise, reward, done, forest, stim, seen, links):
-    """Report only: count one replayed turn in `res` and add its row. Never raises (a report must not break a replay).
-    [2026-12-21] lifted out of cc_sleep_replay unchanged so it can run for a turn whose replay raised part way."""
-    try:
-        if done:
-            res["episodes"] += 1
-            # [2026-12-20] with the tag chooser the store's tier field is a literal 0 for every row (it has no
-            # tiers), so "today" counted every replayed turn and said nothing (outside look 2026-12-20, checked).
-            # A turn is "today's" when it was created after the last completed replay, by its own creation step;
-            # the older chooser's tiers are read as before.
-        new = (int(created) > int(since_ts)) if tag else (int(tier) == 0)
-        if done:
-            res["today" if new else "stirred"] += 1
-        # [2026-12-19] what each replayed turn carried and was paid, in the night's order (design s10.7:
-        # "the pay each turn got is not logged per turn today"): [tag or surprise, reward a pass, passes]
-        # [2026-12-20] and which turn it was and what its replay did: + [turn id, new since the last replay,
-        # nodes stimulated, of those fired, link rows the commits' reward was applied to (None = unknown)]
-        res.setdefault("turns", []).append([round(float(surprise), 4), round(reward, 4), done, str(forest),
-                                            bool(new), stim, int(seen.get("fired", 0)), links])
-    except Exception as exc:  # noqa: BLE001
-        res["incomplete"] = True
-        logger.error("cc_sleep_replay: a turn's report could not be written (%r)", exc)
+    """Report only: count one replayed turn in `res` and add its row.
+    [2026-12-21] lifted out of cc_sleep_replay unchanged so it can run for a turn whose replay raised part way.
+    It does NOT catch its own failures (fourth outside check): where these lines stood, a failure in them ended the
+    replay before the turn's tag was spent and before the next turn, and it still does."""
+    if done:
+        res["episodes"] += 1
+    # [2026-12-20] with the tag chooser the store's tier field is a literal 0 for every row (it has no tiers), so
+    # "today" counted every replayed turn and said nothing (outside look 2026-12-20, checked). A turn is "today's"
+    # when it was created after the last completed replay, by its own creation step; the older chooser's tiers are
+    # read as before.
+    new = (int(created) > int(since_ts)) if tag else (int(tier) == 0)
+    if done:
+        res["today" if new else "stirred"] += 1
+    # [2026-12-19] what each replayed turn carried and was paid, in the night's order (design s10.7: "the pay each
+    # turn got is not logged per turn today"): [tag or surprise, reward a pass, passes]
+    # [2026-12-20] and which turn it was and what its replay did: + [turn id, new since the last replay, nodes
+    # stimulated, of those fired, link rows the commits' reward was applied to (None = unknown)]
+    res.setdefault("turns", []).append([round(float(surprise), 4), round(reward, 4), done, str(forest),
+                                        bool(new), stim, int(seen.get("fired", 0)), links])
 
 
 def _cc_replay_drive(graph, ids, strength: float, drive_fn, source=None, seen=None) -> int:

@@ -537,3 +537,32 @@ def test_a_drive_that_raises_leaves_a_report_marked_incomplete(monkeypatch):
     monkeypatch.setattr(org, "_cc_replay_drive", drive_raises)
     res = org.cc_sleep_replay(g, -1)
     assert res["incomplete"] is True and res["turns"][0][2] == 0      # the turn is listed, with no whole pass
+
+
+def test_a_failure_in_the_turns_report_ends_the_replay_before_its_tag_is_spent_as_it_always_did(monkeypatch):
+    """[2026-12-21 fourth outside check] the report lines must not swallow their own failure: that would let the
+    night go on (spend the tag, replay the next turn) where it used to stop."""
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "2")
+    g.nodes.replay_tag_add(["cc:conv::t2", "cc:conv::t3"], [0.9, 0.6])
+    spent, commits = [], []
+    real_spend, real_commit = g.nodes.replay_tag_spend, org._cc_replay_commit
+    monkeypatch.setattr(org, "_cc_replay_commit", lambda *a: (commits.append(1), real_commit(*a))[1])
+
+    once = {"n": 0}
+
+    def round_fails_once(*a):                           # the REAL report lines run; their first rounding fails
+        once["n"] += 1
+        if once["n"] == 1:
+            raise MemoryError("no room for the row")
+        return round(*a)
+    monkeypatch.setattr(org, "round", round_fails_once, raising=False)
+    try:
+        g.nodes.replay_tag_spend = lambda ids, f: (spent.append(list(ids)), real_spend(ids, f))[1]
+    except (AttributeError, TypeError):
+        spent = None                                    # a native store that takes no attribute: commits still tell
+    res = org.cc_sleep_replay(g, -1)
+    assert str(res["stopped"]).startswith("error") and res["incomplete"] is True
+    assert len(commits) == 1                            # the second turn was never replayed
+    assert spent in (None, [])                          # and no tag was spent
