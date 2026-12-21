@@ -489,95 +489,164 @@ def test_r3_real_graph_prepared_commit_equals_the_single_call(real_graph, tmp_pa
     assert ids_a == ids_b and len(ids_a) >= 3      # forest + both trees, identical ids either way
 
 
-# ------------------------------------------------------------------ #1302: a failing service is not the turn's fault
+# ------------------------------------------------------------------ #1302: a service that gives no answer is not the turn's fault
 @pytest.fixture
-def evidence():
-    with cc_ng_organism._DRAIN_EXTRACT_LOCK:
-        cc_ng_organism._DRAIN_EXTRACT_SEEN.update({"ok": 0, "fail": 0, "own": {}})
+def answered(env):
+    """The fake ng_embed's count of answered extractions (what the real one keeps in NGEmbed._extractions)."""
+    _FakeNGEmbed._extractions = 0
+    with cc_ng_organism._DRAIN_TRY_MARK_LOCK:
         cc_ng_organism._DRAIN_TRY_MARK.clear()
-    yield cc_ng_organism._drain_extract_note
-    with cc_ng_organism._DRAIN_EXTRACT_LOCK:
-        cc_ng_organism._DRAIN_EXTRACT_SEEN.update({"ok": 0, "fail": 0, "own": {}})
+    yield _FakeNGEmbed
+    with cc_ng_organism._DRAIN_TRY_MARK_LOCK:
         cc_ng_organism._DRAIN_TRY_MARK.clear()
 
 
-def test_1302_outage_retries_are_not_counted_and_nothing_is_quarantined(env, evidence, caplog):
-    a, b = _frame(env.tmp, "POISON a", 1), _frame(env.tmp, "POISON b", 2)
-    retry = _write(env.tmp / "retry.tract", [a, b])
+def _prepared_fail(frames, cls):
+    return {cc_ng_organism._drain_frame_key(f): {"ok": False, "failure_class": cls} for f in frames}
+
+
+def _cycle(retry, state, frames, cls, max_retries=5):
+    return _retry_pass(retry, state, max_retries=max_retries, prepared=_prepared_fail(frames, cls))
+
+
+@pytest.mark.parametrize("n_turns", [1, 2, 4])
+def test_1302_no_answer_retries_are_never_counted_in_an_outage(env, answered, caplog, n_turns):
+    frames = [_frame(env.tmp, "turn %d" % i, i) for i in range(n_turns)]
+    retry = _write(env.tmp / "retry.tract", frames)
     caplog.set_level(logging.WARNING, logger="cc_ng_organism")
     state = {"last_forest_id": None}
-    for _ in range(12):                      # twice the bound: every pass both fail and nothing is answered
-        evidence("POISON a", False)
-        evidence("POISON b", False)
-        _retry_pass(retry, state, max_retries=5)
+    for _ in range(12):                              # twice the bound, nothing answered anywhere
+        _cycle(retry, state, frames, "HTTPError")
     assert _read(retry + ".quarantine") == b""
-    assert sorted(_frames_of(_read(retry))) == sorted([a, b])
-    counts = json.load(open(retry + ".retries"))
-    assert all(v == 1 for v in counts.values()), counts      # only each turn's first failed retry (no mark yet)
-    assert state["retries_uncounted_total"] == 22
-    assert any("retry NOT counted" in r.getMessage() for r in caplog.records)
-    assert not any("POISON" in r.getMessage() for r in caplog.records)
+    assert sorted(_frames_of(_read(retry))) == sorted(frames)
+    assert not os.path.exists(retry + ".retries") or json.load(open(retry + ".retries")) == {}
+    assert state["retries_uncounted_total"] == 12 * n_turns
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("retry NOT counted" in m and "class=HTTPError" in m for m in msgs)
+    assert not any("turn 0" in m for m in msgs)
 
 
-def test_1302_a_turn_that_fails_while_the_service_answers_is_counted_and_quarantined(env, evidence):
-    a, b = _frame(env.tmp, "POISON a", 1), _frame(env.tmp, "POISON b", 2)
-    retry = _write(env.tmp / "retry.tract", [a, b])
+def test_1302_two_bad_turns_on_a_working_service_are_quarantined(env, answered):
+    frames = [_frame(env.tmp, "bad a", 1), _frame(env.tmp, "bad b", 2)]
+    retry = _write(env.tmp / "retry.tract", frames)
     state = {"last_forest_id": None}
-    for _ in range(5):
-        evidence("POISON a", False)
-        evidence("POISON b", False)
-        evidence("some other turn", True)    # the service works; these two still fail
-        _retry_pass(retry, state, max_retries=5)
-    assert sorted(_frames_of(_read(retry + ".quarantine"))) == sorted([a, b])
-    assert _read(retry) == b""
+    for _ in range(5):                               # the service ANSWERED; the answers were unusable
+        _cycle(retry, state, frames, "ExtractionUnreadableError")
+    assert sorted(_frames_of(_read(retry + ".quarantine"))) == sorted(frames)
     assert state.get("retries_uncounted_total", 0) == 0
 
 
-def test_1302_a_lone_failing_turn_with_no_other_evidence_counts_as_before(env, evidence):
-    a = _frame(env.tmp, "POISON a", 1)
-    retry = _write(env.tmp / "retry.tract", [a])
+def test_1302_a_no_answer_turn_counts_once_the_service_is_seen_answering(env, answered):
+    f = [_frame(env.tmp, "times out", 1)]
+    retry = _write(env.tmp / "retry.tract", f)
     state = {"last_forest_id": None}
+    _cycle(retry, state, f, "ReadTimeout")           # first try in this process: no evidence, not counted
+    assert state["retries_uncounted_total"] == 1
     for _ in range(5):
-        evidence("POISON a", False)
-        _retry_pass(retry, state, max_retries=5)
-    assert _read(retry + ".quarantine") == a
+        answered._extractions += 1                   # someone else's turn landed in between
+        _cycle(retry, state, f, "ReadTimeout")
+    assert _read(retry + ".quarantine") == f[0]
+    assert state["retries_uncounted_total"] == 1
+    assert cc_ng_organism._DRAIN_TRY_MARK == {}      # the mark ended with the turn
 
 
-def test_1302_switch_off_is_the_old_count(env, evidence, monkeypatch):
+def test_1302_local_failures_count_as_before(env, answered):
+    for cls in ("prepare_raised:RuntimeError", "commit_failed", "extraction_failed"):
+        f = [_frame(env.tmp, "local " + cls, 1)]
+        retry = _write(env.tmp / ("r_%s.tract" % cls.replace(":", "_")), f)
+        state = {"last_forest_id": None}
+        for _ in range(5):
+            _cycle(retry, state, f, cls)
+        assert _read(retry + ".quarantine") == f[0], cls
+
+
+def test_1302_the_mark_ends_when_the_turn_lands(env, answered):
+    f = [_frame(env.tmp, "lands later", 1)]
+    retry = _write(env.tmp / "retry.tract", f)
+    state = {"last_forest_id": None}
+    _cycle(retry, state, f, "HTTPError")
+    assert len(cc_ng_organism._DRAIN_TRY_MARK) == 1
+    _retry_pass(retry, state, prepared={cc_ng_organism._drain_frame_key(f[0]): {"ok": True}})
+    assert _read(retry) == b"" and cc_ng_organism._DRAIN_TRY_MARK == {}
+
+
+def test_1302_switch_off_is_the_old_count(env, answered, monkeypatch):
     monkeypatch.setenv("CC_NG_DRAIN_OUTAGE_AWARE", "0")
-    a, b = _frame(env.tmp, "POISON a", 1), _frame(env.tmp, "POISON b", 2)
-    retry = _write(env.tmp / "retry.tract", [a, b])
+    frames = [_frame(env.tmp, "turn a", 1), _frame(env.tmp, "turn b", 2)]
+    retry = _write(env.tmp / "retry.tract", frames)
     state = {"last_forest_id": None}
     for _ in range(5):
-        evidence("POISON a", False)
-        evidence("POISON b", False)
-        _retry_pass(retry, state, max_retries=5)
-    assert sorted(_frames_of(_read(retry + ".quarantine"))) == sorted([a, b])
+        _cycle(retry, state, frames, "HTTPError")
+    assert sorted(_frames_of(_read(retry + ".quarantine"))) == sorted(frames)
 
 
-def test_1302_the_prepare_step_records_the_evidence(env, evidence):
-    cc_ng_organism.prepare_conversational_dual_pass("POISON x")
-    cc_ng_organism.prepare_conversational_dual_pass("fine turn")
-    seen = cc_ng_organism._DRAIN_EXTRACT_SEEN
-    assert (seen["ok"], seen["fail"]) == (1, 1)
-    assert seen["own"] == {cc_ng_organism._drain_text_key("POISON x"): 1}
+def test_1302_an_unreadable_answered_count_means_the_retry_counts(env, answered, caplog):
+    del _FakeNGEmbed._extractions
+    f = [_frame(env.tmp, "turn a", 1)]
+    retry = _write(env.tmp / "retry.tract", f)
+    caplog.set_level(logging.WARNING, logger="cc_ng_organism")
+    state = {"last_forest_id": None}
+    for _ in range(5):
+        _cycle(retry, state, f, "HTTPError")
+    assert _read(retry + ".quarantine") == f[0]
+    assert any("could not be read" in r.getMessage() for r in caplog.records)
+    _FakeNGEmbed._extractions = 0
 
 
-def test_1302_reoffer_puts_set_aside_turns_back_through_the_main_tract(env, caplog):
+# ------------------------------------------------------------------ #1302: putting set-aside turns back
+def _old_frames(env, monkeypatch, texts, age_s):
+    import time as _t
+    real = _t.time
+    monkeypatch.setattr(_t, "time", lambda: real() - age_s)
+    try:
+        return [_frame(env.tmp, t, i) for i, t in enumerate(texts)]
+    finally:
+        monkeypatch.setattr(_t, "time", real)
+
+
+def test_1302_reoffer_end_to_end_the_turn_is_attempted_and_lands(env, monkeypatch, caplog):
     a, b = _frame(env.tmp, "turn a", 1), _frame(env.tmp, "turn b", 2)
     retry = str(env.tmp / "retry.tract")
     _write(retry + ".quarantine", [a, a, b])
-    main = str(env.tmp / "main.tract")
+    monkeypatch.setenv("CC_NG_DRAIN_COPY_WINDOW_S", "0.0001")     # the quarantined stamps are older than the window
+    main = _safe(env.tmp / "main.tract")
     before = _read(retry + ".quarantine")
     caplog.set_level(logging.WARNING, logger="cc_ng_organism")
-    out = cc_ng_organism.cc_drain_reoffer_quarantined(retry, _safe(main))
-    assert out == {"read": 3, "reoffered": 2, "skipped_older": 0, "skipped_duplicate": 1, "failed": 0}
+    out = cc_ng_organism.cc_drain_reoffer_quarantined(retry, main)
+    assert (out["read"], out["reoffered"], out["skipped_duplicate"], out["failed"]) == (3, 2, 1, 0)
     assert _read(retry + ".quarantine") == before            # the record is untouched
-    got = [e.content for e in ng_tract.TractReader(_read(main))]
-    assert got == ["turn a", "turn b"]
+    assert [e.content for e in ng_tract.TractReader(_read(main))] == ["turn a", "turn b"]
     assert not any("turn a" in r.getMessage() for r in caplog.records)
-    far = cc_ng_organism.cc_drain_reoffer_quarantined(retry, _safe(main), since_ts=4e9)
-    assert far["reoffered"] == 0 and far["skipped_older"] == 3
+    _drain(main, hold_on_failure=True, retry_tract_path=retry)   # the ordinary main pass takes them
+    assert _read(main) == b"" and _read(retry) == b"" and _read(retry + ".quarantine") == before
+    assert [c[0] for c in env.calls] == ["turn a", "turn b"]
+    again = cc_ng_organism.cc_drain_reoffer_quarantined(retry, main)     # a second run offers nothing twice
+    assert again["reoffered"] == 0 and again["already_reoffered"] == 2
+    assert _read(main) == b""
+
+
+def test_1302_reoffer_waits_out_the_copy_window(env):
+    a = _frame(env.tmp, "fresh turn", 1)
+    retry = str(env.tmp / "retry.tract")
+    _write(retry + ".quarantine", [a])
+    main = _safe(env.tmp / "main.tract")
+    out = cc_ng_organism.cc_drain_reoffer_quarantined(retry, main)       # default window: 30 minutes
+    assert out["too_recent"] == 1 and out["reoffered"] == 0 and _read(main) == b""
+    assert not os.path.exists(retry + ".quarantine.reoffered")
+
+
+def test_1302_reoffer_skips_what_the_mind_already_holds_and_older_turns(env, monkeypatch):
+    a, b = _frame(env.tmp, "known turn", 1), _frame(env.tmp, "unknown turn", 2)
+    retry = str(env.tmp / "retry.tract")
+    _write(retry + ".quarantine", [a, b])
+    monkeypatch.setenv("CC_NG_DRAIN_COPY_WINDOW_S", "0.0001")
+    main = _safe(env.tmp / "main.tract")
+    known = {cc_ng_organism._drain_text_key("known turn")}
+    out = cc_ng_organism.cc_drain_reoffer_quarantined(retry, main, already_known=lambda k: k in known)
+    assert out["already_in_mind"] == 1 and out["reoffered"] == 1
+    assert [e.content for e in ng_tract.TractReader(_read(main))] == ["unknown turn"]
+    far = cc_ng_organism.cc_drain_reoffer_quarantined(retry, main, since_ts=4e9)
+    assert far["reoffered"] == 0 and far["skipped_older"] == 2
 
 
 def test_1302_reoffer_with_no_quarantine_file_does_nothing(env):
