@@ -3,10 +3,10 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
-# [2026-12-20 23:48] DudeMan CC (SQ11) -- cc_novelty_read_log (new): one INFO line per recall, novelty as given beside
+# [2026-12-20 23:22] DudeMan CC (SQ11) -- cc_novelty_read_log (new): one INFO line per recall, novelty as given beside
 #   the ratio with the link-level counters added, with the outcome counts behind each. Observation only (alertness
 #   design 2026-12-20 s3 step 1): novelty's live value had never been logged. No reader sees anything different.
-# [2026-12-20 23:35] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- replay says what it did (observation only)
+# [2026-12-20 23:15] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- replay says what it did (observation only)
 #   What: cc_sleep_replay's result gains fired / fired_all / missing / no_need / committed, and each row of "turns"
 #         gains the turn id, whether it is new since the last replay, nodes stimulated, of those fired, links the
 #         commits changed. _cc_replay_drive takes an optional `seen` dict; _cc_replay_commit returns the sweep's row
