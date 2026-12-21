@@ -5706,21 +5706,22 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
                 break
         # [2026-12-19] the tags' fade is no longer here: it belongs to the sleep (cc_replay_tag_fade below), so a
         # night that a turn cut short, and a sleep that ran no replay at all, fade the tags too
+        res["steps"] = int(graph.timestep) - ts0     # where it always stood: a failure HERE ends the replay as an error
     except Exception as exc:  # noqa: BLE001 -- a replay must never break a sleep
         res["stopped"] = "error: %r" % (exc,)
         # [2026-12-21 outside review, third check] a report from a failed replay says so. What a drive did before it
         # raised cannot be known here (it may have stimulated and stepped), so every count is "at least".
         res["incomplete"] = True
-        logger.error("cc_sleep_replay failed (%r): the sleep goes on without it", exc)
-    finally:
-        graph.__dict__.pop("_cc_replay_floor", None)
-        # [2026-12-21 outside review] the steps the mind advanced are counted here, so a night that failed part way
-        # says how far it went (it said steps=0 after advancing seven)
+        # [2026-12-21 outside review] and it says how far the mind advanced (it said steps=0 after seven steps). Only
+        # on this failure path is the read guarded (fifth check: guarding the ordinary read hid an error stop).
         if ts0 is not None:
             try:
                 res["steps"] = int(graph.timestep) - ts0
             except Exception:  # noqa: BLE001
                 res["steps"] = None
+        logger.error("cc_sleep_replay failed (%r): the sleep goes on without it", exc)
+    finally:
+        graph.__dict__.pop("_cc_replay_floor", None)
         res["seconds"] = round(time.monotonic() - t0, 2)
     return res
 

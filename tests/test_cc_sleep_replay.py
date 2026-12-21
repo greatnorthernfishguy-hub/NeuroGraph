@@ -566,3 +566,37 @@ def test_a_failure_in_the_turns_report_ends_the_replay_before_its_tag_is_spent_a
     assert str(res["stopped"]).startswith("error") and res["incomplete"] is True
     assert len(commits) == 1                            # the second turn was never replayed
     assert spent in (None, [])                          # and no tag was spent
+
+
+def test_a_failure_reading_the_final_step_count_is_still_an_error_stop(monkeypatch):
+    """[2026-12-21 fifth outside check] the last read of the step count ends the replay as an error, as it always did:
+    the caller decides what to persist from `stopped`."""
+    g, c = _tag_graph(monkeypatch)
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_TAG", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_EPISODES", "1")
+    monkeypatch.setenv("CC_NG_SLEEP_REPLAY_GAP", "0")
+    g.nodes.replay_tag_add(["cc:conv::t2"], [0.9])
+    armed = {"on": False, "fired": 0}
+    real_spend = g.nodes.replay_tag_spend
+
+    class _G(type(g)):                                  # the step count becomes a property that can fail once
+        def _get(self):
+            if armed["on"] and not armed["fired"]:
+                armed["fired"] = 1
+                raise MemoryError("final tally")
+            return self.__dict__["timestep"]
+
+        def _set(self, v):
+            self.__dict__["timestep"] = v
+        timestep = property(_get, _set)
+    g.__class__ = _G
+    real_commit = org._cc_replay_commit
+
+    def commit_then_arm(*a):                            # after the last commit nothing steps again (gap 0, one pass)
+        k = real_commit(*a)
+        armed["on"] = True
+        return k
+    monkeypatch.setattr(org, "_cc_replay_commit", commit_then_arm)
+    res = org.cc_sleep_replay(g, -1)
+    assert armed["fired"] == 1
+    assert res["stopped"] == "error: MemoryError('final tally')" and res["incomplete"] is True
