@@ -7474,7 +7474,8 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
     One run at a time: a lock in the process and a file lock beside the list, BOTH taken before the quarantine is
     read. If the list cannot be read or written the run STOPS, loudly, "stopped" = 1. "bytes_not_read" is the tail
     the reader stopped before. KNOWN LIMIT (#1303): a frame whose checksum fails in the MIDDLE of the file is passed
-    over by the tract reader without a count. NEVER raises.
+    over by the tract reader without a count. "settle_unrecorded" and "flush_failed" count an offer left "open"
+    because its record or the tract's flush failed (seventh outside review: they were log lines only). NEVER raises.
 
     ONLY WITH THE DAEMON STOPPED (Josh 2026-12-21). The drain quarantines and deposits on its own clock, and nothing
     here excludes it: a run beside a live drain can decide on a view the drain has since changed (sixth outside
@@ -7482,7 +7483,8 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
     daemon is alive and holds daemon.pid for the run. Do not call this from the daemon or beside it."""
     out = {"read": 0, "reoffered": 0, "skipped_older": 0, "skipped_duplicate": 0, "too_recent": 0, "pending_copy": 0,
            "already_reoffered": 0, "came_back": 0, "already_in_mind": 0, "known_check_failed": 0, "unresolved": 0,
-           "settled": 0, "done_not_in_mind": 0, "not_a_turn": 0, "bytes_not_read": 0, "failed": 0, "stopped": 0}
+           "settled": 0, "done_not_in_mind": 0, "not_a_turn": 0, "bytes_not_read": 0, "failed": 0, "stopped": 0,
+           "settle_unrecorded": 0, "flush_failed": 0}
     qpath = retry_tract_path + _DRAIN_QUARANTINE_SUFFIX
     rpath = retry_tract_path + _DRAIN_REOFFERED_SUFFIX
     if not os.path.exists(qpath):
@@ -7571,6 +7573,7 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                             _drain_reoffered_save(rpath, done)
                         except Exception as lexc:  # noqa: BLE001 -- it stays "open" on disk and is settled next run
                             rec[0] = "open"
+                            out["settle_unrecorded"] += 1
                             logger.error("CC ingest-tract re-offer: a settled offer could not be recorded (%s); it "
                                          "is settled again next run", type(lexc).__name__)
                         out["settled"] += 1
@@ -7625,6 +7628,7 @@ def cc_drain_reoffer_quarantined(retry_tract_path: str, main_tract_path: str, si
                 try:
                     _drain_fsync_path(main_tract_path)
                 except Exception as fexc:  # noqa: BLE001 -- the frame is in the tract but not yet surely on disk
+                    out["flush_failed"] += 1
                     logger.error("CC ingest-tract re-offer: the main tract could not be flushed to disk after a "
                                  "deposit (%s); the turn is in the tract and its offer stays OPEN until a later run "
                                  "can see where it went", type(fexc).__name__)
