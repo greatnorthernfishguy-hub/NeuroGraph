@@ -12,6 +12,17 @@
 # Why:  NeuroGraph tunes its own surfacing threshold (Josh 2026-11-23); port of the original CES Module 3 monitor
 #       (docs/archive/surfacing.pdf). The queue's rules themselves are unit-tested in ng-tract-rs surfacing_tune.rs.
 # How:  a quiet native graph of unconnected nodes, so every voltage is the test's own.
+# [2026-12-21] DudeMan CC (SQ11, punch #1308; design superpowers/specs/2026-12-21-self-tuner-outcome-design.md) --
+#   the outcome is no longer "fired again after it was shown".
+# What: the tests that score a watch now run on a mind WITH its cause mark (`_marked`), because the outcome is the
+#       firings a cause laid AFTER the showing brought, against the node's own usual rate, each weighted by a trace
+#       that falls from 1 to 0 over the watch. Pinned: a later cause counts; the cue's own cause, an older cause and
+#       an unmarked firing count nothing; a quiet node with a usual rate scores below zero; a mind with no mark
+#       scores nothing at all and says so (`outcome.watches_closed_unread`). The old "the cue reached it" bonus is
+#       gone with its test. The design's four cases are the last test in the file.
+# Why:  Josh 2026-12-21: fix the tuner's signal now (off or wrong it taints every run).
+# How:  `_marked` switches the native step on (the mark is stepped there) and gives the stores an EvokedMark;
+#       `_bring` lays a cause on a node and lifts it over its firing point.
 # -------------------
 import logging
 import os
@@ -62,6 +73,27 @@ def _mon(g, on=True, bare=()):
     return SurfacingMonitor(g, _Vdb(bare), CESConfig())
 
 
+def _marked(g):
+    """The mind's cause mark, as the live mind has it (the native step is where the mark is stepped)."""
+    if not hasattr(NF.ng_tract.EvokedMark, "driven"):
+        pytest.skip("installed ng_tract's cause mark does not say what drove a firing")
+    g.config["native_propagation_enabled"] = True
+    mark = NF.ng_tract.EvokedMark()
+    g.synapses.set_cause_mark(mark)
+    return mark
+
+
+def _bring(g, mark, nid, cause):
+    """A cause is laid on the node now and it will fire at the next step."""
+    mark.seed(g.nodes, [nid], g.timestep, cause)
+    _warm(g, nid, 1.60)
+
+
+def _trace_sum(scores_from, closes_at, expiry=30.0):
+    """The sum of a watch's trace over its steps (1 at the showing, 0 at `expiry` steps)."""
+    return sum(max(0.0, 1.0 - k / expiry) for k in range(scores_from, closes_at + 1))
+
+
 def _ids(mon):
     return [r["node_id"] for r in mon.get_surfaced(100)]
 
@@ -88,30 +120,36 @@ def _steps(g, n):
     return res
 
 
+
 def test_engagement_is_graded_against_the_nodes_own_rate():
     g = _graph()
+    mark = _marked(g)
     mon = _mon(g)
     g.nodes["n01"].firing_rate_ema = 0.1                # a node that usually fires 3 times in 30 steps
     _warm(g, "n00", 0.90)
     _warm(g, "n01", 0.90)
     g.step()
     assert sorted(_ids(mon)) == ["n00", "n01"]
-    _warm(g, "n00", 1.60)                               # n00 (usual rate 0) goes on to fire once
     _warm(g, "n01", 0.05)                               # n01 goes quiet
+    g.step()                                            # the showing is now behind us
+    _bring(g, mark, "n00", 9)                           # n00 (usual rate 0) is brought up by a LATER cause
     res = g.step()
     assert "n00" in res.fired_node_ids
     st = mon.tuning_stats()
     assert (st["total_scored"], st["threshold_ratio"], st["watching"]) == (0, 0.72, 2)   # nothing moves yet
-    assert _ids(mon) == []                              # both have left the visible queue
-    _steps(g, 29)                                       # their 30-step windows close
+    _steps(g, 32)                                       # their watches close
     by = {s["node_id"]: s for s in mon.engagement_scores()}
-    assert by["n00"]["fires"] == 1 and by["n00"]["excess"] == pytest.approx(1.0) and by["n00"]["engagement"] == pytest.approx(0.5)
-    assert by["n01"]["fires"] == 0 and by["n01"]["excess"] == pytest.approx(-3.0) and by["n01"]["engagement"] == -1.0
-    assert by["n00"]["source"] == "queue" and by["n00"]["cue"] is False
+    assert by["n00"]["fires"] == 1 and 0.8 < by["n00"]["excess"] < 1.0      # one firing, weighted by the trace
+    assert by["n00"]["engagement"] == pytest.approx(by["n00"]["excess"] / 2.0)
+    assert by["n01"]["fires"] == 0 and -1.7 < by["n01"]["excess"] < -1.3    # its own rate x the trace's sum, unmet
+    assert by["n01"]["engagement"] == pytest.approx(by["n01"]["excess"] / 2.0)
+    assert by["n00"]["source"] == "queue"
     st = mon.tuning_stats()
     assert (st["total_scored"], st["total_engaged"], st["total_unused"], st["watching"]) == (2, 1, 1, 0)
-    assert st["threshold_ratio"] == pytest.approx(0.72 + 0.5 * ENGAGE + 1.0 * EXPIRE, abs=1e-12)
-    assert st["mean_engagement"] == pytest.approx(-0.25)
+    assert st["threshold_ratio"] == pytest.approx(
+        0.72 + by["n00"]["engagement"] * ENGAGE - by["n01"]["engagement"] * EXPIRE, abs=1e-12)
+    out = st["outcome"]
+    assert (out["counted_later"], out["cues_own_cause"], out["no_cause"], out["watches_closed_unread"]) == (1, 0, 0, 0)
     assert mon.engagement_scores(drain=True) and mon.engagement_scores() == []
 
 
@@ -126,17 +164,61 @@ def test_a_node_over_its_own_threshold_but_held_down_is_not_a_candidate():
     assert "n00" not in res.fired_node_ids and _ids(mon) == ["n01"]
 
 
+
 def test_the_host_can_have_what_it_showed_watched_and_scored():
     g = _graph()
+    mark = _marked(g)
     mon = _mon(g)
+    g.step()
     assert mon.note_shown(["n05", "n06", "no-such-node", ""]) == 2
     assert mon.note_shown(["n05"]) == 0                 # already being watched
-    _warm(g, "n05", 1.60)
-    _steps(g, 30)
+    g.step()
+    _bring(g, mark, "n05", 9)                           # a later cause brings n05 up
+    _steps(g, 33)
     by = {s["node_id"]: s for s in mon.engagement_scores()}
-    assert by["n05"]["source"] == "shown" and by["n05"]["engagement"] == pytest.approx(0.5)
+    assert by["n05"]["source"] == "shown" and by["n05"]["engagement"] == pytest.approx(by["n05"]["excess"] / 2.0)
+    assert 0.4 < by["n05"]["engagement"] < 0.5
     assert by["n06"]["engagement"] == 0.0
     assert mon.tuning_stats()["threshold_ratio"] == 0.72    # what the host showed does not move the queue's ratio
+
+
+def test_on_a_mind_with_no_cause_mark_nothing_is_scored_and_the_status_says_so():
+    g = _graph()
+    mon = _mon(g)
+    g.nodes["n00"].firing_rate_ema = 0.1
+    _warm(g, "n00", 0.90)                               # into the queue
+    g.step()
+    assert mon.note_shown(["n05"]) == 1
+    _warm(g, "n05", 1.60)                               # it fires; nothing can say what drove it
+    _steps(g, 33)
+    assert mon.engagement_scores() == []
+    st = mon.tuning_stats()
+    assert (st["total_scored"], st["threshold_ratio"], st["watching"]) == (0, 0.72, 0)
+    assert st["outcome"]["watches_closed_unread"] == 2 and st["outcome"]["firings_reported"] == 0
+    assert st["outcome"]["mark_read_to"] is None
+
+
+def test_the_cues_own_cause_an_older_cause_and_an_unmarked_firing_count_nothing():
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    g.step()
+    mark.seed(g.nodes, ["n09"], g.timestep, 5)          # cause 5 is laid BEFORE the showing (on another node)
+    g.step()
+    assert mon.note_shown(["n05", "n06", "n07", "n08"], learn=False, cue_source=7) == 4
+    g.step()
+    _bring(g, mark, "n05", 9)                           # a later cause
+    _bring(g, mark, "n06", 7)                           # the cue's own cause, laid again
+    _warm(g, "n07", 1.60)                               # fires with no cause at all
+    res = g.step()
+    assert {"n05", "n06", "n07"} <= set(res.fired_node_ids)
+    _steps(g, 33)
+    by = {s["node_id"]: s for s in mon.engagement_scores()}
+    assert by["n05"]["excess"] > 0.8
+    assert by["n06"]["excess"] == 0.0 and by["n07"]["excess"] == 0.0 and by["n08"]["excess"] == 0.0
+    assert by["n06"]["fires"] == 1 and by["n07"]["fires"] == 1          # they did fire: it is the cause that is asked
+    out = mon.tuning_stats()["outcome"]
+    assert (out["firings_reported"], out["counted_later"], out["cues_own_cause"], out["no_cause"]) == (3, 1, 1, 1)
 
 
 def test_the_queue_holds_six_warmest_first():
@@ -168,16 +250,26 @@ def test_a_node_with_nothing_showable_is_passed_over_at_the_read():
     assert _ids(mon) == ["n01"] and mon.tuning_stats()["queue_size"] == 2
 
 
-def test_the_learned_ratio_is_saved_to_config_and_handed_back_to_a_new_queue():
-    g = _graph()
-    mon = _mon(g)
+
+def _one_unused_outcome(g, mon):
+    """A queued node with a usual rate stays quiet through its watch: the ratio moves up by its shortfall."""
     g.nodes["n00"].firing_rate_ema = 0.1
     _warm(g, "n00", 0.90)
     g.step()
     _warm(g, "n00", 0.05)
-    _steps(g, 30)                                       # one unused outcome: the ratio has moved
+    _steps(g, 33)
+    (score,) = mon.engagement_scores()
+    assert score["engagement"] < 0
+    return 0.72 - score["engagement"] * EXPIRE
+
+
+def test_the_learned_ratio_is_saved_to_config_and_handed_back_to_a_new_queue():
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    moved = _one_unused_outcome(g, mon)
     ratio = mon.persist_tuning()
-    assert ratio == pytest.approx(0.72 + EXPIRE, abs=1e-12) and g.config["surfacing_threshold_ratio"] == ratio
+    assert ratio > 0.72 and ratio == pytest.approx(moved, abs=1e-12) and g.config["surfacing_threshold_ratio"] == ratio
 
     g2 = _graph()
     g2.config["surfacing_threshold_ratio"] = 0.6
@@ -235,14 +327,11 @@ def test_a_saved_ratio_that_is_not_a_finite_number_is_ignored(bad):
 
 def test_a_restore_while_on_takes_the_restored_ratio_at_the_next_sync(tmp_path):
     g = _graph()
+    _marked(g)
     mon = _mon(g)
-    g.nodes["n00"].firing_rate_ema = 0.1
-    _warm(g, "n00", 0.90)
-    g.step()
-    _warm(g, "n00", 0.05)
-    _steps(g, 30)                                       # one unused outcome: the ratio has moved
+    moved = _one_unused_outcome(g, mon)                 # the ratio has moved
     learned = mon.persist_tuning()
-    assert learned == pytest.approx(0.72 + EXPIRE, abs=1e-12)
+    assert learned > 0.72 and learned == pytest.approx(moved, abs=1e-12)
     path = str(tmp_path / "c.msgpack")
     g.checkpoint(path)
     g.config["surfacing_threshold_ratio"] = 0.5         # a different value in memory, then restore over it
@@ -255,20 +344,7 @@ def test_a_restore_while_on_takes_the_restored_ratio_at_the_next_sync(tmp_path):
     assert mon.tuning_stats()["threshold_ratio"] == pytest.approx(learned, abs=1e-12)
 
 
-def test_a_node_the_cue_reached_scores_as_engaged():
-    g = _graph()
-    g.config["native_recall_enabled"] = True            # the live path: the sweep is one native call (recall_sweep)
-    mon = _mon(g)
-    g.nodes["n00"].firing_rate_ema = 0.1                # without the cue this node would score as unused
-    _warm(g, "n00", 0.90)
-    g.step()
-    assert _ids(mon) == ["n00"]
-    g.prime_and_propagate(node_ids=["n00"], currents=[5.0], steps=1, write_mode=False)   # the cue reaches it
-    _warm(g, "n00", 0.0)
-    _steps(g, 30)
-    (score,) = mon.engagement_scores()
-    assert score["cue"] is True and score["engagement"] > -1.0
-    assert score["engagement"] == pytest.approx(max(-1.0, min(1.0, score["excess"] / 2.0 + 1.0)))
+
 
 
 def test_a_failing_read_falls_through_to_the_existing_paths(caplog):
@@ -295,23 +371,35 @@ def test_the_weights_start_at_the_values_in_force_and_are_not_readable_while_off
     assert w["names"][1] == "weight_excitability" and w["last_mean_engagement"] is None
 
 
-def test_a_weight_whose_term_goes_with_engagement_is_raised_by_the_tuningsocket_step():
-    g = _graph(n=30)
-    mon = _mon(g)
+
+def _shown_half_brought_up(g, mark, mon, learn):
     shown = ["n%02d" % i for i in range(24)]
     for i, nid in enumerate(shown):                     # half excitable, half not; no hyperedges; nothing has fired
         g.nodes[nid].intrinsic_excitability = 1.5 if i % 2 == 0 else 0.5
-    assert mon.note_shown(shown) == 24
+    g.step()
+    assert mon.note_shown(shown, learn=learn) == 24
+    g.step()
     for i, nid in enumerate(shown):
         if i % 2 == 0:
-            _warm(g, nid, 1.60)                         # the excitable ones go on to fire
-    _steps(g, 30)
+            _bring(g, mark, nid, 9)                     # a later cause brings the excitable ones up
+    _steps(g, 33)
+    return shown
+
+
+def test_a_weight_whose_term_goes_with_engagement_is_raised_by_the_tuningsocket_step():
+    g = _graph(n=30)
+    mark = _marked(g)
+    mon = _mon(g)
+    _shown_half_brought_up(g, mark, mon, True)
+    scores = mon.engagement_scores()
+    assert len(scores) == 24 and all(s["source"] == "shown" for s in scores)
+    mean = sum(s["engagement"] for s in scores) / 24.0
+    assert 0.2 < mean < 0.25                            # half brought up by a later cause, half not at all
     w = mon.tuned_weights()
-    assert w["cycles"] == 1 and w["last_mean_engagement"] == pytest.approx(0.25)
+    assert w["cycles"] == 1 and w["last_mean_engagement"] == pytest.approx(mean)
     assert w["values"][1] == pytest.approx(0.3 * 1.02)  # excitability went with engagement: +2 % at zero competence
     assert w["values"][0] == 0.5 and w["values"][2] == 0.2 and w["values"][3:] == [2.0, 10.0]   # no spread: untouched
     assert w["outcomes"] == [0] * 5                     # judged at the next cycle
-    assert all(s["source"] == "shown" for s in mon.engagement_scores())
 
 
 def test_the_tuned_weights_ride_in_the_config_across_a_restart_and_a_bad_record_is_ignored(caplog):
@@ -362,17 +450,12 @@ def test_the_fired_reading_ranks_with_the_tuned_cap():
     assert wide["n00"] > wide["n01"]
 
 
+
 def test_nodes_shown_without_learn_are_scored_but_do_not_teach_the_weights():
     g = _graph(n=30)
+    mark = _marked(g)
     mon = _mon(g)
-    shown = ["n%02d" % i for i in range(24)]
-    for i, nid in enumerate(shown):
-        g.nodes[nid].intrinsic_excitability = 1.5 if i % 2 == 0 else 0.5
-    assert mon.note_shown(shown, learn=False) == 24
-    for i, nid in enumerate(shown):
-        if i % 2 == 0:
-            _warm(g, nid, 1.60)
-    _steps(g, 30)
+    _shown_half_brought_up(g, mark, mon, False)
     assert len(mon.engagement_scores()) == 24
     w = mon.tuned_weights()
     assert w["cycles"] == 0 and w["values"] == BOOT
@@ -391,17 +474,19 @@ def test_a_queued_node_the_host_then_shows_is_taken_up_for_the_weights_once():
 
 def test_a_node_removed_mid_window_is_dropped_without_a_score():
     g = _graph()
+    _marked(g)
     mon = _mon(g)
     assert mon.note_shown(["n05", "n06"], learn=False) == 2
     g.step()
     g.remove_node("n05")
-    _steps(g, 30)
+    _steps(g, 33)
     assert [s["node_id"] for s in mon.engagement_scores()] == ["n06"]
     assert mon.tuning_stats()["watch_dropped"] == 1
 
 
 def test_the_open_cycles_sample_count_is_reported_when_the_wheel_has_it():
     g = _graph()
+    _marked(g)
     mon = _mon(g)
     tw = mon.tuned_weights()
     if not hasattr(g.nodes, "sf_weights_samples"):
@@ -411,5 +496,40 @@ def test_the_open_cycles_sample_count_is_reported_when_the_wheel_has_it():
     _warm(g, "n00", 0.90)
     g.step()
     assert mon.note_shown(["n00", "n01"], learn=True) >= 1
-    _steps(g, 31)
+    _steps(g, 34)
     assert mon.tuned_weights()["samples_in_cycle"] >= 1 and mon.tuned_weights()["cycles"] == 0
+
+
+# ---- [2026-12-21] the design's own four cases, on a small real mind with real links (design section 5) ----
+
+def test_only_a_later_cause_reaching_a_shown_node_scores_above_zero():
+    """One node shown, then (a) nothing follows, (b) the cue's own cause fires it again, (c) a later deposit's cause
+    reaches it down a link, more often than it usually fires, (d) a busy node every cause reaches, at about its usual rate. Only (c) is above zero;
+    (a) is below; (b) is not above; (d) is near zero. On the code before this change (b) scored above zero."""
+    g = _graph(n=4)
+    mark = _marked(g)
+    for nid in ("a", "b", "c", "d", "later"):
+        g.create_node(nid)
+    for nid in ("a", "b", "c", "d"):
+        g.nodes[nid].firing_rate_ema = 0.1              # each has the same usual rate: 3 firings in 30 steps
+    g.create_synapse("later", "c", weight=2.0, delay=1) # what a later turn deposits is tied to c
+    mon = _mon(g)
+    g.step()
+    assert mon.note_shown(["a", "b", "c", "d"], learn=False, cue_source=7) == 4
+    g.step()
+    for k in range(33):
+        if k == 0:
+            _bring(g, mark, "b", 7)                     # (b) the cue's own cause again
+        if k in (0, 4, 8, 12):
+            _bring(g, mark, "later", 9 + k)             # (c) later turns' causes, laid on THEIR node; c is reached
+        if k in (4, 14, 24):
+            _bring(g, mark, "d", 20 + k)                # (d) three later causes over the watch: its usual rate
+        g.step()
+    by = {s["node_id"]: s for s in mon.engagement_scores()}
+    assert set(by) == {"a", "b", "c", "d"}
+    assert by["c"]["fires"] == 4 and by["c"]["excess"] > 0.5   # more than its usual rate, each by a later cause
+    assert by["a"]["fires"] == 0 and by["a"]["excess"] < -1.0
+    assert by["b"]["fires"] >= 1 and by["b"]["excess"] == pytest.approx(by["a"]["excess"])   # fired, counted as nothing
+    assert by["d"]["fires"] == 3 and abs(by["d"]["excess"]) < 0.3
+    assert max(by, key=lambda n: by[n]["excess"]) == "c"
+    assert mon.tuning_stats()["outcome"]["cues_own_cause"] >= 1
