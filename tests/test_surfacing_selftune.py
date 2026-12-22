@@ -1,4 +1,10 @@
 # ---- Changelog ----
+# [2026-12-22 01:30] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; THIRD outside review) -- its findings on a real mind
+#   What: eight tests (a firing re-read by a mark put in the first one's place a step later; cue order between the
+#     host's watch and the queue's; a step with neither queue step nor report; a watched node the mark cannot read;
+#     a learning showing after one without inputs; lived time running a trace out inside one step; a report older
+#     than the one waiting; a recent seed driven by a cue's link). The list of which fail on the reviewed wheel
+#     (74f74da) is in the dev log.
 # [2026-12-22 01:02] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SECOND outside review) -- the remaining findings on a real mind
 #   What: seven tests (what fired just before the host's showing; a cause laid before it; a hole of one step;
 #     ordinary stepping scores every watch; a mark put in the first one's place; a marked node firing by itself;
@@ -98,6 +104,16 @@ def _two_watches():
 
 _TWO_WATCHES = hasattr(getattr(NF.ng_tract, "NodeStore", None), "sf_configure") and _two_watches()
 needs_second_review = pytest.mark.skipif(not _TWO_WATCHES, reason="installed ng_tract is older than the second review's fixes")
+
+
+def _third_review():
+    g = S.graph_of(NF, "native")
+    fn = getattr(g.nodes, "sf_outcome_holes", None)
+    return fn is not None and len(fn()) >= 6
+
+
+_THIRD = _TWO_WATCHES and _third_review()
+needs_third_review = pytest.mark.skipif(not _THIRD, reason="installed ng_tract is older than the third review's fixes")
 
 
 def _bring(g, mark, nid, cause):
@@ -842,3 +858,177 @@ def test_a_stall_breaks_only_the_watches_its_lost_reports_covered():
     out = mon.tuning_stats()["outcome"]
     assert out["watches_closed_broken"] == 1 and out["watches_closed_unread"] == 0
     assert out["reports_thrown_away"] >= 1 and out["counted_later"] == 0
+
+
+# ---- [2026-12-22] third outside review ----
+
+def _shown_mind(n=12):
+    g = _graph(n)
+    mark = _marked(g)
+    mon = _mon(g)
+    g.step()
+    return g, mark, mon
+
+
+@needs_third_review
+def test_a_firing_read_again_a_step_later_by_a_mark_put_in_the_first_ones_place_is_counted_once():
+    """Finding 1. The mind's mark reports the firing; another mark, seeded before the firing, is then attached and
+    its first native step reads back over that step: one firing, one gain."""
+    g, mark, mon = _shown_mind()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    other = NF.ng_tract.EvokedMark()
+    _bring(g, mark, "n05", 9)
+    other.seed(g.nodes, ["n05"], g.timestep, 9)
+    assert "n05" in g.step().fired_node_ids
+    g.synapses.set_cause_mark(other)
+    _steps(g, 35)
+    (score,) = mon.engagement_scores()
+    assert score["fires"] == 1 and 0.8 < score["excess"] < 1.0
+    out = mon.tuning_stats()["outcome"]
+    assert out["counted_later"] == 1 and out["reports_repeated"] >= 1 and out["watches_closed_unread"] == 0
+
+
+@needs_third_review
+@pytest.mark.parametrize("host_first", [True, False])
+def test_a_cues_own_cause_earns_nothing_whichever_watch_of_the_node_was_opened_first(host_first):
+    """Finding 2. Shown for cue 7, and in the queue: the cue's own cause then fires it. Neither watch gains, in
+    either order of opening, and the entry ratio does not move."""
+    g, mark, mon = _shown_mind()
+    if host_first:
+        assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    _warm(g, "n05", 0.90)
+    g.step()
+    assert _ids(mon) == ["n05"]
+    if not host_first:
+        assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    g.step()
+    _bring(g, mark, "n05", 7)
+    assert "n05" in g.step().fired_node_ids
+    _steps(g, 35)
+    scores = mon.engagement_scores()
+    assert sorted(sc["source"] for sc in scores) == ["queue", "shown"]
+    assert all(sc["excess"] == 0.0 for sc in scores)
+    st = mon.tuning_stats()
+    assert st["outcome"]["counted_later"] == 0 and st["threshold_ratio"] == 0.72
+
+
+@needs_third_review
+def test_a_step_with_neither_a_queue_step_nor_a_report_leaves_the_watch_unscored():
+    """Finding 3, first form. For one firing step detection is taken over (the queue's step does not run) and the
+    mark is off; a fresh mark then reports again. No queue step went without a report, yet a step was read by
+    nobody: the watch has a hole."""
+    g, mark, mon = _shown_mind()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    _steps(g, 2)
+    _bring(g, mark, "n05", 9)
+    g.synapses.set_cause_mark(None)
+    g.register_event_handler("pre_fire", lambda **kw: 0.0)
+    assert "n05" in g.step().fired_node_ids
+    g._event_handlers["pre_fire"].clear()
+    g.synapses.set_cause_mark(NF.ng_tract.EvokedMark())
+    _steps(g, 35)
+    assert mon.engagement_scores() == []
+    out = mon.tuning_stats()["outcome"]
+    assert out["watches_closed_unread"] == 1 and out["counted_later"] == 0
+
+
+@needs_third_review
+def test_a_watched_node_the_mark_cannot_read_is_left_unscored():
+    """Finding 3, second form. The node's excitability is an exact-Python value (an int) on the step it fires, so
+    the mark skips its row. It says so, and the watch is closed unscored instead of scored as if nothing fired."""
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    g.config["native_propagation_enabled"] = False      # the mark is stepped by hand, every step
+    for t in range(1, 36):
+        g.step()
+        mark.step(g.nodes, g.synapses, g.timestep)
+        if t == 1:
+            assert mon.note_shown(["n05"], learn=False) == 1
+        if t == 2:
+            _bring(g, mark, "n05", 9)
+            g.nodes["n05"].intrinsic_excitability = 1   # an int: kept as an exact-Python value
+        if t == 3:
+            g.nodes["n05"].intrinsic_excitability = 1.0
+    assert mon.engagement_scores() == []
+    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
+
+
+@needs_third_review
+def test_nodes_shown_to_learn_from_after_a_showing_without_inputs_still_teach_the_weights():
+    """Finding 4. 24 nodes are shown without their inputs, then shown again to learn from: the second showing is a
+    watch of its own and its outcomes reach the weights' tuner (one cycle of 24)."""
+    g, mark, mon = _shown_mind(24)
+    ids = ["n%02d" % k for k in range(24)]
+    assert mon.note_shown(ids, learn=False, cue_source=7) == 24
+    g.step()
+    assert mon.note_shown(ids, learn=True, cue_source=8) == 24
+    assert mon.tuning_stats()["watching"] == 48
+    g.step()
+    for nid in ids[::2]:
+        _bring(g, mark, nid, 9)
+    _steps(g, 35)
+    assert mon.tuned_weights()["cycles"] == 1
+    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 0
+
+
+@needs_third_review
+@pytest.mark.parametrize("seconds, scored", [(87, 2), (90, 0)])
+def test_lived_time_running_a_trace_out_inside_one_step_scores_neither_watch_of_the_node(seconds, scored):
+    """Finding 5. The queue's watch and the host's showing of one node, and then 90 lived seconds in one step (a
+    whole trace at 3 s a step): no step after either showing was read, so neither has an outcome and both are
+    counted. At 87 seconds both live to be read, and both are scored."""
+    g, mark, mon = _shown_mind()
+    g.config.update(node_homeo_evidence_enabled=True, node_homeo_input_evidence_enabled=True,
+                    syn_scale_evidence_enabled=True)
+    g.nodes.set_lived_time(True)
+    g.nodes.lived_clock_set(0.0)
+    _warm(g, "n05", 0.9)
+    g.step()
+    assert _ids(mon) == ["n05"]
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.nodes.lived_clock_set(seconds)
+    g.step()
+    g.nodes.lived_clock_set(seconds + 6)
+    _steps(g, 35)
+    assert len(mon.engagement_scores()) == scored
+    out = mon.tuning_stats()["outcome"]
+    assert out["watches_closed_unread"] == 0 and out["watches_closed_unlived"] == 2 - scored
+
+
+@needs_third_review
+def test_a_report_older_than_the_one_waiting_breaks_nothing():
+    """Finding 9. A report is waiting for the queue; a watch is opened; a mark put in the first one's place is
+    stepped at an EARLIER step. That older report replaces nothing: the watch is scored, nothing is broken."""
+    g, mark, mon = _shown_mind()
+    other = NF.ng_tract.EvokedMark()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.synapses.set_cause_mark(other)
+    other.step(g.nodes, g.synapses, g.timestep - 1)
+    _steps(g, 35)
+    assert [sc["node_id"] for sc in mon.engagement_scores()] == ["n05"]
+    out = mon.tuning_stats()["outcome"]
+    assert out["watches_closed_broken"] == 0 and out["watches_closed_unread"] == 0
+
+
+@needs_third_review
+def test_a_recent_seed_that_a_cues_link_fires_answers_the_cue():
+    """Finding 7. The shown node is seeded by cause 9 and barely stimulated; the cue's cause (7) then fires it
+    through a link strong enough to fire it by itself. What drove that firing is the cue, and it earns nothing."""
+    g, mark, mon = _shown_mind()
+    g.create_synapse("n01", "n05", weight=2.0, delay=1)
+    assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    g.step()
+    mark.seed(g.nodes, ["n05"], g.timestep, 9)
+    _warm(g, "n05", 0.01)
+    _bring(g, mark, "n01", 7)
+    assert "n01" in g.step().fired_node_ids
+    assert "n05" in g.step().fired_node_ids
+    assert mark.driven(g.nodes, ["n01", "n05"]) == [7, 7]
+    _steps(g, 35)
+    (score,) = mon.engagement_scores()
+    assert score["excess"] == 0.0
+    out = mon.tuning_stats()["outcome"]
+    assert out["counted_later"] == 0 and out["cues_own_cause"] == 1
+

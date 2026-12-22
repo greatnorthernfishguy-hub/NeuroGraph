@@ -17,6 +17,7 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 01:30] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; THIRD outside review) -- status: outcome['watches_closed_unlived'] when the wheel has it (read only).
 # [2026-12-22 01:02] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SECOND outside review) -- status: outcome['reports_repeated'] when the wheel has it (read only).
 # [2026-12-22 00:05] DudeMan CC (SQ11, #1308 outside review) -- tuning_stats()['outcome'] also carries where the
 #   watches' record had holes (NodeStore.sf_outcome_holes: watches_closed_broken, reports_thrown_away,
@@ -531,6 +532,8 @@ class SurfacingMonitor:
                         "firings_not_reported": int(unreported), "gains_taken_back_as_cue": int(withdrawn)})
             if len(h) > 4:                              # [2026-12-22 second review] a report on a step already reported on
                 out["reports_repeated"] = int(h[4])
+            if len(h) > 5:                              # [2026-12-22 third review] closed before any step after the showing was read
+                out["watches_closed_unlived"] = int(h[5])
         return out
 
     def note_shown(self, node_ids: List[str], learn: bool = True, cue_source: Optional[int] = None) -> int:
