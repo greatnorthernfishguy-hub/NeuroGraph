@@ -93,7 +93,8 @@ def test_over_the_bound_the_newest_turns_are_kept_and_no_block_is_cut():
     for line in out["text"][len(HEAD):].split("\n"):
         assert line == "" or line.endswith("turn, as phrases:") or line.endswith("x" * 40), "a block is never cut"
     none = ORG.pith_conversation_part(ng, window, bound_chars=10)
-    assert (none["state"], none["text"], none["kept"], none["held"]) == ("empty", "", 0, 6)
+    assert (none["state"], none["text"], none["kept"], none["held"]) == ("over_bound", "", 0, 6), \
+        "held turns that do not fit are said as over the bound, never as an empty mind"
 
 
 def test_a_held_turn_with_no_phrases_is_counted_and_not_rendered():
@@ -102,6 +103,28 @@ def test_a_held_turn_with_no_phrases_is_counted_and_not_rendered():
     out = ORG.pith_conversation_part(ng, [{"who": "human", "text": "yes"}])
     assert out["turns"] == [[0, "U", 1, "whole", 0, 0]]
     assert (out["state"], out["text"], out["held"]) == ("empty", "", 1)
+
+
+def test_phrases_whose_turn_node_is_gone_are_counted_apart_and_still_rendered():
+    ng, g = _mind()
+    turn = ORG.cc_turn_id_of_text("the turn node was pruned")
+    g.create_node(turn + "::tree::left behind")          # the phrase remains, the turn's own node does not
+    out = ORG.pith_conversation_part(ng, [{"who": "assistant", "text": "the turn node was pruned"}])
+    assert out["turns"] == [[0, "A", 2, "whole", 1, 1]]
+    assert (out["held"], out["phrases_only"], out["not_held"]) == (0, 1, 0)
+    assert "- left behind" in out["text"]
+
+
+def test_a_bound_that_is_not_a_number_is_said_once(monkeypatch, caplog):
+    ng, g = _mind()
+    _deposit(g, "t", ["p"])
+    ORG._CC_PITH_CONVERSATION_WARNED[1] = False
+    monkeypatch.setenv("CC_PITH_CONVERSATION_CHARS", "lots")
+    with caplog.at_level("ERROR"):
+        a = ORG.pith_conversation_part(ng, [{"who": "human", "text": "t"}])
+        ORG.pith_conversation_part(ng, [{"who": "human", "text": "t"}])
+    assert a["bound"] == 4600
+    assert sum("CC_PITH_CONVERSATION_CHARS" in r.getMessage() for r in caplog.records) == 1
 
 
 def test_the_read_stirs_nothing():

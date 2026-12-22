@@ -11901,15 +11901,19 @@ def pith_provider_context_prepare(ng: Any, current_instruction: Any = None,
 
 _CC_PITH_CONVERSATION_HEAD = ("Earlier turns of this conversation, oldest first, each reduced to its key phrases "
                               "(not the wording):\n\n")
-_CC_PITH_CONVERSATION_WARNED = [False]
+_CC_PITH_CONVERSATION_WARNED = [False, False]   # [no native read said, a bad bound said]
 
 
 def _cc_pith_conversation_chars() -> int:
     """CC_PITH_CONVERSATION_CHARS (LAW 5): the most characters the conversation part may carry. Start: 4,600, the
     size the blind evaluation of 12-21 ran at (a starting point to be read in shadow, not a rule)."""
+    raw = os.environ.get("CC_PITH_CONVERSATION_CHARS", "4600")
     try:
-        return max(0, int(os.environ.get("CC_PITH_CONVERSATION_CHARS", "4600")))
+        return max(0, int(raw))
     except (TypeError, ValueError):
+        if not _CC_PITH_CONVERSATION_WARNED[1]:      # [law review #20561] said once, never a silent fallback
+            _CC_PITH_CONVERSATION_WARNED[1] = True
+            logger.error("CC_PITH_CONVERSATION_CHARS=%r is not a whole number: the conversation part uses 4600", raw)
         return 4600
 
 
@@ -11924,13 +11928,23 @@ def pith_conversation_part(ng: Any, window: Any, bound_chars: Optional[int] = No
     deposited or embedded, and no lock is taken. A turn the mind does not hold is counted by its place and its
     text is NOT carried forward. Whether a held turn is ACTIVE is not read here and nothing here says so.
 
-    Result: {"state": "ok" | "empty" | "unavailable", "why": str (when unavailable), "text": str,
-    "turns": one ROW per turn, [place, "U" | "A", held 0/1, form ("whole" | "stripped" | "part" | None), phrases n,
+    [law review #20561] Which forms of a text are tried: "whole" is the text as the gateway's own deposit cuts it;
+    "stripped" and "part" are the cuts another door MAY have made of the same turn (the end-of-turn hook reads the
+    reply from the transcript; a prompt of several blocks). Neither is known to be minted: the `form` column of the
+    shadow record says which ever match, and a form that never does is removed before anything goes to a model.
+    A turn whose own node is gone while phrases of it remain is NOT "held": it is counted apart (`phrases_only`)
+    and its remaining phrases are still rendered. The newest turn is the newest thing kept or nothing is: when
+    the newest held turn's phrases alone are over the bound the state is "over_bound", never "empty". The window's
+    last human turn is usually the one being answered, not yet deposited: it counts under `not_held`.
+    "Key phrases" in the head line are the phrases stored for the turn (all of them, in stored order).
+
+    Result: {"state": "ok" | "empty" | "over_bound" | "unavailable", "why": str (when unavailable), "text": str,
+    "turns": one ROW per turn, [place, "U" | "A", held 0 / 1 / 2 (2 = phrases only), form ("whole" | "stripped" | "part" | None), phrases n,
     kept 0/1] (rows, because the gateway caps a whole answer at 256 KB and a window can hold thousands of turns),
-    "held": n, "not_held": n, "kept": n, "chars": n, "bound": n}."""
+    "held": n, "phrases_only": n, "not_held": n, "kept": n, "chars": n, "bound": n}."""
     def _unavailable(why):
-        return {"state": "unavailable", "why": why, "text": "", "turns": [], "held": 0, "not_held": 0, "kept": 0,
-                "chars": 0, "bound": 0}
+        return {"state": "unavailable", "why": why, "text": "", "turns": [], "held": 0, "phrases_only": 0,
+                "not_held": 0, "kept": 0, "chars": 0, "bound": 0}
     if not isinstance(window, list):
         return _unavailable("no_window")
     graph = getattr(ng, "graph", None) if ng is not None else None
@@ -11960,8 +11974,8 @@ def pith_conversation_part(ng: Any, window: Any, bound_chars: Optional[int] = No
             forms.append(form)
         entries.append((place, who, first, len(cands)))
     if not entries:
-        return {"state": "empty", "text": "", "turns": [], "held": 0, "not_held": 0, "kept": 0, "chars": 0,
-                "bound": bound}
+        return {"state": "empty", "text": "", "turns": [], "held": 0, "phrases_only": 0, "not_held": 0, "kept": 0,
+                "chars": 0, "bound": bound}
     try:
         got = read(asks)
     except Exception as exc:  # noqa: BLE001 -- said, never silent: the part is unavailable, the request goes on
@@ -11969,17 +11983,17 @@ def pith_conversation_part(ng: Any, window: Any, bound_chars: Optional[int] = No
         return _unavailable("native_read_failed")
     turns, blocks = [], []
     for place, who, first, n in entries:
-        held, form, phrases = False, None, []
+        held, form, phrases = 0, None, []
         for k in range(first, first + n):          # a text made of several blocks: every held block's phrases
             h, ph = got[k]
             if h or ph:
                 if form is None:
                     form = forms[k]
-                held = True
+                held = 1 if (h or held == 1) else 2    # 2 = phrases of it remain, its own node does not
                 phrases += [x for x in ph if x not in phrases]
                 if forms[k] != "part":
                     break
-        turns.append([place, who[0], 1 if held else 0, form, len(phrases), 0])   # rows, not maps: a window is long
+        turns.append([place, who[0], held, form, len(phrases), 0])   # rows, not maps: a window is long
         if phrases:
             blocks.append((len(turns) - 1, "%s turn, as phrases:\n%s" % (who, "\n".join("- " + x for x in phrases))))
     kept, used = [], 0
@@ -11990,9 +12004,11 @@ def pith_conversation_part(ng: Any, window: Any, bound_chars: Optional[int] = No
         used += len(block) + 2
         turns[idx][5] = 1
     text = (_CC_PITH_CONVERSATION_HEAD + "\n\n".join(reversed(kept))) if kept else ""
-    held = sum(t[2] for t in turns)
-    return {"state": "ok" if kept else "empty", "text": text, "turns": turns, "held": held,
-            "not_held": len(turns) - held, "kept": len(kept), "chars": len(text), "bound": bound}
+    held = sum(1 for t in turns if t[2] == 1)
+    only = sum(1 for t in turns if t[2] == 2)
+    state = "ok" if kept else ("over_bound" if blocks else "empty")
+    return {"state": state, "text": text, "turns": turns, "held": held, "phrases_only": only,
+            "not_held": len(turns) - held - only, "kept": len(kept), "chars": len(text), "bound": bound}
 
 
 def pith_provider_context(ng: Any, current_instruction: str, quest_focus: str = "",
