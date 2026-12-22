@@ -17,6 +17,7 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 01:02] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SECOND outside review) -- status: outcome['reports_repeated'] when the wheel has it (read only).
 # [2026-12-22 00:05] DudeMan CC (SQ11, #1308 outside review) -- tuning_stats()['outcome'] also carries where the
 #   watches' record had holes (NodeStore.sf_outcome_holes: watches_closed_broken, reports_thrown_away,
 #   firings_not_reported, gains_taken_back_as_cue). Read only; absent on a wheel without it.
@@ -524,9 +525,12 @@ class SurfacingMonitor:
         # [2026-12-22 outside review] where the watches' record had holes (a wheel without it: the keys are absent)
         holes = getattr(nodes, "sf_outcome_holes", None)
         if holes is not None:
-            broken, dropped, unreported, withdrawn = holes()
+            h = holes()
+            broken, dropped, unreported, withdrawn = h[:4]
             out.update({"watches_closed_broken": int(broken), "reports_thrown_away": int(dropped),
                         "firings_not_reported": int(unreported), "gains_taken_back_as_cue": int(withdrawn)})
+            if len(h) > 4:                              # [2026-12-22 second review] a report on a step already reported on
+                out["reports_repeated"] = int(h[4])
         return out
 
     def note_shown(self, node_ids: List[str], learn: bool = True, cue_source: Optional[int] = None) -> int:

@@ -1,4 +1,10 @@
 # ---- Changelog ----
+# [2026-12-22 01:02] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SECOND outside review) -- the remaining findings on a real mind
+#   What: seven tests (what fired just before the host's showing; a cause laid before it; a hole of one step;
+#     ordinary stepping scores every watch; a mark put in the first one's place; a marked node firing by itself;
+#     a stall and the watch opened after it). Two older tests follow the wheel: the host's showing of a queued node
+#     is a second watch. Six of them fail on the first-round wheel (13d1b2c); the one-step hole and ordinary
+#     stepping pass on both (regression guards).
 # [2026-11-24] DudeMan CC (Claude Fable 5.2, laptop; SQ11, punch #1251 step 2) -- the self-tuning surfacing queue
 #   (graph.config['surfacing_selftune']; ng_tract NodeStore.sf_configure / sf_queue / sf_stats).
 # What: on REAL graph steps: (1) a node that grows warm enters the queue and a cooler one does not; a node that
@@ -81,6 +87,17 @@ def _marked(g, old_wheel_skips=True):
     mark = NF.ng_tract.EvokedMark()
     g.synapses.set_cause_mark(mark)
     return mark
+
+
+# [2026-12-22 second review] this wheel keeps the queue's watch and the host's showing of one node apart
+def _two_watches():
+    g = S.graph_of(NF, "native")
+    fn = getattr(g.nodes, "sf_outcome_holes", None)
+    return fn is not None and len(fn()) >= 5
+
+
+_TWO_WATCHES = hasattr(getattr(NF.ng_tract, "NodeStore", None), "sf_configure") and _two_watches()
+needs_second_review = pytest.mark.skipif(not _TWO_WATCHES, reason="installed ng_tract is older than the second review's fixes")
 
 
 def _bring(g, mark, nid, cause):
@@ -464,15 +481,20 @@ def test_nodes_shown_without_learn_are_scored_but_do_not_teach_the_weights():
     assert w["cycles"] == 0 and w["values"] == BOOT
 
 
-def test_a_queued_node_the_host_then_shows_is_taken_up_for_the_weights_once():
+def test_a_queued_node_the_host_then_shows_gets_a_watch_of_its_own_once():
     g = _graph()
     mon = _mon(g)
     _warm(g, "n00", 0.90)
     g.step()
     assert _ids(mon) == ["n00"]                         # in the queue: already being watched, without its inputs
-    assert mon.note_shown(["n00"]) == 1                 # the host shows it: the watch takes its inputs
+    assert mon.note_shown(["n00"]) == 1                 # the host shows it
     assert mon.note_shown(["n00"]) == 0                 # once
-    assert mon.tuning_stats()["watching"] == 1          # still one watch, its window unchanged
+    if not _TWO_WATCHES:
+        assert mon.tuning_stats()["watching"] == 1      # older wheel: the one watch took the inputs
+        return
+    # [2026-12-22 second review] the host's showing is a watch of its own (own start, usual rate and fade): what the
+    # queue's watch had already seen cannot reach the weights
+    assert mon.tuning_stats()["watching"] == 2
 
 
 def test_a_node_removed_mid_window_is_dropped_without_a_score():
@@ -583,8 +605,13 @@ def test_what_a_cause_brought_a_queued_node_is_taken_back_when_that_cause_become
     assert mon.tuning_stats()["outcome"]["counted_later"] == 1
     assert mon.note_shown(["n00"], cue_source=7) == 1   # ... and the host then shows it for that same prompt
     _steps(g, 33)
-    (score,) = mon.engagement_scores()
-    assert score["excess"] == 0.0 and mon.tuning_stats()["threshold_ratio"] == 0.72
+    scores = mon.engagement_scores()
+    assert len(scores) == (2 if _TWO_WATCHES else 1)    # the queue's watch, and the host's own
+    by = {sc["source"]: sc for sc in scores}
+    assert by["queue"]["excess"] == 0.0 and mon.tuning_stats()["threshold_ratio"] == 0.72
+    if _TWO_WATCHES:                                    # the host's watch began after the firing: nothing followed,
+        assert by["shown"]["excess"] <= 0.0             # against the rate the node had by then
+        assert mon.tuning_stats()["outcome"]["counted_later"] == 1
     assert mon.tuning_stats()["outcome"]["gains_taken_back_as_cue"] == 1
 
 
@@ -651,3 +678,167 @@ def test_a_mark_taken_away_mid_watch_leaves_the_watch_unscored():
     _steps(g, 40)
     assert mon.engagement_scores() == []
     assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
+
+
+# ---- [2026-12-22] second outside review (Codex): each remaining finding as it shows on a real mind ----
+
+@needs_second_review
+def test_what_fired_just_before_the_hosts_showing_teaches_the_weights_nothing():
+    """Finding 1. A queued node fires under cause 9; the mark's report on that firing is still waiting when the host
+    shows the node for another cue. The queue's own watch keeps the firing; the host's watch (the one whose outcome
+    reaches the weights) starts at the showing and saw nothing follow."""
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    _warm(g, "n00", 0.90)
+    g.step()
+    assert _ids(mon) == ["n00"]
+    g.step()
+    _bring(g, mark, "n00", 9)
+    assert "n00" in g.step().fired_node_ids             # fired; the report on it waits for the queue's next step
+    assert mon.note_shown(["n00"], learn=True, cue_source=7) == 1
+    _steps(g, 34)
+    by = {sc["source"]: sc for sc in mon.engagement_scores()}
+    assert set(by) == {"queue", "shown"}
+    assert by["queue"]["excess"] > 0.5                  # the queue showed it first, and a later cause brought it up
+    assert by["shown"]["excess"] <= 0.0                 # nothing followed the host's showing (against its rate by then)
+    out = mon.tuning_stats()["outcome"]
+    assert out["counted_later"] == 1 and out["watches_closed_unread"] == 0
+
+
+@needs_second_review
+def test_a_cause_laid_before_the_hosts_showing_of_a_queued_node_teaches_the_weights_nothing():
+    """Finding 1, second form: the cause is laid, the host shows the queued node, and only then the node fires."""
+    g = _graph()
+    mark = _marked(g)
+    g.create_node("pre")
+    g.create_synapse("pre", "n00", weight=2.0, delay=1)
+    mon = _mon(g)
+    _warm(g, "n00", 0.90)
+    g.step()
+    assert _ids(mon) == ["n00"]
+    g.step()
+    _bring(g, mark, "pre", 9)                           # laid now; pre fires at the next step, n00 the step after
+    assert "pre" in g.step().fired_node_ids
+    assert mon.note_shown(["n00"], learn=True) == 1     # shown between the two
+    assert "n00" in g.step().fired_node_ids
+    _steps(g, 34)
+    by = {sc["source"]: sc for sc in mon.engagement_scores()}
+    assert by["queue"]["excess"] > 0.5 and by["shown"]["excess"] <= 0.0
+    out = mon.tuning_stats()["outcome"]
+    assert out["cause_laid_before"] == 1 and out["counted_later"] == 1
+
+
+@needs_second_review
+def test_one_step_the_mark_did_not_report_on_leaves_the_watch_unscored():
+    """Finding 3. The mark is away for ONE step of a watch (not its first) and then reports again, a later cause's
+    firing included: the record has a hole and the watch is not scored. (The first queue step after a showing
+    carries the report on firings from before it and need not cover the watch.)"""
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    g.step()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    _steps(g, 2)
+    g.synapses.set_cause_mark(None)
+    g.step()                                            # no report on this step
+    g.synapses.set_cause_mark(mark)
+    _bring(g, mark, "n05", 9)
+    _steps(g, 36)
+    assert mon.engagement_scores() == []
+    out = mon.tuning_stats()["outcome"]
+    assert out["watches_closed_unread"] == 1 and out["counted_later"] == 1
+
+
+@needs_second_review
+def test_ordinary_stepping_leaves_no_watch_unscored():
+    """The other side of finding 3: with the mark reporting every step, every watch closes scored, the queue's and
+    the host's, opened at any point between steps."""
+    g = _graph(n=30)
+    _marked(g)
+    mon = _mon(g)
+    shown = 0
+    for k in range(12):
+        _warm(g, "n%02d" % k, 0.90)
+        g.step()
+        shown += mon.note_shown(["n%02d" % (12 + k)], learn=False)
+    _steps(g, 40)
+    st = mon.tuning_stats()
+    assert shown == 12 and st["watching"] == 0
+    assert st["outcome"]["watches_closed_unread"] == 0 and st["outcome"]["watches_closed_broken"] == 0
+    assert st["total_scored"] == 12 + st["total_surfaced"]
+
+
+@needs_second_review
+def test_a_mark_put_in_the_first_ones_place_and_stepped_over_the_same_firing_is_not_a_second_report():
+    """Finding 4. After the step's own report, another mark is attached and stepped by hand over the same step:
+    one firing, counted once; the repeat is ignored and counted."""
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    g.step()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    _bring(g, mark, "n05", 9)
+    laid = g.timestep
+    assert "n05" in g.step().fired_node_ids
+    other = NF.ng_tract.EvokedMark()
+    other.seed(g.nodes, ["n05"], laid, 9)
+    g.synapses.set_cause_mark(other)
+    other.step(g.nodes, g.synapses, g.timestep)         # the same step, read again by the mark now attached
+    _steps(g, 33)
+    (score,) = mon.engagement_scores()
+    assert score["fires"] == 1 and 0.8 < score["excess"] < 1.0
+    out = mon.tuning_stats()["outcome"]
+    assert out["firings_reported"] == 1 and out["reports_repeated"] == 1
+
+
+@needs_second_review
+def test_a_marked_node_that_fires_by_itself_long_after_passes_no_cause_to_what_it_brings_up():
+    """Finding 5. relay was marked by cause 9 and stayed quiet past the mark's look-back. It then fires with nothing
+    marked driving it and brings up the shown node: no cause drove that, and the shown node earns nothing."""
+    g = _graph(n=2)
+    mark = _marked(g)
+    for nid in ("relay", "y"):
+        g.create_node(nid)
+    g.create_synapse("relay", "y", weight=2.0, delay=1)
+    mon = _mon(g)
+    g.step()
+    assert mon.note_shown(["y"], learn=False) == 1
+    g.step()
+    mark.seed(g.nodes, ["relay"], g.timestep, 9)        # a later cause marks relay; relay stays quiet
+    _steps(g, 6)
+    _warm(g, "relay", 1.60)                             # it fires by itself (background), then y
+    fired = set()
+    for _ in range(3):
+        fired |= set(g.step().fired_node_ids)
+    assert {"relay", "y"} <= fired
+    _steps(g, 33)
+    (score,) = mon.engagement_scores()
+    assert score["fires"] >= 1 and score["excess"] == 0.0
+    out = mon.tuning_stats()["outcome"]
+    assert out["counted_later"] == 0 and out["no_cause"] >= 1
+
+
+@needs_second_review
+def test_a_stall_breaks_only_the_watches_its_lost_reports_covered():
+    """Finding 6. While the queue's own step is stopped the mark's reports are thrown away. A watch opened after the
+    last of them loses nothing and is scored; the one open through the stall is not, and the thrown-away firings
+    are counted."""
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    g.step()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    g.register_event_handler("pre_fire", lambda **kw: 0.0)
+    _steps(g, 5)
+    _bring(g, mark, "n05", 9)                           # fires in the stall's last step: its report is the last one
+    g.step()
+    g._event_handlers["pre_fire"].clear()
+    assert mon.note_shown(["n06"], learn=False) == 1    # opened after the last report of the stall
+    _steps(g, 40)
+    assert [sc["node_id"] for sc in mon.engagement_scores()] == ["n06"]
+    out = mon.tuning_stats()["outcome"]
+    assert out["watches_closed_broken"] == 1 and out["watches_closed_unread"] == 0
+    assert out["reports_thrown_away"] >= 1 and out["counted_later"] == 0
