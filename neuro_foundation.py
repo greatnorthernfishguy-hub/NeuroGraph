@@ -10,7 +10,9 @@
 #     mind 0.087 was read where the true rate was 0.0125 (2026-12-22, tests/small_circuit_outcome_signals.py), and
 #     everything that reads the average inherits it (the surfacing tuner's "usual", warmth, tie-breaks, the
 #     regulator itself). LAW 8: the regulator's clock was denominated in firing steps (pulsing is not advancing).
-#   How: one condition at step 7. With lived time on (the laptop, 2026-12-05) the rule's moves are already sized by
+#   How: one condition at step 7; the key is read with .get and is NOT in DEFAULT_CONFIG (a new default key would
+#     change every saved checkpoint's config, switch off included: tests/test_homeo_config_1146.py caught it).
+#     With lived time on (the laptop, 2026-12-05) the rule's moves are already sized by
 #     the time since they last ran, so on a silent step they move by that step's own time; with lived time off they
 #     move once per step, as the rule's own rates say ("0.001/step").
 # [2026-12-12] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-12-12 "You can begin it")
@@ -3678,9 +3680,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # Zero-firing circuit breaker — detects prolonged substrate silence
     "zero_fire_alert_steps": 50,      # Steps of zero firing before warning event
     "zero_fire_breaker_steps": 200,   # Steps of zero firing before emergency intervention
-    # [2026-12-22] #1145: the homeostatic rule runs on every step, also a silent one (False = only on a step where
-    # something fired, as before)
-    "homeostat_every_step": False,
     # CES attention dynamics (#55) — NeuroGraph's own tunables (TuningSocket pattern)
     "surfacing_decay_rate": 0.95,     # Per-step score decay in surfacing queue
     "surfacing_min_confidence": 0.3,  # Below this, surfaced items are pruned
