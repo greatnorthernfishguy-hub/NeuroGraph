@@ -3,6 +3,14 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-21 20:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11; punch #1308) -- one function names a turn from its text
+# What: cc_turn_id_of_text(text) = the id a turn of exactly this text has ("cc:conv::" + sha1). The three places that
+#       spelled the rule inline (the deposit, the drain's log tag, the history read) call it. No id changes.
+# Why:  a prompt's or tool call's nudge was seeded with no source, so the mark gave it a fresh number at or above 2^31
+#       every time (law review #20454 F2; seen in EXCHS_1221's trace). The daemon needs the nudge's text named the way
+#       its deposit will be, and must not copy the rule. Design: docs superpowers/specs/
+#       2026-12-21-self-tuner-outcome-design.md section 3, fault 2.
+# How:  the function only; the daemon passes it to StreamParser.feed(text, source), which has taken a source since 12-07.
 # [2026-12-21 11:06] DudeMan CC (Claude Fable 5.2, laptop; SQ11; outside review of the log-only lines) -- three log/report lines said
 #   something false: (1) cc_sleep_replay's totals now take in a turn's work even when a later drive/commit/gap raises;
 #   (2) a commit that cannot count (fallback path) makes 'committed' None = unknown, never 0, and the count is named
@@ -5137,6 +5145,14 @@ def _cc_source_id(key) -> int:
     return 2 + (zlib.crc32(str(key).encode("utf-8", "replace")) % (2 ** 31 - 2))
 
 
+def cc_turn_id_of_text(text) -> str:
+    """[2026-12-21] The id a conversation turn of exactly this text has in the mind (`cc:conv::<sha1 of the text>`),
+    whether or not it has been deposited yet. The ONE statement of that rule: a host that must name a text's cause
+    before its deposit (a prompt's nudge) asks here and never spells the rule itself."""
+    import hashlib
+    return "cc:conv::" + hashlib.sha1(text.encode()).hexdigest()
+
+
 def cc_cause_carries(graph, mark, ids, source) -> list:
     """[2026-12-13] One bool per id: does the node carry the cause `source` ("tonic" or a turn id) at this step.
     Raises on failure: the caller (the Tonic's read) counts it and logs it, and goes on without narrowing."""
@@ -6867,7 +6883,7 @@ def run_conversational_dual_pass(graph, vector_db, text: str, embedding, state: 
         prior_primed = state.get("primed_nodes", _absent)
         from ng_embed import NGEmbed
         import hashlib
-        target_id = "cc:conv::" + hashlib.sha1(text.encode()).hexdigest()
+        target_id = cc_turn_id_of_text(text)
         embedder = NGEmbed.get_instance()
         windows = ()
         if prepared is not None:
@@ -7872,7 +7888,7 @@ def _drain_turn_tags(frame: bytes, text: str):
     import hashlib
     try:
         from cc_topology_merge import redact_node_id
-        turn = redact_node_id("cc:conv::" + hashlib.sha1(text.encode()).hexdigest())
+        turn = redact_node_id(cc_turn_id_of_text(text))
     except Exception:  # noqa: BLE001 -- no helper: print no turn id at all rather than a raw one
         turn = "forest:?"
     return turn, "entry:%s" % _drain_frame_key(frame)[:12]
@@ -10830,7 +10846,7 @@ def pith_compress_history(turn_texts: List[str], graph: Any, per_turn_chars: Opt
             if not text or not text.strip():
                 chosen = text
             else:
-                node_id = "cc:conv::" + hashlib.sha1(text.encode()).hexdigest()
+                node_id = cc_turn_id_of_text(text)
                 warmth = cc_thermal(graph, node_id)  # 0.0 if node absent (fail-soft)
                 # normalize warmth into a [1.0, 2.0] budget multiplier: warmer = keep more.
                 # thermal is unbounded-ish; squash with a soft cap so one hot turn can't
