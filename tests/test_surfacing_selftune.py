@@ -1,4 +1,7 @@
 # ---- Changelog ----
+# [2026-12-22 01:53] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FOURTH outside review) -- three tests (a link whose delivery
+#   has not arrived does not answer for a seed's firing; cues do not pile up along overlapping watches; a step missed
+#   right after the showing is a hole).
 # [2026-12-22 01:30] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; THIRD outside review) -- its findings on a real mind
 #   What: eight tests (a firing re-read by a mark put in the first one's place a step later; cue order between the
 #     host's watch and the queue's; a step with neither queue step nor report; a watched node the mark cannot read;
@@ -1031,4 +1034,59 @@ def test_a_recent_seed_that_a_cues_link_fires_answers_the_cue():
     assert score["excess"] == 0.0
     out = mon.tuning_stats()["outcome"]
     assert out["counted_later"] == 0 and out["cues_own_cause"] == 1
+
+
+# ---- [2026-12-22] fourth outside review ----
+
+@needs_third_review
+@pytest.mark.parametrize("delay, driver, excess_low", [(1, 7, None), (5, 9, 0.8)])
+def test_a_link_answers_for_a_seeds_firing_only_once_what_it_sent_has_arrived(delay, driver, excess_low):
+    """The cue's cause (7) fires n01, linked strongly to the shown node; cause 9 then stimulates the shown node,
+    which fires at the next step. With a delay of 1 the link's drive is there and would have fired it: the cue
+    drove it. With a delay of 5 nothing of it has arrived: the stimulation (9) drove it, and it earns."""
+    g, mark, mon = _shown_mind()
+    g.create_synapse("n01", "n05", weight=2.0, delay=delay)
+    assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    g.step()
+    _bring(g, mark, "n01", 7)
+    assert "n01" in g.step().fired_node_ids
+    _bring(g, mark, "n05", 9)
+    assert "n05" in g.step().fired_node_ids
+    assert mark.driven(g.nodes, ["n05"]) == [driver]
+    g.step()
+    out = mon.tuning_stats()["outcome"]
+    assert (out["counted_later"], out["cues_own_cause"]) == ((0, 1) if excess_low is None else (1, 0))
+
+
+@needs_third_review
+def test_cues_do_not_pile_up_along_overlapping_showings_of_one_node():
+    """Plain and learning showings of one node alternate every 16 steps, 17 of them for a cue of their own, then
+    eight for none. Every one of the 25 is scored; none is closed for holding too many cues."""
+    g, mark, mon = _shown_mind()
+    for i in range(25):
+        assert mon.note_shown(["n05"], learn=bool(i % 2), cue_source=(100 + i) if i < 17 else None) == 1
+        _steps(g, 16)
+    _steps(g, 32)
+    st = mon.tuning_stats()
+    assert st["total_scored"] == 25 and st["outcome"]["watches_closed_broken"] == 0
+    assert st["outcome"]["watches_closed_unread"] == 0
+
+
+@needs_third_review
+@pytest.mark.parametrize("before", [0, 1, 2])
+def test_a_step_nobody_read_is_a_hole_however_soon_after_the_showing(before):
+    """As the third review's hole, with the unread step 0, 1 or 2 steps after the showing: the showing's step is
+    known at the opening, so it is not moved over the missing step."""
+    g, mark, mon = _shown_mind()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    _steps(g, before)
+    _bring(g, mark, "n05", 9)
+    g.synapses.set_cause_mark(None)
+    g.register_event_handler("pre_fire", lambda **kw: 0.0)
+    assert "n05" in g.step().fired_node_ids
+    g._event_handlers["pre_fire"].clear()
+    g.synapses.set_cause_mark(NF.ng_tract.EvokedMark())
+    _steps(g, 35)
+    assert mon.engagement_scores() == []
+    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
 
