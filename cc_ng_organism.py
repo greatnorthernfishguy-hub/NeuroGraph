@@ -11925,7 +11925,8 @@ def pith_conversation_part(ng: Any, window: Any, bound_chars: Optional[int] = No
     text is NOT carried forward. Whether a held turn is ACTIVE is not read here and nothing here says so.
 
     Result: {"state": "ok" | "empty" | "unavailable", "why": str (when unavailable), "text": str,
-    "turns": [{"place", "who", "held", "form" ("whole" | "stripped" | "part" | None), "phrases": n, "kept": bool}],
+    "turns": one ROW per turn, [place, "U" | "A", held 0/1, form ("whole" | "stripped" | "part" | None), phrases n,
+    kept 0/1] (rows, because the gateway caps a whole answer at 256 KB and a window can hold thousands of turns),
     "held": n, "not_held": n, "kept": n, "chars": n, "bound": n}."""
     def _unavailable(why):
         return {"state": "unavailable", "why": why, "text": "", "turns": [], "held": 0, "not_held": 0, "kept": 0,
@@ -11978,7 +11979,7 @@ def pith_conversation_part(ng: Any, window: Any, bound_chars: Optional[int] = No
                 phrases += [x for x in ph if x not in phrases]
                 if forms[k] != "part":
                     break
-        turns.append({"place": place, "who": who, "held": held, "form": form, "phrases": len(phrases), "kept": False})
+        turns.append([place, who[0], 1 if held else 0, form, len(phrases), 0])   # rows, not maps: a window is long
         if phrases:
             blocks.append((len(turns) - 1, "%s turn, as phrases:\n%s" % (who, "\n".join("- " + x for x in phrases))))
     kept, used = [], 0
@@ -11987,9 +11988,9 @@ def pith_conversation_part(ng: Any, window: Any, bound_chars: Optional[int] = No
             break
         kept.append(block)
         used += len(block) + 2
-        turns[idx]["kept"] = True
+        turns[idx][5] = 1
     text = (_CC_PITH_CONVERSATION_HEAD + "\n\n".join(reversed(kept))) if kept else ""
-    held = sum(1 for t in turns if t["held"])
+    held = sum(t[2] for t in turns)
     return {"state": "ok" if kept else "empty", "text": text, "turns": turns, "held": held,
             "not_held": len(turns) - held, "kept": len(kept), "chars": len(text), "bound": bound}
 
