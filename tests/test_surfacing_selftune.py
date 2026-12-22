@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-22 03:30] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; design section 8) -- the fifth review's earlier-firing test names
+#   both firings cause 9 brought up when the drive is read from what was delivered.
 # [2026-12-22 02:30] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FIFTH outside review) -- five tests (a link not yet
 #   landed is not the driver; drive the previous firing used up; an input's earlier firing that is the one landing;
 #   a cue past the limit is still a cue; a showing before the mind's first step and an unread step).
@@ -1149,13 +1151,18 @@ def test_drive_the_previous_firing_used_up_does_not_make_a_later_firing_another_
 def test_an_input_that_fired_again_since_is_read_by_the_firing_that_is_landing():
     """Cause 9 fires n01 at step 3 over a delay-3 link; n01 fires again at step 5 on a push that carries no cause.
     The shown node, stimulated by its cue, fires at step 6, when the step-3 firing's drive lands (enough by itself):
-    cause 9 drove it, whatever n01 did at step 5."""
+    cause 9 drove it, whatever n01 did at step 5. [design section 8] n01's step-5 firing came inside the look-back
+    of its own stimulation, so it is cause 9's too (the declared rule); what it sent lands at 8 and fires the shown
+    node again at 9: two firings cause 9 brought up. (The reconstruction lost the second to its look-back.)"""
     g, mon, driver = _played([("n01", 1.5, 3)], {2: [("n01", 9)], 4: [("n01", None)], 5: [("n05", 7)]}, 6,
                              pre_ref={"n01": 1})
     assert driver == [9]
     _steps(g, 33)
     (score,) = mon.engagement_scores()
-    assert 0.7 < score["excess"] < 1.0
+    if hasattr(NF.ng_tract.EvokedMark, "landed_stats"):
+        assert score["fires"] == 2 and 1.4 < score["excess"] < 1.7
+    else:
+        assert 0.7 < score["excess"] < 1.0
 
 
 @needs_third_review
