@@ -3,6 +3,8 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-21 21:20] DudeMan CC (SQ11; punch #1308 step 3) -- cc_cue_cause(text): the cause number of a cue's text, for
+#       the host to hand the surfacing tuner (SurfacingMonitor.note_shown(cue_source=)). One line over two existing rules.
 # [2026-12-21 20:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11; punch #1308) -- one function names a turn from its text
 # What: cc_turn_id_of_text(text) = the id a turn of exactly this text has ("cc:conv::" + sha1). The three places that
 #       spelled the rule inline (the deposit, the drain's log tag, the history read) call it. No id changes.
@@ -5151,6 +5153,13 @@ def cc_turn_id_of_text(text) -> str:
     before its deposit (a prompt's nudge) asks here and never spells the rule itself."""
     import hashlib
     return "cc:conv::" + hashlib.sha1(text.encode()).hexdigest()
+
+
+def cc_cue_cause(text) -> int:
+    """[2026-12-21] The number of the cause a cue of exactly this text is (the number its nudge is seeded with and
+    its deposit will carry): _cc_source_id of cc_turn_id_of_text. For a host that tells the surfacing tuner which
+    cause was the cue's own (SurfacingMonitor.note_shown(cue_source=))."""
+    return _cc_source_id(cc_turn_id_of_text(text))
 
 
 def cc_cause_carries(graph, mark, ids, source) -> list:

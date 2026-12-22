@@ -17,6 +17,14 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-21 21:20] DudeMan CC (Claude Fable 5.2, laptop; SQ11; punch #1308 step 3) -- the tuner is told the cue's cause
+#   What: note_shown(node_ids, learn, cue_source=None) hands the step of the showing and the cue's cause to the
+#         self-tuning queue (ng_tract surfacing_watch / NodeStore.sf_watch, branch cc-laptop-tuner-outcome-20261221);
+#         tuning_stats() adds "outcome" (NodeStore.sf_outcome: what the watches' outcomes were made of).
+#   Why:  the tuner's outcome is "brought up by a cause laid after the showing, not the cue's own" (docs superpowers/
+#         specs/2026-12-21-self-tuner-outcome-design.md). No logic here: two values are passed through.
+#   How:  a wheel without the new arguments gets the old calls, said once at WARNING and counted (the tuner then has
+#         no cue to leave out). NOT in a run, NOT reviewed.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- second outside review, findings 3 and 10
 # What: _native_surfaced clears this thread's three in-force notes at entry (an early return left the earlier read's);
 #       the mark_ask_failed count is raised under a lock.
@@ -496,20 +504,41 @@ class SurfacingMonitor:
                 "total_engaged": int(engaged), "total_expired": int(expired), "queue_size": int(active),
                 "watching": int(watching), "total_scored": int(scored), "total_unused": int(unused),
                 "watch_dropped": int(dropped),
-                "mean_engagement": (float(eng_sum) / int(scored)) if scored else None}
+                "mean_engagement": (float(eng_sum) / int(scored)) if scored else None,
+                "outcome": self._outcome_stats(nodes),
+                "cue_not_passed": int(self.__dict__.get("_cue_not_passed", 0))}
 
-    def note_shown(self, node_ids: List[str], learn: bool = True) -> int:
+    @staticmethod
+    def _outcome_stats(nodes) -> Optional[Dict[str, Any]]:
+        """[2026-12-21] What the watches' outcomes were made of (NodeStore.sf_outcome); None on a wheel without it."""
+        fn = getattr(nodes, "sf_outcome", None)
+        if fn is None:
+            return None
+        seen, later, before, cue, unmarked, old, unread, ts = fn()
+        return {"firings_reported": int(seen), "counted_later": int(later), "not_after_showing": int(before),
+                "cues_own_cause": int(cue), "no_cause": int(unmarked), "cause_laid_before": int(old),
+                "watches_closed_unread": int(unread), "mark_read_to": (None if ts != ts else float(ts))}
+
+    def note_shown(self, node_ids: List[str], learn: bool = True, cue_source: Optional[int] = None) -> int:
         """[2026-11-24] The host actually showed these nodes (whichever path surfaced them): have each watched for
         its window, so what becomes of it is scored (engagement_scores). An explicit host call, never made from a
         read. `learn`: these nodes were ranked by the salience weights (the fired reading), so their outcomes also
         teach the weights' tuner; False = scored only (a node another path chose, e.g. the cue-driven recall).
-        Returns how many watches were added; 0 while the self-tuning queue is not running."""
+        Returns how many watches were added; 0 while the self-tuning queue is not running.
+        [2026-12-21] `cue_source`: the number of the cause of the cue these were shown for (the host has it from
+        cc_ng_organism.cc_cue_cause); the tuner leaves out what that cause itself brings up afterwards."""
         nodes = self._selftune_store()
         if nodes is None or not node_ids:
             return 0
         ids = [str(n) for n in node_ids if n]
+        ts = int(getattr(self._graph, 'timestep', 0))
+        cue = None if cue_source is None else int(cue_source)
         if not learn:
-            return int(nodes.sf_watch(ids))
+            try:
+                return int(nodes.sf_watch(ids, ts, cue))
+            except TypeError:
+                self._note_old_wheel()
+                return int(nodes.sf_watch(ids))
         try:
             import ng_tract
             watch = getattr(ng_tract, "surfacing_watch", None)
@@ -520,7 +549,19 @@ class SurfacingMonitor:
             return int(nodes.sf_watch(ids))             # watched and scored, without the inputs the weights learn from
         hes = self._graph.hyperedges
         he_arg = hes if (he_cls is not None and isinstance(hes, he_cls)) else None
-        return int(watch(nodes, he_arg, ids, int(getattr(self._graph, 'timestep', 0))))
+        try:
+            return int(watch(nodes, he_arg, ids, ts, cue))
+        except TypeError:
+            self._note_old_wheel()
+            return int(watch(nodes, he_arg, ids, ts))
+
+    def _note_old_wheel(self) -> None:
+        """[2026-12-21] The wheel's watch functions do not take the cue's cause: counted (tuning_stats
+        "cue_not_passed"), said once."""
+        n = self.__dict__["_cue_not_passed"] = int(self.__dict__.get("_cue_not_passed", 0)) + 1
+        if n == 1:
+            logger.warning("The self-tuning surfacing queue was not told the cue's cause: this ng_tract wheel's watch "
+                           "functions do not take it. Its outcomes cannot leave the cue's own cause out.")
 
     def engagement_scores(self, drain: bool = False) -> List[Dict[str, Any]]:
         """[2026-11-24] What became of each surfaced node whose window has closed, oldest first: its fires above its
