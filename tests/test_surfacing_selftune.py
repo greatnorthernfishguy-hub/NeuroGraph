@@ -1,4 +1,7 @@
 # ---- Changelog ----
+# [2026-12-22 02:30] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FIFTH outside review) -- five tests (a link not yet
+#   landed is not the driver; drive the previous firing used up; an input's earlier firing that is the one landing;
+#   a cue past the limit is still a cue; a showing before the mind's first step and an unread step).
 # [2026-12-22 01:53] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FOURTH outside review) -- three tests (a link whose delivery
 #   has not arrived does not answer for a seed's firing; cues do not pile up along overlapping watches; a step missed
 #   right after the showing is a hole).
@@ -1090,3 +1093,105 @@ def test_a_step_nobody_read_is_a_hole_however_soon_after_the_showing(before):
     assert mon.engagement_scores() == []
     assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
 
+
+
+# ---- [2026-12-22] fifth outside review ----
+
+def _played(links, stim, end, ref=None, pre_ref=None):
+    """A shown mind (n05 shown for cue 7 at step 1) with the given links onto n05, stepped to `end`; before step t
+    the entries of stim[t - 1] are stimulated: (node, cause), or (node, None) for a push that carries no cause.
+    Returns the mind, the monitor, and what the mark recorded as driving n05's firing at the last step."""
+    g, mark, mon = _shown_mind()
+    if ref is not None:
+        g.nodes["n05"].refractory_period = ref
+    for nid, r in (pre_ref or {}).items():
+        g.nodes[nid].refractory_period = r
+    for pre, w, d in links:
+        g.create_synapse(pre, "n05", weight=w, delay=d)
+    assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    fired = ()
+    for t in range(2, end + 1):
+        for nid, cause in stim.get(t - 1, []):
+            if cause is None:
+                _warm(g, nid, 1.6)
+            else:
+                _bring(g, mark, nid, cause)
+        fired = g.step().fired_node_ids
+    assert "n05" in fired
+    return g, mon, mark.driven(g.nodes, ["n05"])
+
+
+@needs_third_review
+def test_a_stronger_link_whose_drive_has_not_landed_is_not_what_drove_the_firing():
+    """The cue (7) fires n01 (0.95, delay 1) and cause 9 fires n02 (1.0, delay 2) in one step; the cue then
+    stimulates the shown node, which fires at the next step. Only n01's drive is there: the cue drove it."""
+    g, mon, driver = _played([("n01", 0.95, 1), ("n02", 1.0, 2)], {2: [("n01", 7), ("n02", 9)], 3: [("n05", 7)]}, 4)
+    assert driver == [7]
+    g.step()
+    out = mon.tuning_stats()["outcome"]
+    assert (out["counted_later"], out["cues_own_cause"]) == (0, 1)
+
+
+@needs_third_review
+def test_drive_the_previous_firing_used_up_does_not_make_a_later_firing_another_causes():
+    """The cue's own strong input fires the shown node (step 4). Two steps later it fires again on a push that
+    carries no cause, with a 0.1 input of cause 9 beside it. The strong input was used up at step 4: the 0.1 did
+    not fire it, and the cue's stimulation is still recent, so this is the cue's firing too."""
+    g, mon, driver = _played([("n01", 1.5, 1), ("n02", 0.1, 1), ("n03", 1.5, 1)],
+                             {2: [("n01", 7)], 3: [("n05", 7)], 4: [("n02", 9), ("n03", None)]}, 6, ref=1)
+    assert driver == [7]
+    _steps(g, 33)
+    (score,) = mon.engagement_scores()
+    assert score["excess"] == 0.0
+
+
+@needs_third_review
+def test_an_input_that_fired_again_since_is_read_by_the_firing_that_is_landing():
+    """Cause 9 fires n01 at step 3 over a delay-3 link; n01 fires again at step 5 on a push that carries no cause.
+    The shown node, stimulated by its cue, fires at step 6, when the step-3 firing's drive lands (enough by itself):
+    cause 9 drove it, whatever n01 did at step 5."""
+    g, mon, driver = _played([("n01", 1.5, 3)], {2: [("n01", 9)], 4: [("n01", None)], 5: [("n05", 7)]}, 6,
+                             pre_ref={"n01": 1})
+    assert driver == [9]
+    _steps(g, 33)
+    (score,) = mon.engagement_scores()
+    assert 0.7 < score["excess"] < 1.0
+
+
+@needs_third_review
+@pytest.mark.parametrize("cause, earns", [(115, False), (116, False), (117, True)])
+def test_a_cue_given_past_the_limit_is_still_a_cue(cause, earns):
+    """Seventeen showings of one node for seventeen cues (100 to 116), then a learning showing. A firing under the
+    seventeenth cue (116) is a cue's own, as one under the sixteenth is; one under a cause that was never a cue
+    earns."""
+    g, mark, mon = _shown_mind()
+    for i in range(17):
+        assert mon.note_shown(["n05"], learn=False, cue_source=100 + i) == 1
+        g.step()
+    assert mon.note_shown(["n05"], learn=True) == 1
+    g.step()
+    _bring(g, mark, "n05", cause)
+    assert "n05" in g.step().fired_node_ids
+    _steps(g, 35)
+    learned = [s for s in mon.engagement_scores() if s["excess"] > 0.5]
+    assert bool(learned) == earns
+
+
+@needs_third_review
+@pytest.mark.parametrize("before", [0, 1])
+def test_a_showing_before_the_minds_first_step_is_not_moved_over_a_step_nobody_read(before):
+    """As the fourth review's hole, with the showing made before the mind has taken any step."""
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    _steps(g, before)
+    _bring(g, mark, "n05", 9)
+    g.synapses.set_cause_mark(None)
+    g.register_event_handler("pre_fire", lambda **kw: 0.0)
+    assert "n05" in g.step().fired_node_ids
+    g._event_handlers["pre_fire"].clear()
+    g.synapses.set_cause_mark(NF.ng_tract.EvokedMark())
+    _steps(g, 35)
+    assert mon.engagement_scores() == []
+    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
