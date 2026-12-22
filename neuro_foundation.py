@@ -3387,10 +3387,13 @@ def _scale_strength_aware_python(store, outgoing, incoming, d0, h, protected, fl
 class StrengthBudgetRule(PlasticityRule):
     """Per-node strength budget — heterosynaptic competition (2026-10-04 spec, piece 1).
 
-    Every ``interval`` plasticity applications (the HomeostaticRule cadence: the rule runs
-    only on steps where something fired, like HomeostaticRule), each node whose OUTGOING
+    Every ``interval`` plasticity applications, each node whose OUTGOING
     weight sum exceeds ``strength_budget_out`` has those weights multiplied by
-    budget/sum; then the same for INCOMING with ``strength_budget_in``. No count cap and
+    budget/sum; then the same for INCOMING with ``strength_budget_in``.
+    [2026-12-22] #1145: this rule runs only on steps where something fired, and its interval counts those steps.
+    With ``homeostat_every_step`` the HomeostaticRule no longer shares that clock (it runs on every step). Left so
+    on purpose: on a silent step no pairing has changed a weight, so there is nothing new for the budget to weigh.
+    No count cap and
     no prune of its own: what falls under ``weight_threshold`` is left to the EXISTING
     prune rules. Protected nodes (constitutional included — Josh ruling (a)) get the
     strongest-link guarantee (see Graph.apply_strength_budget).
@@ -4949,6 +4952,7 @@ class Graph:
                     _hc[1] += 1
 
             # 7b. DiffPC: ternary prediction error + eligibility trace modulation
+            #     ([2026-12-22] #1145: left under the firing gate on purpose: it reads this step's firings)
             if fired_ids:
                 _dc_spikes, _dc_err = self._diffpc_step(fired_ids)
                 result.diffpc_ternary_spikes = _dc_spikes
