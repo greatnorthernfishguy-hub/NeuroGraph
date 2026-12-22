@@ -73,9 +73,9 @@ def _mon(g, on=True, bare=()):
     return SurfacingMonitor(g, _Vdb(bare), CESConfig())
 
 
-def _marked(g):
+def _marked(g, old_wheel_skips=True):
     """The mind's cause mark, as the live mind has it (the native step is where the mark is stepped)."""
-    if not hasattr(NF.ng_tract.EvokedMark, "driven"):
+    if old_wheel_skips and not hasattr(NF.ng_tract.EvokedMark, "driven"):
         pytest.skip("installed ng_tract's cause mark does not say what drove a firing")
     g.config["native_propagation_enabled"] = True
     mark = NF.ng_tract.EvokedMark()
@@ -203,22 +203,25 @@ def test_the_cues_own_cause_an_older_cause_and_an_unmarked_firing_count_nothing(
     mark = _marked(g)
     mon = _mon(g)
     g.step()
-    mark.seed(g.nodes, ["n09"], g.timestep, 5)          # cause 5 is laid BEFORE the showing (on another node)
+    mark.seed(g.nodes, ["n08"], g.timestep, 5)          # cause 5 is laid on n08 BEFORE the showing; n08 is still quiet
     g.step()
     assert mon.note_shown(["n05", "n06", "n07", "n08"], learn=False, cue_source=7) == 4
     g.step()
+    assert mark.seed(g.nodes, ["no-such-node"], g.timestep, 5) == 0     # a laying that marks nothing is no laying
     _bring(g, mark, "n05", 9)                           # a later cause
     _bring(g, mark, "n06", 7)                           # the cue's own cause, laid again
     _warm(g, "n07", 1.60)                               # fires with no cause at all
+    _warm(g, "n08", 1.60)                               # fires under the cause laid before the showing
     res = g.step()
-    assert {"n05", "n06", "n07"} <= set(res.fired_node_ids)
+    assert {"n05", "n06", "n07", "n08"} <= set(res.fired_node_ids)
     _steps(g, 33)
     by = {s["node_id"]: s for s in mon.engagement_scores()}
     assert by["n05"]["excess"] > 0.8
     assert by["n06"]["excess"] == 0.0 and by["n07"]["excess"] == 0.0 and by["n08"]["excess"] == 0.0
-    assert by["n06"]["fires"] == 1 and by["n07"]["fires"] == 1          # they did fire: it is the cause that is asked
+    assert [by[n]["fires"] for n in ("n06", "n07", "n08")] == [1, 1, 1]   # they did fire: it is the cause that is asked
     out = mon.tuning_stats()["outcome"]
-    assert (out["firings_reported"], out["counted_later"], out["cues_own_cause"], out["no_cause"]) == (3, 1, 1, 1)
+    assert (out["firings_reported"], out["counted_later"], out["cues_own_cause"], out["no_cause"],
+            out["cause_laid_before"]) == (4, 1, 1, 1, 1)
 
 
 def test_the_queue_holds_six_warmest_first():
@@ -505,9 +508,10 @@ def test_the_open_cycles_sample_count_is_reported_when_the_wheel_has_it():
 def test_only_a_later_cause_reaching_a_shown_node_scores_above_zero():
     """One node shown, then (a) nothing follows, (b) the cue's own cause fires it again, (c) a later deposit's cause
     reaches it down a link, more often than it usually fires, (d) a busy node every cause reaches, at about its usual rate. Only (c) is above zero;
-    (a) is below; (b) is not above; (d) is near zero. On the code before this change (b) scored above zero."""
+    (a) is below; (b) is the same as (a); (d) is near zero. On the code before this change (b) was one firing
+    better than (a): the cue's own refiring was credited."""
     g = _graph(n=4)
-    mark = _marked(g)
+    mark = _marked(g, old_wheel_skips=False)            # on the unfixed wheel this test runs, and fails
     for nid in ("a", "b", "c", "d", "later"):
         g.create_node(nid)
     for nid in ("a", "b", "c", "d"):
@@ -533,3 +537,117 @@ def test_only_a_later_cause_reaching_a_shown_node_scores_above_zero():
     assert by["d"]["fires"] == 3 and abs(by["d"]["excess"]) < 0.3
     assert max(by, key=lambda n: by[n]["excess"]) == "c"
     assert mon.tuning_stats()["outcome"]["cues_own_cause"] >= 1
+
+
+
+# ---- [2026-12-22] outside review of the new outcome (Codex): each finding as it shows on a real mind ----
+
+def test_a_cue_cannot_earn_credit_through_a_node_another_cause_marked():
+    """x was marked by cause 9. Later the cue's own cause 7 drives p -> x -> y. y's mark takes x's source (9), and
+    what DROVE y's firing is still 7: the shown node y is not credited."""
+    g = _graph(n=2)
+    mark = _marked(g)
+    for nid in ("p", "x", "y"):
+        g.create_node(nid)
+    g.create_synapse("p", "x", weight=2.0, delay=1)
+    g.create_synapse("x", "y", weight=2.0, delay=1)
+    mon = _mon(g)
+    g.step()
+    assert mon.note_shown(["y"], learn=False, cue_source=7) == 1
+    g.step()
+    mark.seed(g.nodes, ["x"], g.timestep, 9)            # a later cause marks x (x stays quiet; y is not reached)
+    _steps(g, 6)                                        # longer than the mark looks back
+    _bring(g, mark, "p", 7)                             # the cue's own cause: p, then x, then y
+    fired = set()
+    for _ in range(4):
+        fired |= set(g.step().fired_node_ids)
+    assert {"p", "x", "y"} <= fired
+    _steps(g, 33)
+    (score,) = mon.engagement_scores()
+    assert score["fires"] >= 1 and score["excess"] == 0.0
+    out = mon.tuning_stats()["outcome"]
+    assert out["counted_later"] == 0 and out["cues_own_cause"] >= 1
+
+
+def test_what_a_cause_brought_a_queued_node_is_taken_back_when_that_cause_becomes_its_cue():
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    _warm(g, "n00", 0.90)
+    g.step()
+    assert _ids(mon) == ["n00"]                         # in the queue: watched
+    g.step()
+    _bring(g, mark, "n00", 7)                           # a prompt's cause brings it up ...
+    g.step()
+    g.step()
+    assert mon.tuning_stats()["outcome"]["counted_later"] == 1
+    assert mon.note_shown(["n00"], cue_source=7) == 1   # ... and the host then shows it for that same prompt
+    _steps(g, 33)
+    (score,) = mon.engagement_scores()
+    assert score["excess"] == 0.0 and mon.tuning_stats()["threshold_ratio"] == 0.72
+    assert mon.tuning_stats()["outcome"]["gains_taken_back_as_cue"] == 1
+
+
+def test_when_the_queues_own_step_stops_running_its_watches_close_unscored_and_nothing_piles_up():
+    """With a pre_fire handler the engine detects firing in Python and the queue's step does not run, while the
+    cause mark goes on reporting. The reports are not kept, and the open watches are not scored."""
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    g.step()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    g.register_event_handler("pre_fire", lambda **kw: 0.0)
+    _bring(g, mark, "n05", 9)
+    _steps(g, 40)                                       # the queue's step is not running
+    assert mon.tuning_stats()["steps"] <= 3
+    g._event_handlers["pre_fire"].clear()
+    _bring(g, mark, "n05", 10)
+    _steps(g, 40)
+    assert mon.engagement_scores() == []
+    out = mon.tuning_stats()["outcome"]
+    assert out["watches_closed_broken"] == 1 and out["counted_later"] == 0
+    assert mon.tuning_stats()["watching"] == 0
+
+
+def test_a_lived_clock_that_does_not_tick_cannot_hold_a_watch_open():
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    g.nodes.set_lived_time(True)                        # on, and its sensor never runs on this mind: it never ticks
+    g.step()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    _steps(g, 40)
+    assert mon.tuning_stats()["watching"] == 0 and len(mon.engagement_scores()) == 1
+
+
+def test_a_second_mark_stepped_beside_the_minds_own_tells_the_queue_nothing():
+    g = _graph()
+    mark = _marked(g)
+    other = NF.ng_tract.EvokedMark()
+    mon = _mon(g)
+    g.step()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    _bring(g, mark, "n05", 9)
+    other.seed(g.nodes, ["n05"], g.timestep, 9)
+    g.step()
+    other.step(g.nodes, g.synapses, g.timestep)         # a second reader of the same firing
+    _steps(g, 33)
+    (score,) = mon.engagement_scores()
+    assert score["fires"] == 1 and 0.8 < score["excess"] < 1.0      # one firing, counted once
+    assert mon.tuning_stats()["outcome"]["firings_reported"] == 1
+
+
+def test_a_mark_taken_away_mid_watch_leaves_the_watch_unscored():
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    g.nodes["n05"].firing_rate_ema = 0.1
+    g.step()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    _steps(g, 3)
+    g.synapses.set_cause_mark(None)                     # nothing can say what drives a firing from here on
+    _steps(g, 40)
+    assert mon.engagement_scores() == []
+    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1

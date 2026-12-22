@@ -17,6 +17,9 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 00:05] DudeMan CC (SQ11, #1308 outside review) -- tuning_stats()['outcome'] also carries where the
+#   watches' record had holes (NodeStore.sf_outcome_holes: watches_closed_broken, reports_thrown_away,
+#   firings_not_reported, gains_taken_back_as_cue). Read only; absent on a wheel without it.
 # [2026-12-21 21:19] DudeMan CC (Claude Fable 5.2, laptop; SQ11; punch #1308 step 3) -- the tuner is told the cue's cause
 #   What: note_shown(node_ids, learn, cue_source=None) hands the step of the showing and the cue's cause to the
 #         self-tuning queue (ng_tract surfacing_watch / NodeStore.sf_watch, branch cc-laptop-tuner-outcome-20261221);
@@ -515,9 +518,16 @@ class SurfacingMonitor:
         if fn is None:
             return None
         seen, later, before, cue, unmarked, old, unread, ts = fn()
-        return {"firings_reported": int(seen), "counted_later": int(later), "not_after_showing": int(before),
-                "cues_own_cause": int(cue), "no_cause": int(unmarked), "cause_laid_before": int(old),
-                "watches_closed_unread": int(unread), "mark_read_to": (None if ts != ts else float(ts))}
+        out = {"firings_reported": int(seen), "counted_later": int(later), "not_after_showing": int(before),
+               "cues_own_cause": int(cue), "no_cause": int(unmarked), "cause_laid_before": int(old),
+               "watches_closed_unread": int(unread), "mark_read_to": (None if ts != ts else float(ts))}
+        # [2026-12-22 outside review] where the watches' record had holes (a wheel without it: the keys are absent)
+        holes = getattr(nodes, "sf_outcome_holes", None)
+        if holes is not None:
+            broken, dropped, unreported, withdrawn = holes()
+            out.update({"watches_closed_broken": int(broken), "reports_thrown_away": int(dropped),
+                        "firings_not_reported": int(unreported), "gains_taken_back_as_cue": int(withdrawn)})
+        return out
 
     def note_shown(self, node_ids: List[str], learn: bool = True, cue_source: Optional[int] = None) -> int:
         """[2026-11-24] The host actually showed these nodes (whichever path surfaced them): have each watched for
