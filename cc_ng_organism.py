@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+# [2026-12-22] DudeMan CC (Claude Fable 5.2, laptop; SQ11, KISS and Pith rework step 5) -- pith_conversation_part
+# What: Pith's conversation part: the turns KISS says are in the context window, each named by cc_turn_id_of_text and
+#       rendered as the phrases the mind stored of it (NodeStore.turn_phrases, one native read), oldest first, bounded
+#       by CC_PITH_CONVERSATION_CHARS. Counts what the mind does not hold; carries none of its text.
+# Why:  docs superpowers/specs/2026-12-21-kiss-and-pith-on-todays-mind-design.md sections 4.2 (2a) and 12; the blind
+#       evaluation of 12-21 (stored phrases of the conversation's own turns: 0.72 to 0.82 against 0.33 to 0.50 for the
+#       prompt alone). Josh 12-22: yes, as a rework. Shadow only: the gateway records it; nothing reaches a model.
+# How:  ids only; no stimulation, step, deposit, embedding or lock. pith_provider_context is unchanged in this step.
 # SEE FIRST: /home/josh/docs/CC-CALLOSUM-TRUTH.md -- consolidated, verified state of
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
@@ -11889,6 +11897,101 @@ def pith_provider_context_prepare(ng: Any, current_instruction: Any = None,
     except Exception as exc:
         logger.debug("pith_provider_context_prepare failed (non-fatal): %s", exc)
         return None
+
+
+_CC_PITH_CONVERSATION_HEAD = ("Earlier turns of this conversation, oldest first, each reduced to its key phrases "
+                              "(not the wording):\n\n")
+_CC_PITH_CONVERSATION_WARNED = [False]
+
+
+def _cc_pith_conversation_chars() -> int:
+    """CC_PITH_CONVERSATION_CHARS (LAW 5): the most characters the conversation part may carry. Start: 4,600, the
+    size the blind evaluation of 12-21 ran at (a starting point to be read in shadow, not a rule)."""
+    try:
+        return max(0, int(os.environ.get("CC_PITH_CONVERSATION_CHARS", "4600")))
+    except (TypeError, ValueError):
+        return 4600
+
+
+def pith_conversation_part(ng: Any, window: Any, bound_chars: Optional[int] = None) -> Dict[str, Any]:
+    """[2026-12-22] Pith's conversation part (KISS and Pith rework, step 5; design section 4.2 part 2a and 12).
+
+    `window`: what KISS (the gateway) says is in front of the model, in order: a list of {"who": "human" or
+    "assistant", "text": str, "parts": [str, ...] (optional: the text's own blocks, when it has several)}.
+    Each text is named by the ONE rule (cc_turn_id_of_text); the caller never sees an id. For every turn the
+    mind holds, what it stored of it (its phrases) is rendered, oldest first, newest kept when over the bound,
+    in the form the evaluation tested. Reads ids only, in one native read: nothing is stimulated, stepped,
+    deposited or embedded, and no lock is taken. A turn the mind does not hold is counted by its place and its
+    text is NOT carried forward. Whether a held turn is ACTIVE is not read here and nothing here says so.
+
+    Result: {"state": "ok" | "empty" | "unavailable", "why": str (when unavailable), "text": str,
+    "turns": [{"place", "who", "held", "form" ("whole" | "stripped" | "part" | None), "phrases": n, "kept": bool}],
+    "held": n, "not_held": n, "kept": n, "chars": n, "bound": n}."""
+    def _unavailable(why):
+        return {"state": "unavailable", "why": why, "text": "", "turns": [], "held": 0, "not_held": 0, "kept": 0,
+                "chars": 0, "bound": 0}
+    if not isinstance(window, list):
+        return _unavailable("no_window")
+    graph = getattr(ng, "graph", None) if ng is not None else None
+    read = getattr(getattr(graph, "nodes", None), "turn_phrases", None)
+    if read is None:
+        if not _CC_PITH_CONVERSATION_WARNED[0]:
+            _CC_PITH_CONVERSATION_WARNED[0] = True
+            logger.error("Pith conversation part: the node store has no turn_phrases read (an older ng_tract or "
+                         "no native node store): the conversation part is unavailable")
+        return _unavailable("no_native_read")
+    bound = _cc_pith_conversation_chars() if bound_chars is None else max(0, int(bound_chars))
+    asks, forms = [], []                       # one flat list of ids for ONE consistent read
+    entries = []
+    for place, e in enumerate(window):
+        if not isinstance(e, dict) or not isinstance(e.get("text"), str) or not e["text"]:
+            continue
+        who = "ASSISTANT" if e.get("who") == "assistant" else "USER"
+        cands = [("whole", e["text"])]
+        if e["text"].strip() != e["text"]:
+            cands.append(("stripped", e["text"].strip()))
+        parts = e.get("parts")
+        if isinstance(parts, list):
+            cands += [("part", x) for x in parts if isinstance(x, str) and x and x != e["text"]]
+        first = len(asks)
+        for form, text in cands:
+            asks.append(cc_turn_id_of_text(text))
+            forms.append(form)
+        entries.append((place, who, first, len(cands)))
+    if not entries:
+        return {"state": "empty", "text": "", "turns": [], "held": 0, "not_held": 0, "kept": 0, "chars": 0,
+                "bound": bound}
+    try:
+        got = read(asks)
+    except Exception as exc:  # noqa: BLE001 -- said, never silent: the part is unavailable, the request goes on
+        logger.error("Pith conversation part: the native read failed: exc_type=%s", type(exc).__name__)
+        return _unavailable("native_read_failed")
+    turns, blocks = [], []
+    for place, who, first, n in entries:
+        held, form, phrases = False, None, []
+        for k in range(first, first + n):          # a text made of several blocks: every held block's phrases
+            h, ph = got[k]
+            if h or ph:
+                if form is None:
+                    form = forms[k]
+                held = True
+                phrases += [x for x in ph if x not in phrases]
+                if forms[k] != "part":
+                    break
+        turns.append({"place": place, "who": who, "held": held, "form": form, "phrases": len(phrases), "kept": False})
+        if phrases:
+            blocks.append((len(turns) - 1, "%s turn, as phrases:\n%s" % (who, "\n".join("- " + x for x in phrases))))
+    kept, used = [], 0
+    for idx, block in reversed(blocks):            # newest first while it fits; a block is never cut
+        if used + len(block) > bound:
+            break
+        kept.append(block)
+        used += len(block) + 2
+        turns[idx]["kept"] = True
+    text = (_CC_PITH_CONVERSATION_HEAD + "\n\n".join(reversed(kept))) if kept else ""
+    held = sum(1 for t in turns if t["held"])
+    return {"state": "ok" if kept else "empty", "text": text, "turns": turns, "held": held,
+            "not_held": len(turns) - held, "kept": len(kept), "chars": len(text), "bound": bound}
 
 
 def pith_provider_context(ng: Any, current_instruction: str, quest_focus: str = "",
