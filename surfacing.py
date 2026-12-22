@@ -17,7 +17,7 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
-# [2026-12-21 21:20] DudeMan CC (Claude Fable 5.2, laptop; SQ11; punch #1308 step 3) -- the tuner is told the cue's cause
+# [2026-12-21 21:19] DudeMan CC (Claude Fable 5.2, laptop; SQ11; punch #1308 step 3) -- the tuner is told the cue's cause
 #   What: note_shown(node_ids, learn, cue_source=None) hands the step of the showing and the cue's cause to the
 #         self-tuning queue (ng_tract surfacing_watch / NodeStore.sf_watch, branch cc-laptop-tuner-outcome-20261221);
 #         tuning_stats() adds "outcome" (NodeStore.sf_outcome: what the watches' outcomes were made of).

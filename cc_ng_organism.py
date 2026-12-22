@@ -3,7 +3,7 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
-# [2026-12-21 21:20] DudeMan CC (SQ11; punch #1308 step 3) -- cc_cue_cause(text): the cause number of a cue's text, for
+# [2026-12-21 21:19] DudeMan CC (SQ11; punch #1308 step 3) -- cc_cue_cause(text): the cause number of a cue's text, for
 #       the host to hand the surfacing tuner (SurfacingMonitor.note_shown(cue_source=)). One line over two existing rules.
 # [2026-12-21 20:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11; punch #1308) -- one function names a turn from its text
 # What: cc_turn_id_of_text(text) = the id a turn of exactly this text has ("cc:conv::" + sha1). The three places that
