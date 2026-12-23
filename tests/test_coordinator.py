@@ -321,13 +321,16 @@ class TestCleanupStaleSocket:
 
 class TestInitCCHost:
     def test_already_initialized_returns_true(self):
-        orig = cc_ng_host._STATE.cc_ng
-        cc_ng_host._STATE.cc_ng = MagicMock()
+        # [2026-12-23 01:20] DudeMan CC (SQ11; suite repair before the tuner set lands; test only, see dev-log 12-23): since 39bc52b (09-11)
+        # "already constructed" answers whether the host is SERVING (running, with its socket), not only built
+        st = cc_ng_host._STATE
+        orig = (st.cc_ng, st.running, st.server_sock)
+        st.cc_ng, st.running, st.server_sock = MagicMock(), True, MagicMock()
         try:
             result = cc_ng_host.init_cc_host()
             assert result is True
         finally:
-            cc_ng_host._STATE.cc_ng = orig
+            st.cc_ng, st.running, st.server_sock = orig
 
     def test_construction_failure_returns_false(self):
         orig = cc_ng_host._STATE.cc_ng

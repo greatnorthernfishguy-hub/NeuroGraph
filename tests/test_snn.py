@@ -26,7 +26,9 @@ class TestVoltageDecay:
         assert n.voltage < 0.5
 
     def test_decay_toward_resting(self):
-        g = Graph()
+        # [2026-12-23 01:20] DudeMan CC (SQ11; suite repair before the tuner set lands; test only, see dev-log 12-23):
+        # a node with no links is removed by the orphan sweep at step 26 (#237, 05-05); this test is about decay
+        g = Graph({"orphan_node_grace_period": 10**9})
         n = g.create_node("A")
         n.resting_potential = -0.1
         n.voltage = 0.5

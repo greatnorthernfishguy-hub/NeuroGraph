@@ -153,7 +153,10 @@ def test_partial_insert_failure_propagates(packer):
 @pytest.mark.parametrize('fail_insert,raise_dual_pass_incomplete',[(False,False),(True,False),(False,True)])
 def test_dual_pass_outcome_and_embedding_outside_lock(packer,monkeypatch,fail_insert,raise_dual_pass_incomplete):
     import sys
-    ns=functions('_cc_deposit_memory_node','_CCConversationalDualPassEco','run_conversational_dual_pass','_cc_bind_conversational_topology','_cc_concepts_runnable')
+    # [2026-12-23 01:20] DudeMan CC (SQ11; suite repair before the tuner set lands; test only, see dev-log 12-23): two names the lifted functions call
+    # that an AST extract does not carry: cc_turn_id_of_text (95c31d1, 12-21) and _drain_landed_note (ce7f608, 12-20)
+    ns=functions('_cc_deposit_memory_node','_CCConversationalDualPassEco','run_conversational_dual_pass','_cc_bind_conversational_topology','_cc_concepts_runnable','cc_turn_id_of_text')
+    ns['_drain_landed_note']=lambda *a,**k:None
     ns['_cc_concept_passes_floor']=lambda c:True
     ns['_cc_line_checked']=lambda line:line   # [2026-12-19] the input lines' value check (stack landing); no line is passed here
     ns['_cc_line_count']=lambda key,n=1:None   # [2026-12-19] the deposit counts 'turns_without_line' after the write (stack landing)

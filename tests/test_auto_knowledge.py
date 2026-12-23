@@ -307,6 +307,9 @@ class TestAutoKnowledgeIntegration(unittest.TestCase):
 
         vec = np.random.randn(10).astype(np.float32)
         vec = vec / (np.linalg.norm(vec) + 1e-10)
+        # [2026-12-23 01:20] DudeMan CC (SQ11; suite repair before the tuner set lands; test only, see dev-log 12-23): since b2213df (07-07)
+        # a harvest seed must be a node of the graph, not only a vector row
+        self.ng.graph.create_node("test_node")
         self.ng.vector_db.insert("test_node", vec, {
             "content": "Test content",
             "metadata": {"source": "test"},
@@ -366,6 +369,7 @@ class TestAutoKnowledgeIntegration(unittest.TestCase):
         vec = vec / (np.linalg.norm(vec) + 1e-10)
 
         for e in entries:
+            self.ng.graph.create_node(e.node_id)   # [2026-12-23] as above
             self.ng.vector_db.insert(e.node_id, vec, {
                 "content": f"Content for {e.node_id}",
                 "metadata": {},

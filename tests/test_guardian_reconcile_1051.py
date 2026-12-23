@@ -503,7 +503,11 @@ def test_real_save_path_explained_vs_unexplained(on, ws):
     assert os.sep + "quarantine" + os.sep in out
 
 
-def test_real_removals_racing_saves_count_exactly(on, ws):
+def test_real_removals_racing_saves_count_exactly(on, ws, monkeypatch):
+    # [2026-12-23 01:20] DudeMan CC (SQ11; suite repair before the tuner set lands; test only, see dev-log 12-23): the history kept
+    # the last 10 saves only, and the remover is done by about save 10 of 25: the last assertion counted intervals
+    # the remover never reached. Keep all 25.
+    monkeypatch.setenv("NG_GUARDIAN_HISTORY_N", "40")
     ng = _boot(ws)
     _wire(ng, n_nodes=200, n_syn=8000)
     ng.save()

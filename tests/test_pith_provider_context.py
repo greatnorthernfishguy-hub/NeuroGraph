@@ -483,7 +483,9 @@ def test_provider_context_preserves_graph_and_uses_read_only_harvest_overrides(m
                 config=deepcopy(self.graph.config))
             return [{"node_id": "root", "strength": 1.0, "content": "Current learned situation"}]
 
-    monkeypatch.setattr(pith, "cc_gsg_rescore", lambda surfaced, *_args: surfaced)
+    # [2026-12-23 01:20] DudeMan CC (SQ11; suite repair before the tuner set lands; test only, see dev-log 12-23): since 816915e (11-27)
+    # the re-score is always called with query_emb=; this stand-in refused the keyword and the recall came back empty
+    monkeypatch.setattr(pith, "cc_gsg_rescore", lambda surfaced, *_args, **_kwargs: surfaced)
     monkeypatch.setattr(pith, "_CC_PITH_PREFETCH_ENABLED", True)
     result = pith.pith_provider_context(
         _NG(), "Continue", "Quest focus",

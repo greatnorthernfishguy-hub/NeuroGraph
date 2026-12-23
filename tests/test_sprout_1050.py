@@ -133,8 +133,11 @@ def test_sprout_delay_is_the_moved_body():
     src = inspect.getsource(NF.Graph._sprout_delay)
     base_src = inspect.getsource(BASE.Graph._sprout_synapses)
     body = [ln.strip() for ln in src.splitlines() if ln.strip().startswith("_") and "=" in ln]
+    # [2026-12-23 01:20] DudeMan CC (SQ11; suite repair before the tuner set lands; test only, see dev-log 12-23): b68236d (11-28, #1216 S2)
+    # reads the two directions through node_poincare_dir(node); every other line is still the moved body
+    base = [x.strip() for x in base_src.splitlines()]
     for ln in body:
-        assert ln in [x.strip() for x in base_src.splitlines()], ln
+        assert ln in base or (ln.startswith(("_a = ", "_b = ")) and "node_poincare_dir(" in ln), ln
 
 
 # ---------------------------------------------------------------------------
