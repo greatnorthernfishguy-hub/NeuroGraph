@@ -1692,3 +1692,19 @@ def test_a_node_made_again_while_the_host_is_reading_what_to_show_is_never_shown
     assert out["items_gone_while_read"] == 1
     assert (out["queue_size"], out["watching"]) == (0, 0)         # finding 7: (1, 1) before, beside an empty read
 
+
+
+def test_a_firing_the_old_write_mode_sweep_makes_is_counted_as_a_stamp_with_no_firing_record():
+    """[2026-12-23 11:47, law review of finding 3a] An assigned last-firing stamp is state and writes no firing
+    record (ng-tract-rs cc8bf8e). The engine's old write-mode sweep fires a node by assigning it (used with the
+    unified Tonic off). Josh: there is no Python fallback. A mind that still reaches that line must SHOW it."""
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    g.step()
+    before = mon.tuning_stats()["outcome"]["arrivals"]["last_firing_stamps_assigned_no_firing_record"]
+    g.nodes["n03"].last_spike_time = float(g.timestep)            # what the sweep's write mode does to a fired node
+    after = mon.tuning_stats()["outcome"]["arrivals"]["last_firing_stamps_assigned_no_firing_record"]
+    assert after == before + 1
+    g.step()                                                      # real steps fire natively: they add nothing
+    assert mon.tuning_stats()["outcome"]["arrivals"]["last_firing_stamps_assigned_no_firing_record"] == after

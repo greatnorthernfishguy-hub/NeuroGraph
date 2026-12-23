@@ -17,6 +17,12 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-23 11:47] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; law review of finding 3a) -- one count shown
+#   What: tuning_stats outcome: last_firing_stamps_assigned_no_firing_record (read with .get).
+#   Why: since ng-tract-rs cc8bf8e an assigned stamp is state and writes no firing record. The engine's two Python
+#        firing lines assign it (neuro_foundation.py _fire_python; the write-mode sweep, used with the unified Tonic
+#        off). Josh 2026-12-23: there is no Python fallback; a mind that still reaches those lines must show it.
+#   How: the native arrival status pair stamps_assigned.
 # [2026-12-23 01:58] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; EIGHTH outside review, finding 1; law review P4)
 #   What: _selftune_surfaced reads the queue through NodeStore.sf_queue_nodes (each item WITH its node, a reference
 #     bound to the generation the queue checked) in place of sf_queue + nodes.get(name). tuning_stats:
@@ -716,6 +722,9 @@ class SurfacingMonitor:
                 "queue_decisions_by_name": c.get("by_name", 0),
                 # [2026-12-23 01:33] items a queue READ left out: their node was gone or another by then
                 "queue_items_left_out_of_a_read": c.get("queue_read_left_out", 0),
+                # [2026-12-23 11:47] stamps assigned on a node with no firing (state only). Above 0 on a running
+                # mind: a Python line is firing nodes by assignment and those firings are NOT in the firing record
+                "last_firing_stamps_assigned_no_firing_record": c.get("stamps_assigned", 0),
                 "watches_closed_checkpoint_loaded": c["closed_load"],
                 "node_counts_mended": c["arr_mended"], "mind_rate": mind},
             "watches_closed_broken": c["broken"], "reports_thrown_away": c["notes_dropped"],
