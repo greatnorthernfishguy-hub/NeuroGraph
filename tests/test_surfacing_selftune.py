@@ -1250,7 +1250,7 @@ def test_a_showing_before_the_minds_first_step_is_not_moved_over_a_step_nobody_r
     assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
 
 
-# ---- [2026-12-22] the door says when an experience arrived (cc_ng_organism.cc_surfacing_present) ----
+# ---- [2026-12-22] the door says when an experience arrived (cc_ng_organism.cc_surfacing_arrived) ----
 
 needs_arrival = pytest.mark.skipif(not hasattr(getattr(NF.ng_tract, "NodeStore", None), "sf_arrival"),
                                    reason="installed ng_tract is older than the arrival outcome")
@@ -1267,7 +1267,7 @@ def test_the_door_says_the_arrival_at_first_contact_and_what_the_nudge_brought_u
     g.step()
     before = dict(org.cc_cause_stats(g))
     turn = org.cc_turn_id_of_text("a prompt nobody has deposited yet")
-    k = org.cc_surfacing_present(g, turn, first_contact=True)
+    k = org.cc_surfacing_arrived(g, turn)
     assert k == org.cc_cue_cause("a prompt nobody has deposited yet") and "_surfacing_cause" not in g.__dict__
     mark.seed(g.nodes, ["n05"], g.timestep, k)          # the nudge, under the turn's cause
     _warm(g, "n05", 1.60)
@@ -1311,7 +1311,7 @@ def test_a_mind_whose_queue_is_off_and_a_busy_step_lock_each_have_their_own_coun
     import cc_ng_organism as org
     g = _graph()
     before = dict(org.cc_cause_stats(g))
-    assert org.cc_surfacing_present(g, "cc:conv::x", first_contact=True) > 0
+    assert org.cc_surfacing_arrived(g, "cc:conv::x") > 0
     mid = dict(org.cc_cause_stats(g))
     assert mid["arrivals_queue_off"] - before["arrivals_queue_off"] == 1 and mid["arrivals_taken"] == before["arrivals_taken"]
     g2, mark, mon = _shown_mind()
@@ -1326,7 +1326,7 @@ def test_a_mind_whose_queue_is_off_and_a_busy_step_lock_each_have_their_own_coun
     th.start()
     held.wait(5)
     try:
-        assert org.cc_surfacing_present(g2, "cc:conv::y", first_contact=True, lock_wait_s=0.05) > 0
+        assert org.cc_surfacing_arrived(g2, "cc:conv::y", lock_wait_s=0.05) > 0
     finally:
         done.set()
         th.join()

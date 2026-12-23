@@ -3,6 +3,14 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-22 16:25] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308) -- cc_surfacing_arrived is its own function; a race in the say
+# What: (1) saying an arrival is cc_surfacing_arrived(graph, turn_id, lock_wait_s=None); cc_surfacing_present is
+#       back to (graph, turn_id) and names the present cause only (the first_contact flag is gone). (2)
+#       _cc_say_arrival reads whether the queue is on INSIDE the step lock it makes the call under.
+# Why:  (1) Josh 12-22: "I'm good with splitting cc surfacing present" (LAW 4: after law review #20575 the flag's
+#       two halves did nothing in common). (2) outside review 12-22 finding 8: read before the wait, a queue
+#       switched off meanwhile was counted as "said again".
+# How:  the daemon's _say_first_contact calls the new function (same commit set, daemon branch).
 # [2026-12-22 15:45] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; law review #20575) -- only a FIRST CONTACT is an arrival
 # What: cc_surfacing_present says the arrival ONLY when first_contact=True; a kept deposit publishes the present
 #       cause and nothing else, as it did before 12-22. lock_wait_s: a bounded wait for the step lock (the caller's
@@ -5231,27 +5239,20 @@ def cc_cause_stats(graph) -> dict:
     return out
 
 
-def cc_surfacing_present(graph, turn_id, first_contact: bool = False, lock_wait_s=None) -> int:
+def cc_surfacing_present(graph, turn_id) -> int:
     """[2026-12-08] The host deposited this turn: it is the PRESENT cause for the surfacing queue (SurfacingMonitor
     reads graph.__dict__['_surfacing_cause'] when graph.config['surfacing_by_cause'] is on, and puts what this turn
     brought to mind first; docs superpowers/specs/2026-12-08-queue-reads-by-cause-design.md). The number is the one
     the turn's recognition, hand-off and replay seed the mark with (_cc_source_id). None / empty clears it. Costs
     nothing when the switch is off. Never raises. Returns the number (0 = cleared).
-    [2026-12-22] `first_contact`: an experience from OUTSIDE has just reached the mind and is not deposited yet (a
-    prompt's nudge). The self-tuning queue is told it ARRIVED, with the step (NodeStore.sf_arrival): what a shown
-    node is scored by is whether it takes part in the arrivals that follow its showing. The queue's present cause
-    is left as it is (it names KEPT turns). A kept deposit (first_contact False) says NO arrival: deposits include
-    the mind's own replies, which are not experiences from outside. `lock_wait_s`: how long to wait for the step
-    lock (None = until it is free); a busy lock is counted and the arrival is not said."""
+    It says nothing of an ARRIVAL (cc_surfacing_arrived does): deposits include the mind's own replies, which are
+    not experiences from outside."""
     try:
         if not turn_id:
             graph.__dict__.pop("_surfacing_cause", None)
             return 0
         k = _cc_source_id(str(turn_id))
-        if first_contact:
-            _cc_say_arrival(graph, k, lock_wait_s)
-        else:
-            graph.__dict__["_surfacing_cause"] = k
+        graph.__dict__["_surfacing_cause"] = k
         return k
     except Exception as exc:  # noqa: BLE001 -- naming the cause must never break a deposit
         # [2026-12-19 review] counted and said (first and every 100th): the queue then reads the PREVIOUS turn's cause
@@ -5260,6 +5261,28 @@ def cc_surfacing_present(graph, turn_id, first_contact: bool = False, lock_wait_
         if _n == 1 or _n % 100 == 0:
             logger.warning("cc_surfacing_present failed (%r): the surfacing queue keeps the earlier present cause. "
                            "%d such failures so far.", exc, _n)
+        return 0
+
+
+def cc_surfacing_arrived(graph, turn_id, lock_wait_s=None) -> int:
+    """[2026-12-22] An experience from OUTSIDE has just reached the mind and is not deposited yet (a prompt's first
+    contact, its nudge). The self-tuning queue is told it ARRIVED, with the step (NodeStore.sf_arrival): what a
+    shown node is scored by is whether it takes part in the arrivals that follow its showing. The queue's present
+    cause is not touched (cc_surfacing_present names KEPT turns). `lock_wait_s`: how long to wait for the step
+    lock (None = until it is free); a busy lock is counted and the arrival is not said. Never raises. Returns the
+    cause number the turn's text gives (0 = no turn id, nothing said).
+    Its own function since Josh's ruling 12-22 ("I'm good with splitting cc surfacing present"): it had been a
+    flag on cc_surfacing_present whose two halves did nothing in common."""
+    try:
+        if not turn_id:
+            return 0
+        k = _cc_source_id(str(turn_id))
+        _cc_say_arrival(graph, k, lock_wait_s)
+        return k
+    except Exception as exc:  # noqa: BLE001 -- saying an arrival must never break a nudge
+        with _CC_COUNT_LOCK:
+            _CC_ARRIVALS["failed"] = _CC_ARRIVALS["failed"] + 1
+        logger.debug("cc_surfacing_arrived failed: %r", exc)
         return 0
 
 
@@ -5280,17 +5303,23 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
         fn = getattr(nodes, "sf_arrival", None)
         if fn is None:
             slot = "no_function"
-        elif not nodes.sf_stats()[0]:
-            slot = "queue_off"
         else:
+            # [outside review 12-22 16:10] whether the queue is on is read INSIDE the lock the call is made under:
+            # read before it, a queue switched off during the wait was counted as "said again"
+            def _say():
+                if not nodes.sf_stats()[0]:
+                    return "queue_off"
+                # "said_again" = the queue did not take it as a new arrival (its own counters say why: the same
+                # cause inside its response, no cause, or at the cap)
+                return "taken" if fn(int(k), int(graph.timestep)) else "said_again"
             lock = getattr(graph, "_step_lock", None)
             if lock is None:
-                slot = "taken" if fn(int(k), int(graph.timestep)) else "said_again"
+                slot = _say()
             elif not (lock.acquire() if lock_wait_s is None else lock.acquire(timeout=float(lock_wait_s))):
                 slot = "lock_busy"
             else:
                 try:
-                    slot = "taken" if fn(int(k), int(graph.timestep)) else "said_again"
+                    slot = _say()
                 finally:
                     lock.release()
     except Exception as exc:  # noqa: BLE001 -- saying an arrival must never break a nudge

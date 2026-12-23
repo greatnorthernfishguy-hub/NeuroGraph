@@ -17,6 +17,10 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 16:22] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; outside review of the arrival outcome) -- three edge counters
+# What: outcome["arrivals"] adds cue_given_after_a_score, cue_given_after_the_response,
+#       watches_closed_node_replaced when the wheel has NodeStore.sf_arrival_edges.
+# Why:  the outside review's findings 4 and 6: each edge that is left as it is must show in a counter.
 # [2026-12-22 15:45] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; law review #20575) -- three more arrival counters
 # What: outcome["arrivals"] adds parts_for_a_gone_node, parts_refused_own_cue, cue_arrivals_taken_off_a_count when
 #       the wheel reports them (NodeStore.sf_arrivals has eleven numbers).
@@ -551,6 +555,12 @@ class SurfacingMonitor:
             if len(a) > 10:
                 out["arrivals"].update({"parts_for_a_gone_node": int(a[8]), "parts_refused_own_cue": int(a[9]),
                                         "cue_arrivals_taken_off_a_count": int(a[10])})
+            # [outside review 12-22 16:10] the declared edges, counted (a wheel without them: the keys are absent)
+            edges = getattr(nodes, "sf_arrival_edges", None)
+            if edges is not None:
+                e = edges()
+                out["arrivals"].update({"cue_given_after_a_score": int(e[0]), "cue_given_after_the_response": int(e[1]),
+                                        "watches_closed_node_replaced": int(e[2])})
         # [2026-12-22 outside review] where the watches' record had holes (a wheel without it: the keys are absent)
         holes = getattr(nodes, "sf_outcome_holes", None)
         if holes is not None:
