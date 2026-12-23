@@ -3,6 +3,10 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-23 12:48] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; Josh 12-23: "Yes to a removed and remade node
+#   being the same memory") -- cc_cause_stats: pending_pair_scores_forgotten_node_replaced is renamed
+#   pending_pair_names_seen_made_again. Why: the wheel forgets nothing when a node is made again under its name; the
+#   count is of re-makings seen, and a key that says "forgotten" would lie. How: same native read, new key.
 # [2026-12-23 01:58] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; EIGHTH outside review) -- cc_cause_stats shows
 #   pending_pair_names_not_checked (SynapseStore.cofire_tally_by_name()). Why: a feed that cannot ask which node a
 #   name is leaves the kept scores as they were, and that must be visible. How: read when the wheel has it.
@@ -5290,10 +5294,11 @@ def cc_cause_stats(graph) -> dict:
         _ru = getattr(_mk, "ring_unchecked", None)
         if _ru is not None:
             out["mark_ring_reads_unchecked"] = int(_ru())
-        # [2026-12-23 01:33] names whose pending-pair scores were forgotten because another node is under the name
+        # [2026-12-23 12:48] sightings of a pending-pair name whose node had been made again since it was last seen.
+        # Nothing is forgotten for it (Josh 12-23: a removed and re-made node is the same memory); this says how often
         _tr = getattr(getattr(graph, "synapses", None), "cofire_tally_nodes_replaced", None)
         if _tr is not None:
-            out["pending_pair_scores_forgotten_node_replaced"] = int(_tr())
+            out["pending_pair_names_seen_made_again"] = int(_tr())
         # [2026-12-23 01:58] names a pending-pair feed could not ask the node store about (should stay 0 on a mind
         # whose cause mark is stepped)
         _tn = getattr(getattr(graph, "synapses", None), "cofire_tally_by_name", None)
