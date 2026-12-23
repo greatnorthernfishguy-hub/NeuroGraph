@@ -904,16 +904,21 @@ def test_the_cause_counters_can_be_read_for_a_status(monkeypatch):
     assert out["group_reads_lost_mark_busy"] == 4 and out["replay_revisit_failed"] >= 0
     g2.__dict__["_cc_cause_state"] = ("key", object())     # an older wheel's mark cannot say
     assert org.cc_cause_stats(g2)["mark_through_groups"] is None
-    assert "mark_marks_carried" not in org.cc_cause_stats(g2)
-    # [2026-12-22 22:14] the mark's own count of following its nodes across a repack of the rows
+    assert "mark_marks_node_gone" not in org.cc_cause_stats(g2)
+    # [2026-12-22 23:10] the mark is kept by node: what it forgot because a node was REMOVED, and how many it holds
+    # (the 22:14 counters of "following" a repack are gone with the function: a repack moves nothing now)
 
     class _M2(_M):
-        def rows_followed(self):
-            return (2, 7, 1, 0, 3)
+        def nodes_gone(self):
+            return (2, 7, 1, 3)
+
+        def held(self):
+            return 41
     g2.__dict__["_cc_cause_state"] = ("key", _M2())
     out = org.cc_cause_stats(g2)
-    assert (out["mark_row_repacks_followed"], out["mark_marks_carried"], out["mark_marks_node_gone"],
-            out["mark_group_notes_node_gone"], out["mark_marks_lost_their_input"]) == (2, 7, 1, 0, 3)
+    assert (out["mark_marks_node_gone"], out["mark_last_firings_node_gone"], out["mark_group_notes_node_gone"],
+            out["mark_ring_names_node_gone"], out["mark_nodes_held"]) == (2, 7, 1, 3, 41)
+    assert "mark_row_repacks_followed" not in out and "mark_marks_carried" not in out
 
 
 def test_the_cause_marks_look_back_comes_from_the_environment(fake_mark, monkeypatch):

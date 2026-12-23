@@ -3,6 +3,13 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-22 23:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FIFTH outside review of the arrival outcome, REJECT; law review: CONDITIONS A to F)
+#   What: cc_cause_stats reads the mark's nodes_gone() and held() (mark_marks_node_gone, mark_last_firings_node_gone,
+#     mark_group_notes_node_gone, mark_ring_names_node_gone, mark_nodes_held). The five rows_followed() counters of
+#     22:14 are GONE with the function: the mark is kept by node generation now, so a repack of the rows moves
+#     nothing and there is nothing to follow.
+#   Why: the review found the same fault one level down (between a repack and the mark's next step no reader saw a
+#     mark; a reused hyperedge row; a deleted node's name). Repaired at the mark (ng-tract-rs evoked.rs).
 # [2026-12-22 22:14] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308) -- the cause mark's look-back from the environment; its follow counters in the status
 #   What: (1) cc_cause_params reads CC_NG_HOMEO_CAUSE_LOOKBACK (default 3, as before) and cc_cause_mark builds the
 #     mark with it and rebuilds the mark when it changes; (2) cc_cause_stats reports the mark's rows_followed()
@@ -5260,13 +5267,15 @@ def cc_cause_stats(graph) -> dict:
         _tg = getattr(_mk, "through_groups_on", None)
         out["mark_installed"] = _mk is not None
         out["mark_through_groups"] = (bool(_tg()) if _tg is not None else None) if _mk is not None else False
-        # [2026-12-22 22:14] the mark follows its nodes when the store repacks its rows (ng-tract-rs evoked.rs): how
-        # often, how many marks went along, and what could not (its node was gone). Older wheel: left out.
-        _rf = getattr(_mk, "rows_followed", None)
-        if _rf is not None:
-            _f = _rf()
-            (out["mark_row_repacks_followed"], out["mark_marks_carried"], out["mark_marks_node_gone"],
-             out["mark_group_notes_node_gone"], out["mark_marks_lost_their_input"]) = (int(x) for x in _f)
+        # [2026-12-22 23:10] the mark is kept by the node itself (ng-tract-rs evoked.rs): a repack of the store's
+        # rows moves nothing, so there is nothing to follow and nothing to count there. What IS forgotten is what
+        # belonged to a node removed from the store: its mark, its last read firing, a group note waiting for it,
+        # and its name in the short firing record. Older wheel: left out.
+        _ng = getattr(_mk, "nodes_gone", None)
+        if _ng is not None:
+            (out["mark_marks_node_gone"], out["mark_last_firings_node_gone"], out["mark_group_notes_node_gone"],
+             out["mark_ring_names_node_gone"]) = (int(x) for x in _ng())
+            out["mark_nodes_held"] = int(_mk.held())
         if hasattr(hes, "cause_mark_on"):
             out["mark_on_group_store"] = bool(hes.cause_mark_on())
         if hasattr(hes, "cause_read_lost"):

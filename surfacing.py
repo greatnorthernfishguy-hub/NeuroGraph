@@ -17,6 +17,13 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 23:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FIFTH outside review of the arrival outcome, REJECT, finding 5)
+# What: tuning_stats reads the arrival status FIRST and takes "on" and the queue's step count from that one read
+#       (NodeStore.sf_arrival_status now carries "on" and "queue_steps"); _say_voids takes the step count from the
+#       same read as `open`. Two new counts shown: parts_from_another_reader, parts_thrown_away_waiting.
+# Why:  the status could say on=True beside the void its own switch-off had just counted, and _say_voids compared
+#       an `open` and a step count of two moments.
+# How:  a wheel without the two names falls back to sf_stats, as before.
 # [2026-12-22 21:40] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FOURTH outside review of the arrival outcome, REJECT; law review 20626) -- the outcome's counters are read in ONE call, by name
 # What: _outcome_stats and _say_voids read NodeStore.sf_arrival_status (named counts from one moment) through
 #       _arrival_status. The reads of sf_outcome / sf_arrivals / sf_arrival_ends / sf_arrival_edges /
@@ -503,7 +510,9 @@ class SurfacingMonitor:
         c = st[0]
         # [20:45, law review 20618] arrivals are open and the queue's own step has not run since the last sync:
         # nothing can settle or go void while it does not, so no void would ever be said. Said here, each time.
-        steps = int(nodes.sf_stats()[2])
+        # [2026-12-22 23:10, fifth outside review 5] the queue's step count comes from the SAME read as `open` (it
+        # was a second read, of another moment)
+        steps = int(c["queue_steps"]) if "queue_steps" in c else int(nodes.sf_stats()[2])
         was = self.__dict__.get("_voids_steps")
         if c["open"] and was == steps:
             logger.warning("Self-tuning surfacing queue: %d arrival(s) are open and the queue's own step has not "
@@ -620,7 +629,14 @@ class SurfacingMonitor:
         nodes = self._selftune_store()
         if nodes is None:
             return None
+        # [2026-12-22 23:10, fifth outside review 5] the arrival status is read FIRST and says itself whether the
+        # queue is on: "on" and the arrival counts are of one moment (before: on=True could stand beside the void
+        # its own switch-off had just counted)
+        st = self._arrival_status(nodes, rate=True)
         on, ratio, steps, surfaced, engaged, expired, active = nodes.sf_stats()
+        if st is not None and "on" in st[0]:
+            on = bool(st[0]["on"])
+            steps = int(st[0].get("queue_steps", steps))
         if not on:
             return None
         watching, scored, unused, dropped, eng_sum = nodes.sf_engagement()
@@ -629,11 +645,11 @@ class SurfacingMonitor:
                 "watching": int(watching), "total_scored": int(scored), "total_unused": int(unused),
                 "watch_dropped": int(dropped),
                 "mean_engagement": (float(eng_sum) / int(scored)) if scored else None,
-                "outcome": self._outcome_stats(nodes),
+                "outcome": self._outcome_stats(nodes, st),
                 "cue_not_passed": int(self.__dict__.get("_cue_not_passed", 0))}
 
     @staticmethod
-    def _outcome_stats(nodes) -> Optional[Dict[str, Any]]:
+    def _outcome_stats(nodes, st=None) -> Optional[Dict[str, Any]]:
         """[2026-12-21] What the watches' outcomes were made of, and how the arrivals ended.
         [2026-12-22 21:40] Every number is from ONE call (NodeStore.sf_arrival_status), so no two of them are from
         different moments. On a wheel without that function: {"wheel_too_old": why}.
@@ -642,7 +658,8 @@ class SurfacingMonitor:
         is over). An arrival is counted on the nodes and given to the watches ONCE, when its response has been read
         whole by one reader; void = it could not be: on no node's count, in no watch's outcome. A void share that
         stays high starves the tuner without any error: read void / said in every run."""
-        st = SurfacingMonitor._arrival_status(nodes, rate=True)
+        if st is None:
+            st = SurfacingMonitor._arrival_status(nodes, rate=True)
         if st is None:
             return {"wheel_too_old": "this ng_tract wheel has no sf_arrival_status: the arrival outcome's "
                                      "counters cannot be read"}
@@ -662,6 +679,8 @@ class SurfacingMonitor:
                 "parts_counted": c["parts_counted"], "parts_own_cue": c["parts_cue"],
                 "parts_for_a_gone_node": c["parts_stale"], "parts_for_no_open_arrival": c["parts_no_arrival"],
                 "parts_after_the_response": c["parts_after_response"],
+                "parts_from_another_reader": c.get("parts_other_reader", 0),
+                "parts_thrown_away_waiting": c.get("parts_dropped", 0),
                 "parts_let_go_with_void": c["void_parts"], "watches_that_met_a_void": c["void_watches"],
                 "watches_never_bound": c["unbound"], "cues_told": c["cues_told"],
                 "cue_given_after_settlement": c["cue_after_response"],

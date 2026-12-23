@@ -1022,10 +1022,10 @@ def test_a_stall_costs_the_watches_open_through_it_nothing_of_an_arrivals_outcom
     assert out["reports_thrown_away"] >= 1 and out["counted_later"] == 1     # n05's part in the arrival said in the stall
 
 
-# ---- [2026-12-22 22:26] the cause mark follows its nodes when the store repacks its rows ----
+# ---- [2026-12-22 22:26] the cause mark keeps its marks when the store repacks its rows ----
+# [23:10] no skip marker: on a wheel whose mark drops its marks at a repack this test FAILS, which is what it is for
+# (the fifth outside review found it skipped on the wheel it was meant to judge).
 
-@pytest.mark.skipif(not hasattr(NF.ng_tract.EvokedMark, "rows_followed"),
-                    reason="this wheel's cause mark drops its marks when the node rows are repacked")
 def test_a_repack_of_the_node_rows_inside_a_response_keeps_the_marks_and_the_score():
     """Josh 2026-12-22: "Why would we think that designing a fix that throws out the marks is the way to go?" An
     experience reaches a shown node; before the node fires, another node is removed and the store repacks its rows.
@@ -1040,14 +1040,17 @@ def test_a_repack_of_the_node_rows_inside_a_response_keeps_the_marks_and_the_sco
     _bring(g, mark, "n05", 9)
     g.remove_node("n00")
     g.nodes.compact_now()                               # n05 is in another row now
+    # [23:10, fifth outside review 3] BEFORE the mark is stepped again: whoever reads the mark now (the queue's
+    # scan, the regulator) finds n05's mark at once. The 22:26 form carried marks over only at the mark's next step.
+    assert mark.depths(g.nodes, ["n05"], int(g.timestep)) == [0]
     assert "n05" in g.step().fired_node_ids
     _steps(g, 110)
     (score,) = mon.engagement_scores()
     assert score["fires"] == 1 and 0.8 < score["excess"] < 1.0
     out = mon.tuning_stats()["outcome"]
     assert (out["arrivals"]["said"], out["arrivals"]["settled"], out["arrivals"]["void"]) == (1, 1, 0)
-    f = mark.rows_followed()
-    assert f[0] >= 1 and f[1] >= 1 and f[2] == 0
+    assert not hasattr(mark, "rows_followed")           # nothing is followed: a mark is kept by its node
+    assert mark.nodes_gone()[3] == 0                    # and no firing was read under a removed node's name
 
 
 # ---- [2026-12-22] third outside review ----
@@ -1563,6 +1566,34 @@ def test_a_response_read_by_two_cause_marks_is_void_and_said_by_its_cause(caplog
         mon.sync_tuning()
     said = [r.getMessage() for r in caplog.records if "VOID" in r.getMessage()]
     assert len(said) == 1 and "the reader changed inside the response" in said[0]
+
+
+@needs_settle
+def test_a_full_restore_with_a_response_going_on_counts_it_void_and_the_status_still_adds_up(tmp_path):
+    """[2026-12-22 23:12, fifth outside review, finding 5 and its test gap: through the ENGINE and a full graph
+    restore, not the native status after a bulk load.] A response is going on when the graph is restored from a
+    checkpoint. The restore empties the node store in place; before, the open arrival vanished there with nothing
+    counted and "said" restarted from zero. It is void by load, the counts carry on, and "on" comes from the same
+    read as the counts."""
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    g.step()
+    path = str(tmp_path / "c.msgpack")
+    g.checkpoint(path)
+    assert _arrive(g, 99)
+    _steps(g, 3)
+    g.restore(path)
+    assert mon.tuning_stats() is None                   # the restore put the queue back to off
+    c = dict(g.nodes.sf_arrival_status(False)[0])
+    assert (c["on"], c["said"], c["void_load"], c["settled"], c["open"]) == (0, 1, 1, 0, 0)
+    g.config[KEY] = True
+    assert mon.sync_tuning() is True
+    out = mon.tuning_stats()
+    a = out["outcome"]["arrivals"]
+    assert out["on"] is True and (a["said"], a["void_checkpoint_loaded"], a["open"]) == (1, 1, 0)
+    assert a["said"] == a["settled"] + a["void"] + a["open"]
+    assert (a["parts_from_another_reader"], a["parts_thrown_away_waiting"]) == (0, 0)
 
 
 def test_a_wheel_without_the_named_status_read_is_said_and_never_raises(caplog):
