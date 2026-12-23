@@ -17,6 +17,11 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 15:45] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; law review #20575) -- three more arrival counters
+# What: outcome["arrivals"] adds parts_for_a_gone_node, parts_refused_own_cue, cue_arrivals_taken_off_a_count when
+#       the wheel reports them (NodeStore.sf_arrivals has eleven numbers).
+# Why:  law review #20575 C: a part that is not counted must show in a counter.
+# How:  read by position, the first eight as before.
 # [2026-12-22 15:05] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308) -- status follows the arrival outcome
 # What: tuning_stats()["outcome"]: "no_such_arrival" (was "cause_laid_before"), "arrivals" (NodeStore.sf_arrivals),
 #       "watches_met_no_arrival", "firings_again_in_one_arrival"; engagement_scores(): "usual_rate_per_arrival"
@@ -537,11 +542,15 @@ class SurfacingMonitor:
                ("no_such_arrival" if arr is not None else "cause_laid_before"): int(old),
                "watches_closed_unread": int(unread), "mark_read_to": (None if ts != ts else float(ts))}
         if arr is not None:
-            said, again, refused, dropped, parts, open_, life, mind = arr()
+            a = arr()
+            said, again, refused, dropped, parts, open_, life, mind = a[:8]
             out["arrivals"] = {"said": int(said), "said_again": int(again), "refused": int(refused),
                                "dropped_at_cap": int(dropped), "parts_counted": int(parts), "open": int(open_),
                                "response_life_steps": (None if life != life or life == float("inf") else float(life)),
                                "mind_rate": float(mind)}
+            if len(a) > 10:
+                out["arrivals"].update({"parts_for_a_gone_node": int(a[8]), "parts_refused_own_cue": int(a[9]),
+                                        "cue_arrivals_taken_off_a_count": int(a[10])})
         # [2026-12-22 outside review] where the watches' record had holes (a wheel without it: the keys are absent)
         holes = getattr(nodes, "sf_outcome_holes", None)
         if holes is not None:

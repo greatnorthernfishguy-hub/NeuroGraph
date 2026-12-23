@@ -3,6 +3,16 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-22 15:45] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; law review #20575) -- only a FIRST CONTACT is an arrival
+# What: cc_surfacing_present says the arrival ONLY when first_contact=True; a kept deposit publishes the present
+#       cause and nothing else, as it did before 12-22. lock_wait_s: a bounded wait for the step lock (the caller's
+#       own bound; a busy lock is counted, the arrival is then not said). The counters are split: arrivals_taken,
+#       _said_again, _queue_off, _lock_busy, _failed, _no_function.
+# Why:  law review #20575 finding 1: every kept deposit reached this function, the mind's OWN reply among them. A
+#       reply is written after the model was given what was shown, so a shown node it echoes would have "taken
+#       part": influence counted as use, which the design withdrew (s11). Finding D: the prompt's request thread
+#       waited on the step lock without a bound. Finding C2: "queue off" and "said again" shared one counter.
+# How:  one condition; the lock's acquire takes the caller's timeout.
 # [2026-12-22 15:05] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308) -- the door says when an experience arrived
 # What: cc_surfacing_present(graph, turn_id, first_contact=False) also tells the self-tuning queue the arrival, with
 #       the step (NodeStore.sf_arrival, under graph._step_lock; _cc_say_arrival). first_contact=True (a prompt's
@@ -5191,8 +5201,7 @@ def cc_cause_stats(graph) -> dict:
     a read that fails is reported under its own key, never hidden. Never raises."""
     out: dict = {"present_cause_failed": _CC_PRESENT_FAILED[0],
                  # [2026-12-22] what the door told the self-tuning queue of arrivals (cc_surfacing_present)
-                 "arrivals_taken": _CC_ARRIVALS[0], "arrivals_not_taken": _CC_ARRIVALS[1],
-                 "arrivals_failed": _CC_ARRIVALS[2], "arrivals_no_function": _CC_ARRIVALS[3]}
+                 **{"arrivals_" + k: _CC_ARRIVALS[k] for k in _CC_ARRIVAL_SLOTS}}
     try:
         hes = getattr(graph, "hyperedges", None)
         if hasattr(hes, "cause_counts"):
@@ -5222,25 +5231,27 @@ def cc_cause_stats(graph) -> dict:
     return out
 
 
-def cc_surfacing_present(graph, turn_id, first_contact: bool = False) -> int:
+def cc_surfacing_present(graph, turn_id, first_contact: bool = False, lock_wait_s=None) -> int:
     """[2026-12-08] The host deposited this turn: it is the PRESENT cause for the surfacing queue (SurfacingMonitor
     reads graph.__dict__['_surfacing_cause'] when graph.config['surfacing_by_cause'] is on, and puts what this turn
     brought to mind first; docs superpowers/specs/2026-12-08-queue-reads-by-cause-design.md). The number is the one
     the turn's recognition, hand-off and replay seed the mark with (_cc_source_id). None / empty clears it. Costs
     nothing when the switch is off. Never raises. Returns the number (0 = cleared).
-    [2026-12-22] The same publication tells the self-tuning queue that an experience ARRIVED from outside, with the
-    step it arrived at (NodeStore.sf_arrival): what a shown node is scored by is whether it takes part in the
-    arrivals that follow its showing. `first_contact`: the experience has just reached the mind and is not
-    deposited yet (a prompt's nudge): the arrival is said, and the queue's present cause is left as it is (it names
-    KEPT turns). Said again at the kept deposit it is the same arrival (the queue takes it once)."""
+    [2026-12-22] `first_contact`: an experience from OUTSIDE has just reached the mind and is not deposited yet (a
+    prompt's nudge). The self-tuning queue is told it ARRIVED, with the step (NodeStore.sf_arrival): what a shown
+    node is scored by is whether it takes part in the arrivals that follow its showing. The queue's present cause
+    is left as it is (it names KEPT turns). A kept deposit (first_contact False) says NO arrival: deposits include
+    the mind's own replies, which are not experiences from outside. `lock_wait_s`: how long to wait for the step
+    lock (None = until it is free); a busy lock is counted and the arrival is not said."""
     try:
         if not turn_id:
             graph.__dict__.pop("_surfacing_cause", None)
             return 0
         k = _cc_source_id(str(turn_id))
-        if not first_contact:
+        if first_contact:
+            _cc_say_arrival(graph, k, lock_wait_s)
+        else:
             graph.__dict__["_surfacing_cause"] = k
-        _cc_say_arrival(graph, k)
         return k
     except Exception as exc:  # noqa: BLE001 -- naming the cause must never break a deposit
         # [2026-12-19 review] counted and said (first and every 100th): the queue then reads the PREVIOUS turn's cause
@@ -5252,34 +5263,45 @@ def cc_surfacing_present(graph, turn_id, first_contact: bool = False) -> int:
         return 0
 
 
-_CC_ARRIVALS = [0, 0, 0, 0]   # [2026-12-22] arrivals taken as new / not taken (said again, or the queue is off) / failed / no such function
+# [2026-12-22] what became of each arrival the door said: taken as new / said again inside its own response /
+# the queue is off / the step lock was busy / the call failed / this wheel has no such function
+_CC_ARRIVAL_SLOTS = ("taken", "said_again", "queue_off", "lock_busy", "failed", "no_function")
+_CC_ARRIVALS = {k: 0 for k in _CC_ARRIVAL_SLOTS}
 
 
-def _cc_say_arrival(graph, k) -> None:
+def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
     """[2026-12-22] Tell the self-tuning queue an experience arrived under cause number `k` at this step. Under the
-    graph's step lock (the queue's state is the node store's; a step in another thread holds it). A wheel without
-    the function, and a failure, are counted (cc_cause_stats) and said, first and every 100th. Never raises."""
-    slot = 2
+    graph's step lock (the queue's state is the node store's; a step in another thread holds it), waited for at
+    most `lock_wait_s` seconds when given. Every way it can come to nothing has its own counter (cc_cause_stats);
+    a busy lock, a failure and a wheel without the function are also said, first and every 100th. Never raises."""
+    slot = "failed"
     try:
-        fn = getattr(getattr(graph, "nodes", None), "sf_arrival", None)
+        nodes = getattr(graph, "nodes", None)
+        fn = getattr(nodes, "sf_arrival", None)
         if fn is None:
-            slot = 3
+            slot = "no_function"
+        elif not nodes.sf_stats()[0]:
+            slot = "queue_off"
         else:
             lock = getattr(graph, "_step_lock", None)
-            if lock is not None:
-                with lock:
-                    new = bool(fn(int(k), int(graph.timestep)))
+            if lock is None:
+                slot = "taken" if fn(int(k), int(graph.timestep)) else "said_again"
+            elif not (lock.acquire() if lock_wait_s is None else lock.acquire(timeout=float(lock_wait_s))):
+                slot = "lock_busy"
             else:
-                new = bool(fn(int(k), int(graph.timestep)))
-            slot = 0 if new else 1
-    except Exception as exc:  # noqa: BLE001 -- saying an arrival must never break a nudge or a deposit
+                try:
+                    slot = "taken" if fn(int(k), int(graph.timestep)) else "said_again"
+                finally:
+                    lock.release()
+    except Exception as exc:  # noqa: BLE001 -- saying an arrival must never break a nudge
         logger.debug("cc arrival not said: %r", exc)
     with _CC_COUNT_LOCK:
         _n = _CC_ARRIVALS[slot] = _CC_ARRIVALS[slot] + 1
-    if slot >= 2 and (_n == 1 or _n % 100 == 0):
+    if slot in ("lock_busy", "failed", "no_function") and (_n == 1 or _n % 100 == 0):
         logger.warning("The self-tuning surfacing queue was NOT told an experience arrived (%s): the nodes it is "
                        "watching are not scored by it. %d such so far.",
-                       "this ng_tract wheel has no sf_arrival" if slot == 3 else "the call failed", _n)
+                       {"lock_busy": "the step lock was busy", "failed": "the call failed",
+                        "no_function": "this ng_tract wheel has no sf_arrival"}[slot], _n)
 
 
 def cc_cause_seed(graph, ids, currents=None, source=None) -> int:
