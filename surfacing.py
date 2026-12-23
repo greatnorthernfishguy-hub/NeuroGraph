@@ -17,6 +17,13 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 15:05] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308) -- status follows the arrival outcome
+# What: tuning_stats()["outcome"]: "no_such_arrival" (was "cause_laid_before"), "arrivals" (NodeStore.sf_arrivals),
+#       "watches_met_no_arrival", "firings_again_in_one_arrival"; engagement_scores(): "usual_rate_per_arrival"
+#       (was "rate_when_surfaced"). On a wheel from before the arrival outcome the old names stand.
+# Why:  the wheel's counters changed meaning (ng-tract-rs cc-laptop-tuner-arrival-20261222); a status key must
+#       say what its number is.
+# How:  read-only; keyed on the wheel having sf_arrivals.
 # [2026-12-22 01:30] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; THIRD outside review) -- status: outcome['watches_closed_unlived'] when the wheel has it (read only).
 # [2026-12-22 01:02] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SECOND outside review) -- status: outcome['reports_repeated'] when the wheel has it (read only).
 # [2026-12-22 00:05] DudeMan CC (SQ11, #1308 outside review) -- tuning_stats()['outcome'] also carries where the
@@ -520,9 +527,21 @@ class SurfacingMonitor:
         if fn is None:
             return None
         seen, later, before, cue, unmarked, old, unread, ts = fn()
+        # [2026-12-22] the outcome is read at the arrival boundary: "counted_later" = arrivals a watched node took
+        # part in; the sixth number is a firing whose cause is no arrival that the watch met (the Tonic's thread,
+        # replay, an arrival said before the showing or whose response is over). On a wheel from before that
+        # (no sf_arrivals) it keeps its old name and meaning.
+        arr = getattr(nodes, "sf_arrivals", None)
         out = {"firings_reported": int(seen), "counted_later": int(later), "not_after_showing": int(before),
-               "cues_own_cause": int(cue), "no_cause": int(unmarked), "cause_laid_before": int(old),
+               "cues_own_cause": int(cue), "no_cause": int(unmarked),
+               ("no_such_arrival" if arr is not None else "cause_laid_before"): int(old),
                "watches_closed_unread": int(unread), "mark_read_to": (None if ts != ts else float(ts))}
+        if arr is not None:
+            said, again, refused, dropped, parts, open_, life, mind = arr()
+            out["arrivals"] = {"said": int(said), "said_again": int(again), "refused": int(refused),
+                               "dropped_at_cap": int(dropped), "parts_counted": int(parts), "open": int(open_),
+                               "response_life_steps": (None if life != life or life == float("inf") else float(life)),
+                               "mind_rate": float(mind)}
         # [2026-12-22 outside review] where the watches' record had holes (a wheel without it: the keys are absent)
         holes = getattr(nodes, "sf_outcome_holes", None)
         if holes is not None:
@@ -534,6 +553,9 @@ class SurfacingMonitor:
                 out["reports_repeated"] = int(h[4])
             if len(h) > 5:                              # [2026-12-22 third review] closed before any step after the showing was read
                 out["watches_closed_unlived"] = int(h[5])
+            if len(h) > 7:                              # [2026-12-22] the arrival outcome
+                out["watches_met_no_arrival"] = int(h[6])      # nothing arrived while it was open: nothing to learn
+                out["firings_again_in_one_arrival"] = int(h[7])
         return out
 
     def note_shown(self, node_ids: List[str], learn: bool = True, cue_source: Optional[int] = None) -> int:
@@ -588,8 +610,11 @@ class SurfacingMonitor:
         nodes = self._selftune_store()
         if nodes is None:
             return []
+        # [2026-12-22] on a wheel with the arrival outcome the fifth number is the node's usual rate of taking part
+        # in an arrival (the mean over the arrivals the watch met); before, its firing rate when it was surfaced
+        key = "usual_rate_per_arrival" if hasattr(nodes, "sf_arrivals") else "rate_when_surfaced"
         return [{"node_id": nid, "excess": float(ex), "engagement": float(en), "fires": int(fires),
-                 "rate_when_surfaced": float(rate), "cue": bool(cue), "source": "shown" if src == 1 else "queue"}
+                 key: float(rate), "cue": bool(cue), "source": "shown" if src == 1 else "queue"}
                 for nid, ex, en, fires, rate, cue, src in nodes.sf_scores(bool(drain))]
 
     def _native_surfaced(self, max_items: int) -> Optional[List[Dict[str, Any]]]:

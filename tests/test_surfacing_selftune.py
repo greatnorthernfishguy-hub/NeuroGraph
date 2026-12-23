@@ -122,10 +122,26 @@ _THIRD = _TWO_WATCHES and _third_review()
 needs_third_review = pytest.mark.skipif(not _THIRD, reason="installed ng_tract is older than the third review's fixes")
 
 
+def _arrive(g, cause):
+    """[2026-12-22] The door says an experience arrived under this cause now (a wheel from before the arrival
+    outcome has no such function: nothing is said). True when the queue took it as a new arrival."""
+    fn = getattr(g.nodes, "sf_arrival", None)
+    return bool(fn(cause, g.timestep)) if fn is not None else False
+
+
 def _bring(g, mark, nid, cause):
-    """A cause is laid on the node now and it will fire at the next step."""
+    """An experience arrives under this cause now, reaches the node, and it will fire at the next step."""
+    _arrive(g, cause)
     mark.seed(g.nodes, [nid], g.timestep, cause)
     _warm(g, nid, 1.60)
+
+
+def _usual(g, mark, nid, times=3):
+    """[2026-12-22] Before any showing: `times` experiences arrive and the node takes part in each, so its usual
+    rate of taking part in an arrival is high (its own count on its own columns)."""
+    for i in range(times):
+        _bring(g, mark, nid, 500 + 10 * int(nid[-2:], 36) + i)
+        _steps(g, 3)                                    # it fires, and is past its refractory steps for the next
 
 
 def _trace_sum(scores_from, closes_at, expiry=30.0):
@@ -164,14 +180,14 @@ def test_engagement_is_graded_against_the_nodes_own_rate():
     g = _graph()
     mark = _marked(g)
     mon = _mon(g)
-    g.nodes["n01"].firing_rate_ema = 0.1                # a node that usually fires 3 times in 30 steps
+    _usual(g, mark, "n01")                              # a node that takes part in most arrivals
     _warm(g, "n00", 0.90)
     _warm(g, "n01", 0.90)
     g.step()
     assert sorted(_ids(mon)) == ["n00", "n01"]
     _warm(g, "n01", 0.05)                               # n01 goes quiet
     g.step()                                            # the showing is now behind us
-    _bring(g, mark, "n00", 9)                           # n00 (usual rate 0) is brought up by a LATER cause
+    _bring(g, mark, "n00", 9)                           # an experience arrives; n00 (which rarely takes part) does
     res = g.step()
     assert "n00" in res.fired_node_ids
     st = mon.tuning_stats()
@@ -180,7 +196,8 @@ def test_engagement_is_graded_against_the_nodes_own_rate():
     by = {s["node_id"]: s for s in mon.engagement_scores()}
     assert by["n00"]["fires"] == 1 and 0.8 < by["n00"]["excess"] < 1.0      # one firing, weighted by the trace
     assert by["n00"]["engagement"] == pytest.approx(by["n00"]["excess"] / 2.0)
-    assert by["n01"]["fires"] == 0 and -1.7 < by["n01"]["excess"] < -1.3    # its own rate x the trace's sum, unmet
+    assert by["n01"]["fires"] == 0 and -0.8 < by["n01"]["excess"] < -0.6    # its own usual rate x the trace, unmet
+    assert 0.7 < by["n01"]["usual_rate_per_arrival"] < 0.8 and by["n00"]["usual_rate_per_arrival"] < 0.05
     assert by["n01"]["engagement"] == pytest.approx(by["n01"]["excess"] / 2.0)
     assert by["n00"]["source"] == "queue"
     st = mon.tuning_stats()
@@ -260,7 +277,7 @@ def test_the_cues_own_cause_an_older_cause_and_an_unmarked_firing_count_nothing(
     assert [by[n]["fires"] for n in ("n06", "n07", "n08")] == [1, 1, 1]   # they did fire: it is the cause that is asked
     out = mon.tuning_stats()["outcome"]
     assert (out["firings_reported"], out["counted_later"], out["cues_own_cause"], out["no_cause"],
-            out["cause_laid_before"]) == (4, 1, 1, 1, 1)
+            out["no_such_arrival"]) == (4, 1, 1, 1, 1)
 
 
 def test_the_queue_holds_six_warmest_first():
@@ -293,12 +310,14 @@ def test_a_node_with_nothing_showable_is_passed_over_at_the_read():
 
 
 
-def _one_unused_outcome(g, mon):
-    """A queued node with a usual rate stays quiet through its watch: the ratio moves up by its shortfall."""
-    g.nodes["n00"].firing_rate_ema = 0.1
+def _one_unused_outcome(g, mark, mon):
+    """A queued node that usually takes part stays quiet when an experience arrives: the ratio moves up by its
+    shortfall."""
+    _usual(g, mark, "n00")
     _warm(g, "n00", 0.90)
     g.step()
     _warm(g, "n00", 0.05)
+    _arrive(g, 99)
     _steps(g, 33)
     (score,) = mon.engagement_scores()
     assert score["engagement"] < 0
@@ -307,9 +326,9 @@ def _one_unused_outcome(g, mon):
 
 def test_the_learned_ratio_is_saved_to_config_and_handed_back_to_a_new_queue():
     g = _graph()
-    _marked(g)
+    mark = _marked(g)
     mon = _mon(g)
-    moved = _one_unused_outcome(g, mon)
+    moved = _one_unused_outcome(g, mark, mon)
     ratio = mon.persist_tuning()
     assert ratio > 0.72 and ratio == pytest.approx(moved, abs=1e-12) and g.config["surfacing_threshold_ratio"] == ratio
 
@@ -369,9 +388,9 @@ def test_a_saved_ratio_that_is_not_a_finite_number_is_ignored(bad):
 
 def test_a_restore_while_on_takes_the_restored_ratio_at_the_next_sync(tmp_path):
     g = _graph()
-    _marked(g)
+    mark = _marked(g)
     mon = _mon(g)
-    moved = _one_unused_outcome(g, mon)                 # the ratio has moved
+    moved = _one_unused_outcome(g, mark, mon)                 # the ratio has moved
     learned = mon.persist_tuning()
     assert learned > 0.72 and learned == pytest.approx(moved, abs=1e-12)
     path = str(tmp_path / "c.msgpack")
@@ -525,6 +544,7 @@ def test_a_node_removed_mid_window_is_dropped_without_a_score():
     mon = _mon(g)
     assert mon.note_shown(["n05", "n06"], learn=False) == 2
     g.step()
+    _arrive(g, 99)                                      # an experience arrives; neither takes part
     g.remove_node("n05")
     _steps(g, 33)
     assert [s["node_id"] for s in mon.engagement_scores()] == ["n06"]
@@ -543,45 +563,50 @@ def test_the_open_cycles_sample_count_is_reported_when_the_wheel_has_it():
     _warm(g, "n00", 0.90)
     g.step()
     assert mon.note_shown(["n00", "n01"], learn=True) >= 1
+    _arrive(g, 99)
     _steps(g, 34)
     assert mon.tuned_weights()["samples_in_cycle"] >= 1 and mon.tuned_weights()["cycles"] == 0
 
 
 # ---- [2026-12-21] the design's own four cases, on a small real mind with real links (design section 5) ----
 
-def test_only_a_later_cause_reaching_a_shown_node_scores_above_zero():
-    """One node shown, then (a) nothing follows, (b) the cue's own cause fires it again, (c) a later deposit's cause
-    reaches it down a link, more often than it usually fires, (d) a busy node every cause reaches, at about its usual rate. Only (c) is above zero;
-    (a) is below; (b) is the same as (a); (d) is near zero. On the code before this change (b) was one firing
-    better than (a): the cue's own refiring was credited."""
+def test_only_a_later_arrival_reaching_a_shown_node_scores_above_zero():
+    """One node shown, then (a) experiences arrive and it takes part in none, (b) the cue's own cause fires it
+    again, (c) later turns' causes reach it down a link, in more arrivals than is usual for it, (d) a node that
+    takes part in a few. Only (c) is clearly above zero; (a) is below; (b) is the same as (a): the cue's own
+    refiring is credited nothing."""
     g = _graph(n=4)
-    mark = _marked(g, old_wheel_skips=False)            # on the unfixed wheel this test runs, and fails
+    mark = _marked(g, old_wheel_skips=False)
     for nid in ("a", "b", "c", "d", "later"):
         g.create_node(nid)
-    for nid in ("a", "b", "c", "d"):
-        g.nodes[nid].firing_rate_ema = 0.1              # each has the same usual rate: 3 firings in 30 steps
     g.create_synapse("later", "c", weight=2.0, delay=1) # what a later turn deposits is tied to c
     mon = _mon(g)
-    g.step()
+    for i, nid in enumerate(("a", "b", "c", "d")):      # each has the same usual rate: it took part in 3 of 12 arrivals
+        for j in range(3):
+            _bring(g, mark, nid, 600 + 10 * i + j)
+            _steps(g, 3)
+    _steps(g, 70)                                       # those responses are over
     assert mon.note_shown(["a", "b", "c", "d"], learn=False, cue_source=7) == 4
     g.step()
     for k in range(33):
         if k == 0:
             _bring(g, mark, "b", 7)                     # (b) the cue's own cause again
         if k in (0, 4, 8, 12):
-            _bring(g, mark, "later", 9 + k)             # (c) later turns' causes, laid on THEIR node; c is reached
+            _bring(g, mark, "later", 9 + k)             # (c) later turns arrive on THEIR node; c is reached
         if k in (4, 14, 24):
-            _bring(g, mark, "d", 20 + k)                # (d) three later causes over the watch: its usual rate
+            _bring(g, mark, "d", 30 + k)                # (d) three more arrivals; d takes part in those
         g.step()
     by = {s["node_id"]: s for s in mon.engagement_scores()}
     assert set(by) == {"a", "b", "c", "d"}
-    assert by["c"]["fires"] == 4 and by["c"]["excess"] > 0.5   # more than its usual rate, each by a later cause
-    assert by["a"]["fires"] == 0 and by["a"]["excess"] < -1.0
-    assert by["b"]["fires"] >= 1 and by["b"]["excess"] == pytest.approx(by["a"]["excess"])   # fired, counted as nothing
-    assert by["d"]["fires"] == 3 and abs(by["d"]["excess"]) < 0.3
-    assert max(by, key=lambda n: by[n]["excess"]) == "c"
-    assert mon.tuning_stats()["outcome"]["cues_own_cause"] >= 1
-
+    assert all(0.15 < by[n]["usual_rate_per_arrival"] < 0.35 for n in by)
+    assert by["c"]["fires"] == 4 and by["c"]["excess"] > 1.0   # in four arrivals, where one in four is usual
+    assert by["a"]["fires"] == 0 and by["a"]["excess"] < -0.8
+    # (b) fired and is credited nothing. It is a little UNDER (a): the part it took in its cue's arrival is on its
+    # own count like any other, so a little more is usual for it at the arrivals after (declared, design s12)
+    assert by["b"]["fires"] >= 1 and by["a"]["excess"] - 0.3 < by["b"]["excess"] <= by["a"]["excess"]
+    assert by["d"]["fires"] == 3 and by["a"]["excess"] < by["d"]["excess"] < by["c"]["excess"]
+    out = mon.tuning_stats()["outcome"]
+    assert out["cues_own_cause"] >= 1 and out["arrivals"]["said"] == 12 + 8
 
 
 # ---- [2026-12-22] outside review of the new outcome (Codex): each finding as it shows on a real mind ----
@@ -599,6 +624,7 @@ def test_a_cue_cannot_earn_credit_through_a_node_another_cause_marked():
     g.step()
     assert mon.note_shown(["y"], learn=False, cue_source=7) == 1
     g.step()
+    _arrive(g, 99)                                      # another experience arrives; y takes no part
     mark.seed(g.nodes, ["x"], g.timestep, 9)            # a later cause marks x (x stays quiet; y is not reached)
     _steps(g, 6)                                        # longer than the mark looks back
     _bring(g, mark, "p", 7)                             # the cue's own cause: p, then x, then y
@@ -626,13 +652,15 @@ def test_what_a_cause_brought_a_queued_node_is_taken_back_when_that_cause_become
     g.step()
     assert mon.tuning_stats()["outcome"]["counted_later"] == 1
     assert mon.note_shown(["n00"], cue_source=7) == 1   # ... and the host then shows it for that same prompt
+    _arrive(g, 99)                                      # another experience arrives; n00 takes no part in it
     _steps(g, 33)
     scores = mon.engagement_scores()
     assert len(scores) == (2 if _TWO_WATCHES else 1)    # the queue's watch, and the host's own
     by = {sc["source"]: sc for sc in scores}
-    assert by["queue"]["excess"] == 0.0 and mon.tuning_stats()["threshold_ratio"] == 0.72
-    if _TWO_WATCHES:                                    # the host's watch began after the firing: nothing followed,
-        assert by["shown"]["excess"] <= 0.0             # against the rate the node had by then
+    # the part it took in its cue's arrival is not "what followed": what is left is the arrival it took no part in
+    assert by["queue"]["excess"] < 0.0 and mon.tuning_stats()["threshold_ratio"] > 0.72
+    if _TWO_WATCHES:
+        assert by["shown"]["excess"] < 0.0              # the same arrival, met at its own (fuller) trace
         assert mon.tuning_stats()["outcome"]["counted_later"] == 1
     assert mon.tuning_stats()["outcome"]["gains_taken_back_as_cue"] == 1
 
@@ -666,6 +694,7 @@ def test_a_lived_clock_that_does_not_tick_cannot_hold_a_watch_open():
     g.nodes.set_lived_time(True)                        # on, and its sensor never runs on this mind: it never ticks
     g.step()
     assert mon.note_shown(["n05"], learn=False) == 1
+    _arrive(g, 99)
     _steps(g, 40)
     assert mon.tuning_stats()["watching"] == 0 and len(mon.engagement_scores()) == 1
 
@@ -719,17 +748,18 @@ def test_what_fired_just_before_the_hosts_showing_teaches_the_weights_nothing():
     _bring(g, mark, "n00", 9)
     assert "n00" in g.step().fired_node_ids             # fired; the report on it waits for the queue's next step
     assert mon.note_shown(["n00"], learn=True, cue_source=7) == 1
+    _arrive(g, 98)                                      # another experience arrives after the host's showing; no part taken
     _steps(g, 34)
     by = {sc["source"]: sc for sc in mon.engagement_scores()}
     assert set(by) == {"queue", "shown"}
-    assert by["queue"]["excess"] > 0.5                  # the queue showed it first, and a later cause brought it up
-    assert by["shown"]["excess"] <= 0.0                 # nothing followed the host's showing (against its rate by then)
+    assert by["queue"]["excess"] > 0.3                  # the queue showed it first, and it took part in what then arrived
+    assert by["shown"]["excess"] <= 0.0                 # it took no part in what followed the host's showing
     out = mon.tuning_stats()["outcome"]
     assert out["counted_later"] == 1 and out["watches_closed_unread"] == 0
 
 
 @needs_second_review
-def test_a_cause_laid_before_the_hosts_showing_of_a_queued_node_teaches_the_weights_nothing():
+def test_an_arrival_before_the_hosts_showing_of_a_queued_node_teaches_the_weights_nothing():
     """Finding 1, second form: the cause is laid, the host shows the queued node, and only then the node fires."""
     g = _graph()
     mark = _marked(g)
@@ -746,9 +776,11 @@ def test_a_cause_laid_before_the_hosts_showing_of_a_queued_node_teaches_the_weig
     assert "n00" in g.step().fired_node_ids
     _steps(g, 34)
     by = {sc["source"]: sc for sc in mon.engagement_scores()}
-    assert by["queue"]["excess"] > 0.5 and by["shown"]["excess"] <= 0.0
+    # [2026-12-22] the host's watch met no arrival (9 arrived before its showing): it is not scored at all
+    assert set(by) == {"queue"} and by["queue"]["excess"] > 0.5
     out = mon.tuning_stats()["outcome"]
-    assert out["cause_laid_before"] == 1 and out["counted_later"] == 1
+    assert out["no_such_arrival"] == 1 and out["counted_later"] == 1 and out["watches_met_no_arrival"] == 1
+    assert mon.tuned_weights().get("samples_in_cycle", 0) == 0 and mon.tuned_weights()["cycles"] == 0
 
 
 @needs_second_review
@@ -784,6 +816,7 @@ def test_ordinary_stepping_leaves_no_watch_unscored():
         _warm(g, "n%02d" % k, 0.90)
         g.step()
         shown += mon.note_shown(["n%02d" % (12 + k)], learn=False)
+    _arrive(g, 99)                                      # an experience arrives while all of them are open
     _steps(g, 40)
     st = mon.tuning_stats()
     assert shown == 12 and st["watching"] == 0
@@ -828,6 +861,7 @@ def test_a_marked_node_that_fires_by_itself_long_after_passes_no_cause_to_what_i
     g.step()
     assert mon.note_shown(["y"], learn=False) == 1
     g.step()
+    _arrive(g, 99)
     mark.seed(g.nodes, ["relay"], g.timestep, 9)        # a later cause marks relay; relay stays quiet
     _steps(g, 6)
     _warm(g, "relay", 1.60)                             # it fires by itself (background), then y
@@ -859,6 +893,7 @@ def test_a_stall_breaks_only_the_watches_its_lost_reports_covered():
     g.step()
     g._event_handlers["pre_fire"].clear()
     assert mon.note_shown(["n06"], learn=False) == 1    # opened after the last report of the stall
+    _arrive(g, 99)
     _steps(g, 40)
     assert [sc["node_id"] for sc in mon.engagement_scores()] == ["n06"]
     out = mon.tuning_stats()["outcome"]
@@ -908,6 +943,7 @@ def test_a_cues_own_cause_earns_nothing_whichever_watch_of_the_node_was_opened_f
     assert _ids(mon) == ["n05"]
     if not host_first:
         assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    _arrive(g, 99)                                      # another experience; n05 takes no part
     g.step()
     _bring(g, mark, "n05", 7)
     assert "n05" in g.step().fired_node_ids
@@ -994,6 +1030,7 @@ def test_lived_time_running_a_trace_out_inside_one_step_scores_neither_watch_of_
     g.step()
     assert _ids(mon) == ["n05"]
     assert mon.note_shown(["n05"], learn=False) == 1
+    _arrive(g, 99)
     g.nodes.lived_clock_set(seconds)
     g.step()
     g.nodes.lived_clock_set(seconds + 6)
@@ -1010,6 +1047,7 @@ def test_a_report_older_than_the_one_waiting_breaks_nothing():
     g, mark, mon = _shown_mind()
     other = NF.ng_tract.EvokedMark()
     assert mon.note_shown(["n05"], learn=False) == 1
+    _arrive(g, 99)
     g.synapses.set_cause_mark(other)
     other.step(g.nodes, g.synapses, g.timestep - 1)
     _steps(g, 35)
@@ -1026,6 +1064,7 @@ def test_a_recent_seed_that_a_cues_link_fires_answers_the_cue():
     g.create_synapse("n01", "n05", weight=2.0, delay=1)
     assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
     g.step()
+    _arrive(g, 99)
     mark.seed(g.nodes, ["n05"], g.timestep, 9)
     _warm(g, "n05", 0.01)
     _bring(g, mark, "n01", 7)
@@ -1068,6 +1107,7 @@ def test_cues_do_not_pile_up_along_overlapping_showings_of_one_node():
     g, mark, mon = _shown_mind()
     for i in range(25):
         assert mon.note_shown(["n05"], learn=bool(i % 2), cue_source=(100 + i) if i < 17 else None) == 1
+        _arrive(g, 900 + i)                             # something arrives inside every one of them
         _steps(g, 16)
     _steps(g, 32)
     st = mon.tuning_stats()
@@ -1142,7 +1182,8 @@ def test_drive_the_previous_firing_used_up_does_not_make_a_later_firing_another_
     assert driver == [7]
     _steps(g, 33)
     (score,) = mon.engagement_scores()
-    assert score["excess"] == 0.0
+    # it took part in no arrival but its cue's; cause 9 arrived too, and it rarely takes part: a little under zero
+    assert -0.1 < score["excess"] <= 0.0 and mon.tuning_stats()["outcome"]["counted_later"] == 0
 
 
 @needs_third_review
@@ -1195,3 +1236,68 @@ def test_a_showing_before_the_minds_first_step_is_not_moved_over_a_step_nobody_r
     _steps(g, 35)
     assert mon.engagement_scores() == []
     assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
+
+
+# ---- [2026-12-22] the door says when an experience arrived (cc_ng_organism.cc_surfacing_present) ----
+
+needs_arrival = pytest.mark.skipif(not hasattr(getattr(NF.ng_tract, "NodeStore", None), "sf_arrival"),
+                                   reason="installed ng_tract is older than the arrival outcome")
+
+
+@needs_arrival
+def test_the_door_says_the_arrival_at_first_contact_and_what_the_nudge_brought_up_is_counted():
+    """A prompt reaches the mind: its nudge is the first contact. The door says the arrival THEN (the deposit comes
+    last), so the shown node the nudge itself brings up took part. Said again at the kept deposit it is the same
+    arrival. At first contact the queue's present cause is not moved."""
+    import cc_ng_organism as org
+    g, mark, mon = _shown_mind()
+    assert mon.note_shown(["n05", "n06"], learn=False) == 2
+    g.step()
+    before = dict(org.cc_cause_stats(g))
+    turn = org.cc_turn_id_of_text("a prompt nobody has deposited yet")
+    k = org.cc_surfacing_present(g, turn, first_contact=True)
+    assert k == org.cc_cue_cause("a prompt nobody has deposited yet") and "_surfacing_cause" not in g.__dict__
+    mark.seed(g.nodes, ["n05"], g.timestep, k)          # the nudge, under the turn's cause
+    _warm(g, "n05", 1.60)
+    assert "n05" in g.step().fired_node_ids
+    assert org.cc_surfacing_present(g, turn) == k and g.__dict__["_surfacing_cause"] == k   # the kept deposit
+    _steps(g, 35)
+    by = {s["node_id"]: s for s in mon.engagement_scores()}
+    assert by["n05"]["excess"] > 0.8 and by["n06"]["excess"] == 0.0
+    out = mon.tuning_stats()["outcome"]
+    assert out["counted_later"] == 1 and out["arrivals"]["said"] == 1 and out["arrivals"]["said_again"] == 1
+    after = org.cc_cause_stats(g)
+    assert after["arrivals_taken"] - before["arrivals_taken"] == 1
+    assert after["arrivals_not_taken"] - before["arrivals_not_taken"] == 1
+    assert after["arrivals_failed"] == before["arrivals_failed"]
+
+
+@needs_arrival
+def test_said_only_at_the_deposit_the_firing_the_nudge_brought_up_is_left_out():
+    """The other side (law review #20553 F1): were the door to speak only after the response had started, the
+    nudge's firing would fall before the arrival and the node would be read as taking no part."""
+    import cc_ng_organism as org
+    g, mark, mon = _shown_mind()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    turn = org.cc_turn_id_of_text("another prompt")
+    k = org.cc_cue_cause("another prompt")
+    mark.seed(g.nodes, ["n05"], g.timestep, k)
+    _warm(g, "n05", 1.60)
+    assert "n05" in g.step().fired_node_ids
+    g.step()
+    assert org.cc_surfacing_present(g, turn) == k       # only now
+    _steps(g, 35)
+    (score,) = mon.engagement_scores()
+    assert score["excess"] == 0.0 and mon.tuning_stats()["outcome"]["counted_later"] == 0
+
+
+@needs_arrival
+def test_a_mind_whose_queue_is_off_takes_no_arrival_and_the_door_counts_it():
+    import cc_ng_organism as org
+    g = _graph()
+    before = dict(org.cc_cause_stats(g))
+    assert org.cc_surfacing_present(g, "cc:conv::x") > 0
+    after = org.cc_cause_stats(g)
+    assert after["arrivals_not_taken"] - before["arrivals_not_taken"] == 1
+    assert after["arrivals_taken"] == before["arrivals_taken"]
