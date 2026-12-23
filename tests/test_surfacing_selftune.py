@@ -1,4 +1,11 @@
 # ---- Changelog ----
+# [2026-12-22 19:28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308) -- tests moved to settlement, two added
+# What: helpers and three tests step past a response's end before reading a score or a node's own count (an
+#       arrival is settled once, then); an arrival said before the queue's first step is void, so setups take one
+#       step first; the hole test expects the arrival void by cause. New: an untaken arrival is counted by why
+#       (at the cap, refused, said again); the queue is switched only under the step lock.
+# Why:  second outside review findings 7, 8, 9; design page sections 16, 17.
+# How:  both new tests fail on the parent engine commit 24d5ec7 and pass here (wheel from ng-tract-rs 9dc555d).
 # [2026-12-22 17:34] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308) -- the settle-once form of the arrival outcome
 # What: the cue test reads the arrival's settlement (parts_own_cue, cues_told, settled, void) in place of the
 #       removed take-back counters; the arrival slots include at_cap and refused.
@@ -151,9 +158,12 @@ def _bring(g, mark, nid, cause):
 def _usual(g, mark, nid, times=3):
     """[2026-12-22] Before any showing: `times` experiences arrive and the node takes part in each, so its usual
     rate of taking part in an arrival is high (its own count on its own columns)."""
+    g.step()                                            # an arrival said before the queue's first step is void
     for i in range(times):
         _bring(g, mark, nid, 500 + 10 * int(nid[-2:], 36) + i)
         _steps(g, 3)                                    # it fires, and is past its refractory steps for the next
+    _steps(g, 75)                                       # [2026-12-22] their responses are over: each is settled, and
+                                                        # only a settled arrival is on the node's own count
 
 
 def _trace_sum(scores_from, closes_at, expiry=30.0):
@@ -592,6 +602,7 @@ def test_only_a_later_arrival_reaching_a_shown_node_scores_above_zero():
         g.create_node(nid)
     g.create_synapse("later", "c", weight=2.0, delay=1) # what a later turn deposits is tied to c
     mon = _mon(g)
+    g.step()                                            # (an arrival said before the queue's first step is void)
     for i, nid in enumerate(("a", "b", "c", "d")):      # each has the same usual rate: it took part in 3 of 12 arrivals
         for j in range(3):
             _bring(g, mark, nid, 600 + 10 * i + j)
@@ -820,7 +831,13 @@ def test_one_step_the_mark_did_not_report_on_leaves_the_watch_unscored():
     _steps(g, 110)
     assert mon.engagement_scores() == []
     out = mon.tuning_stats()["outcome"]
-    assert out["watches_closed_unread"] == 1 and out["counted_later"] == 1
+    # [2026-12-22] settle-once: the mark reports one step behind, so the queue step after it is put back brings no
+    # report while the arrival's response is going on. That arrival is void for everyone, by its cause, and the
+    # part n05 took in it is counted nowhere (before: counted, on a watch that was then thrown away).
+    arr = out["arrivals"]
+    assert out["watches_closed_unread"] == 1 and out["counted_later"] == 0
+    assert (arr["said"], arr["settled"], arr["void"], arr["void_no_report_in_a_queue_step"]) == (1, 0, 1, 1)
+    assert arr["watches_that_met_a_void"] == 1 and arr["parts_counted"] == 0
 
 
 @needs_second_review
@@ -1114,7 +1131,7 @@ def test_a_link_answers_for_a_seeds_firing_only_once_what_it_sent_has_arrived(de
     _bring(g, mark, "n05", 9)
     assert "n05" in g.step().fired_node_ids
     assert mark.driven(g.nodes, ["n05"]) == [driver]
-    g.step()
+    _steps(g, 75)                                       # [2026-12-22] a part is counted when its arrival is settled
     out = mon.tuning_stats()["outcome"]
     assert (out["counted_later"], out["cues_own_cause"]) == ((0, 1) if excess_low is None else (1, 0))
 
@@ -1340,3 +1357,67 @@ def test_a_mind_whose_queue_is_off_and_a_busy_step_lock_each_have_their_own_coun
     after = org.cc_cause_stats(g2)
     assert after["arrivals_lock_busy"] - mid["arrivals_lock_busy"] == 1 and after["arrivals_taken"] == mid["arrivals_taken"]
     assert mon.tuning_stats()["outcome"]["arrivals"]["said"] == 0
+
+
+needs_settle = pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_ends", None) is None,
+                                  reason="installed ng_tract is older than the settle-once arrival outcome")
+
+
+@needs_settle
+def test_an_arrival_the_queue_does_not_take_is_counted_by_why_it_was_not_taken():
+    """[2026-12-22, second outside review, finding 8] The queue follows as many arrivals as it holds: the next one
+    is not taken, and that is counted as "at the cap", not as "said again". A cause that is no cause is counted as
+    refused. The same cause inside its own response stays "said again"."""
+    import cc_ng_organism as org
+    g, mark, mon = _shown_mind()
+    b = dict(org.cc_cause_stats(g))
+    for i in range(400):                                # no step is taken: every arrival's response is going on
+        org.cc_surfacing_arrived(g, "cc:conv::cap%d" % i)
+        if org.cc_cause_stats(g)["arrivals_at_cap"] > b["arrivals_at_cap"]:
+            break
+    a = dict(org.cc_cause_stats(g))
+    held = a["arrivals_taken"] - b["arrivals_taken"]
+    arr = mon.tuning_stats()["outcome"]["arrivals"]
+    assert a["arrivals_at_cap"] - b["arrivals_at_cap"] == 1 and held >= 1
+    assert (arr["said"], arr["open"], arr["dropped_at_cap"]) == (held, held, 1)
+    assert a["arrivals_said_again"] == b["arrivals_said_again"] and a["arrivals_refused"] == b["arrivals_refused"]
+    org.cc_surfacing_arrived(g, "cc:conv::cap0")        # the same cause inside its own response
+    c = dict(org.cc_cause_stats(g))
+    assert c["arrivals_said_again"] - a["arrivals_said_again"] == 1 and c["arrivals_at_cap"] == a["arrivals_at_cap"]
+    org._cc_say_arrival(g, 0xFFFFFFFF)                 # no cause
+    d = dict(org.cc_cause_stats(g))
+    assert d["arrivals_refused"] - c["arrivals_refused"] == 1 and d["arrivals_said_again"] == c["arrivals_said_again"]
+    assert mon.tuning_stats()["outcome"]["arrivals"]["refused"] == 1
+
+
+@needs_settle
+def test_the_queue_is_switched_only_under_the_step_lock():
+    """[2026-12-22, second outside review, findings 7 and 9] Saying an arrival reads "is the queue on" and speaks
+    under the step lock. While another thread holds that lock the switch does not happen; it happens when the lock
+    is let go. (Made beside the lock, the switch could fall between that read and the call.)"""
+    import threading
+    g, mark, mon = _shown_mind()
+    assert g.nodes.sf_stats()[0]
+    held, done, switched = threading.Event(), threading.Event(), threading.Event()
+
+    def hold():
+        with g._step_lock:
+            held.set()
+            done.wait(5)
+
+    def switch():
+        g.config["surfacing_selftune"] = False
+        mon.sync_tuning()
+        switched.set()
+
+    th, sw = threading.Thread(target=hold), threading.Thread(target=switch)
+    th.start()
+    held.wait(5)
+    sw.start()
+    try:
+        assert not switched.wait(0.3) and g.nodes.sf_stats()[0]      # still on: the switch is waiting for the lock
+    finally:
+        done.set()
+        th.join()
+        sw.join(5)
+    assert switched.is_set() and not g.nodes.sf_stats()[0]
