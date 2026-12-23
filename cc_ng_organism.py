@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-23 00:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SIXTH outside review) -- cc_cause_stats shows
+#   mark_ring_reads_unchecked (the mark's ring_unchecked()). Why: a firing-record read that cannot be checked
+#   against the node store is given no answer, and that must be visible. How: read when the wheel has it.
 # [2026-12-22 23:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FIFTH outside review of the arrival outcome, REJECT; law review: CONDITIONS A to F)
 #   What: cc_cause_stats reads the mark's nodes_gone() and held() (mark_marks_node_gone, mark_last_firings_node_gone,
 #     mark_group_notes_node_gone, mark_ring_names_node_gone, mark_nodes_held). The five rows_followed() counters of
@@ -5276,6 +5279,11 @@ def cc_cause_stats(graph) -> dict:
             (out["mark_marks_node_gone"], out["mark_last_firings_node_gone"], out["mark_group_notes_node_gone"],
              out["mark_ring_names_node_gone"]) = (int(x) for x in _ng())
             out["mark_nodes_held"] = int(_mk.held())
+        # [2026-12-23 00:10] reads of the mark's firing record by the growth rules that got NO answer because the
+        # reader had no node store to check the name against (should stay 0)
+        _ru = getattr(_mk, "ring_unchecked", None)
+        if _ru is not None:
+            out["mark_ring_reads_unchecked"] = int(_ru())
         if hasattr(hes, "cause_mark_on"):
             out["mark_on_group_store"] = bool(hes.cause_mark_on())
         if hasattr(hes, "cause_read_lost"):

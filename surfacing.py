@@ -17,6 +17,10 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-23 00:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SIXTH outside review) -- two counts shown
+#   What: tuning_stats outcome: queue_items_closed_node_replaced, queue_decisions_by_name (read with .get).
+#   Why: the queue's items now know their node (ng-tract-rs surfacing_tune.rs); what that closes is counted.
+#   How: the native arrival status pairs replaced_items, by_name.
 # [2026-12-22 23:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FIFTH outside review of the arrival outcome, REJECT, finding 5)
 # What: tuning_stats reads the arrival status FIRST and takes "on" and the queue's step count from that one read
 #       (NodeStore.sf_arrival_status now carries "on" and "queue_steps"); _say_voids takes the step count from the
@@ -685,6 +689,10 @@ class SurfacingMonitor:
                 "watches_never_bound": c["unbound"], "cues_told": c["cues_told"],
                 "cue_given_after_settlement": c["cue_after_response"],
                 "watches_closed_node_replaced": c["replaced"],
+                # [2026-12-23 00:10] a queue item or cooldown whose id now names another node; and decisions the
+                # queue took by NAME because it did not know the node (should stay 0 on a running mind)
+                "queue_items_closed_node_replaced": c.get("replaced_items", 0),
+                "queue_decisions_by_name": c.get("by_name", 0),
                 "watches_closed_checkpoint_loaded": c["closed_load"],
                 "node_counts_mended": c["arr_mended"], "mind_rate": mind},
             "watches_closed_broken": c["broken"], "reports_thrown_away": c["notes_dropped"],

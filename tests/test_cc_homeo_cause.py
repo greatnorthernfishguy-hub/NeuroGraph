@@ -914,11 +914,15 @@ def test_the_cause_counters_can_be_read_for_a_status(monkeypatch):
 
         def held(self):
             return 41
+
+        def ring_unchecked(self):
+            return 4
     g2.__dict__["_cc_cause_state"] = ("key", _M2())
     out = org.cc_cause_stats(g2)
     assert (out["mark_marks_node_gone"], out["mark_last_firings_node_gone"], out["mark_group_notes_node_gone"],
             out["mark_ring_names_node_gone"], out["mark_nodes_held"]) == (2, 7, 1, 3, 41)
     assert "mark_row_repacks_followed" not in out and "mark_marks_carried" not in out
+    assert out["mark_ring_reads_unchecked"] == 4                  # [2026-12-23 00:10]
 
 
 def test_the_cause_marks_look_back_comes_from_the_environment(fake_mark, monkeypatch):
