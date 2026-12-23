@@ -1,4 +1,16 @@
 # ---- Changelog ----
+# [2026-12-22 15:08] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308) -- the rerun on the BUILT arrival outcome
+# What: (1) the rig says each outside experience's arrival to the store (NodeStore.sf_arrival, the function the
+#       door calls) when its cause is first laid: the cue, the consequence, the unrelated event. The Tonic is not an
+#       arrival. (2) a sixth watched node TB, held by the Tonic AND tied to the consequence. (3) two more
+#       environments: "bursty" (one period in four carries a burst of four arrivals, the other three none: the
+#       quiet stretch) and "together" (the Tonic and the consequence reach TB in the SAME step: the mark gives one
+#       answer). (4) the wheel's column is now the arrival outcome; the table also shows how many showings were
+#       scored and the usual rate the wheel used.
+# Why:  design docs superpowers/specs/2026-12-21-self-tuner-outcome-design.md s12: the conditions the law review
+#       (#20553) put on the build: uneven, bursty arrivals and a quiet stretch; a node reached by both; the hub.
+# How:  the same script; the arrival is said with the mark's own cause number (the door's function hashes a turn
+#       id to such a number; that step is tested in tests/test_surfacing_selftune.py, not here).
 # [2026-12-22] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- CREATE
 # What: a small built mind that compares candidate OUTCOME signals for the surfacing self-tuner on one record of real
 #       native steps. Five shown nodes with known roles; later experiences with known relations; each outcome
@@ -30,7 +42,7 @@ import neuro_foundation as NF  # noqa: E402
 from ces_config import CESConfig  # noqa: E402
 from surfacing import SurfacingMonitor  # noqa: E402
 
-WATCHED = ("R_old", "R_new", "U", "H", "S")
+WATCHED = ("R_old", "R_new", "U", "H", "S", "TB")
 PERIOD, WINDOW, WARM, TRIALS = 80, 30, 12, 40
 TRACE_SUM = sum(1.0 - k / float(WINDOW) for k in range(1, WINDOW + 1))
 TONIC = 1
@@ -51,9 +63,10 @@ class Rig:
                       "scaling_interval": 10 ** 9, "inactivity_threshold": 10 ** 9, "learning_rate": 0.0,
                       "weight_threshold": 0.0}, native_node_store=True, native_hyperedge_store=True)
         self.g = g
-        for n in ("R_old", "U", "H", "S", "cue", "conseq", "unrel", "tonic"):
+        for n in ("R_old", "U", "H", "S", "TB", "cue", "conseq", "unrel", "tonic"):
             g.create_node(n)
-        self.links = {"cue": ["S", "H"], "conseq": ["R_old", "H"], "unrel": ["U", "H"], "tonic": ["S", "H"]}
+        self.links = {"cue": ["S", "H"], "conseq": ["R_old", "H", "TB"], "unrel": ["U", "H"],
+                      "tonic": ["S", "H", "TB"]}
         for src, tos in self.links.items():
             for to in tos:
                 g.create_synapse(src, to, weight=2.0, delay=1)
@@ -65,6 +78,8 @@ class Rig:
         self.plan = {}                  # step -> [(kind, cause)]
         self.trials = []                # dicts: env, show (step index before which the showing was made), cue, ema, tuner
         self.n_cause = {"cue": 1000, "conseq": 20000, "unrel": 40000}
+        self.said = set()               # causes whose arrival was said
+        self.arrivals_taken = 0
 
     def learn_new(self):
         """R_new is deposited now and tied to the consequence (a newly learned relevant experience)."""
@@ -86,6 +101,11 @@ class Rig:
         i = len(self.fired)
         for kind, cause in self.plan.pop(i, ()):
             node = self.g.nodes[kind]
+            if kind != "tonic" and cause not in self.said:      # an outside experience: the door says it arrived
+                self.said.add(cause)
+                fn = getattr(self.g.nodes, "sf_arrival", None)
+                if fn is not None and fn(cause, self.g.timestep):
+                    self.arrivals_taken += 1
             self.mark.seed(self.g.nodes, [kind], self.g.timestep, cause)
             node.voltage = 1.60 * node.threshold
             self.events.append((i, kind, cause))
@@ -95,7 +115,8 @@ class Rig:
         """One period of PERIOD steps. env None = warm-up (no cue, no showing)."""
         t0 = len(self.fired)
         r = self.rng
-        self.at(t0 + r.randrange(PERIOD), "unrel")
+        if env != "bursty":
+            self.at(t0 + r.randrange(PERIOD), "unrel")
         if env is None:
             self.at(t0 + r.randrange(PERIOD), "conseq")
             self.at(t0 + r.randrange(PERIOD), "tonic")
@@ -108,6 +129,22 @@ class Rig:
                 self.at(t0 + 3 + r.randrange(PERIOD - 3), "cue", cue)
                 self.at(t0 + 3 + r.randrange(PERIOD - 3), "tonic")
             self.at(t0 + 3 + r.randrange(PERIOD - 3), "conseq")
+        elif env == "bursty":
+            self.at(t0 + 6, "cue", cue)
+            self.at(t0 + 12, "cue", cue)
+            self.at(t0 + 8, "tonic")
+            self.at(t0 + 16, "tonic")
+            self.n_burst = getattr(self, "n_burst", 0) + 1
+            if self.n_burst % 4 == 1:                   # one period in four: a burst of four arrivals in six steps
+                self.at(t0 + 9, "unrel")
+                self.at(t0 + 10, "conseq")
+                self.at(t0 + 12, "unrel")
+                self.at(t0 + 14, "conseq")
+        elif env == "together":
+            self.at(t0 + 6, "cue", cue)
+            self.at(t0 + 12, "cue", cue)
+            self.at(t0 + 10, "tonic")                   # the Tonic and the consequence land on TB in the same step
+            self.at(t0 + 10, "conseq")
         else:
             self.at(t0 + 6, "cue", cue)                 # the cue's own delayed processing
             self.at(t0 + 12, "cue", cue)
@@ -143,7 +180,7 @@ def outcomes(rig, env):
     laid = {}                                           # cause -> first step it was laid
     for step, kind, cause in rig.events:
         laid.setdefault(cause, step)
-    res = {n: {k: [] for k in ("d1", "d2", "d3a", "d3b", "d4", "fires", "q_contact", "ind")} for n in WATCHED}
+    res = {n: {k: [] for k in ("d1", "d2", "d3a", "d3b", "d4", "fires", "q_contact", "ind", "usual")} for n in WATCHED}
     for tr in rig.trials:
         if tr["env"] != env:
             continue
@@ -186,6 +223,7 @@ def outcomes(rig, env):
             r["ind"].append(ind)
             r["d1"].append(g_all - WINDOW * tr["ema"][n])
             r["d2"].append(tr["tuner"][n]["excess"] if n in tr["tuner"] else None)
+            r["usual"].append(tr["tuner"][n].get("usual_rate_per_arrival") if n in tr["tuner"] else None)
             r["d3a"].append(g3 - TRACE_SUM * tr["ema"][n])
             r["d3b"].append(g3 - TRACE_SUM * (n_contact / float(s)))
             r["d4"].append(g4 - TRACE_SUM * (n_ind / float(s)))
@@ -226,11 +264,28 @@ def run(seed=11):
         b.period(None)
     for _ in range(TRIALS):
         b.period("shuffled")
+    c = Rig(seed + 2)
+    for _ in range(WARM):
+        c.period(None)
+    c.learn_new()
+    for _ in range(3):
+        c.period(None)
+    for _ in range(TRIALS):
+        c.period("bursty")
+    d = Rig(seed + 3)
+    for _ in range(WARM):
+        d.period(None)
+    d.learn_new()
+    for _ in range(3):
+        d.period(None)
+    for _ in range(TRIALS):
+        d.period("together")
     logging.disable(logging.NOTSET)
-    out = {"cued": outcomes(a, "cued"), "reversed": outcomes(a, "reversed"), "shuffled": outcomes(b, "shuffled")}
-    stats = {"a": a.mon.tuning_stats(), "b": b.mon.tuning_stats()}
+    out = {"cued": outcomes(a, "cued"), "reversed": outcomes(a, "reversed"), "shuffled": outcomes(b, "shuffled"),
+           "bursty": outcomes(c, "bursty"), "together": outcomes(d, "together")}
+    stats = {"a": a.mon.tuning_stats(), "b": b.mon.tuning_stats(), "c": c.mon.tuning_stats(), "d": d.mon.tuning_stats()}
     rates = {}
-    for name, rig in (("a", a), ("b", b)):
+    for name, rig in (("a", a), ("b", b), ("c", c), ("d", d)):
         n_steps = len(rig.fired)
         rates[name] = {n: sum(n in f for f in rig.fired) / float(n_steps) for n in WATCHED}
         rates[name]["steps"] = n_steps
@@ -241,24 +296,31 @@ def run(seed=11):
             sum(len(rig.links[kind]) for st, kind, _ in rig.events if st + 1 < n_steps))
         rates[name]["tuner_scored"] = sum(len(t["tuner"]) for t in rig.trials)
         rates[name]["shown"] = sum(t["added"] for t in rig.trials)
+        rates[name]["arrivals_taken"] = rig.arrivals_taken
+        fn = getattr(rig.g.nodes, "sf_usual", None)
+        if fn is not None:
+            rates[name]["usual_now"] = {n: (None if u is None else [u[0], u[1], round(u[2], 4)])
+                                        for n, u in zip(WATCHED, fn(list(WATCHED)))}
     return out, rates, stats
 
 
-COLS = (("d1", "live rule"), ("d2", "candidate (wheel)"), ("d3a", "later contact, all-firing base"),
+COLS = (("d1", "live rule"), ("d2", "WHEEL (arrival rule)"), ("d3a", "later contact, all-firing base"),
         ("d3b", "later contact, own base"), ("d4", "independent arrival, own base"))
 
 
 def main():
     out, rates, stats = run()
-    for env in ("cued", "reversed", "shuffled"):
+    for env in ("cued", "reversed", "shuffled", "bursty", "together"):
         print("\n== %s: mean over %d showings ==" % (env, TRIALS))
-        print("%-6s %6s %8s %8s | %s" % ("node", "fires", "contact", "indep", " | ".join("%s" % c[1] for c in COLS)))
+        print("%-6s %6s %8s %8s %7s %6s | %s" % ("node", "fires", "contact", "indep", "scored", "usual",
+                                                 " | ".join("%s" % c[1] for c in COLS)))
         for n in WATCHED:
             r = out[env][n]
-            print("%-6s %6.2f %8.2f %8.2f | %s" % (n, mean(r["fires"]), mean(r["q_contact"]), mean(r["ind"]),
-                                                   " | ".join("%+.3f" % mean(r[c[0]]) for c in COLS)))
+            print("%-6s %6.2f %8.2f %8.2f %7d %6.3f | %s" % (
+                n, mean(r["fires"]), mean(r["q_contact"]), mean(r["ind"]), sum(x is not None for x in r["d2"]),
+                mean(r["usual"]), " | ".join("%+.3f" % mean(r[c[0]]) for c in COLS)))
     print("\nrates and checks:", json.dumps(rates, sort_keys=True))
-    for name in ("a", "b"):
+    for name in ("a", "b", "c", "d"):
         st = stats[name] or {}
         print("tuner", name, json.dumps({k: st.get(k) for k in ("total_scored", "watch_dropped", "outcome")}, sort_keys=True, default=str))
     if "--json" in sys.argv:
