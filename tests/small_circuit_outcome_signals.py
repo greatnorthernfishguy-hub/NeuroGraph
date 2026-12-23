@@ -1,5 +1,5 @@
 # ---- Changelog ----
-# [2026-12-22 16:15] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review #20575) -- a late score goes to ITS showing
+# [2026-12-22 16:03] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review #20575) -- a late score goes to ITS showing
 # What: a watch that met an arrival it took no part in is now scored when that response is over (up to 69 steps
 #       after its trace ran out), which is inside the NEXT period. The rig threw such a score away at the next
 #       period's first drain or gave it to the next showing. Scores drained in the first 26 steps of a period now
