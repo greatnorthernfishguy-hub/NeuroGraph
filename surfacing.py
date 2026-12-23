@@ -17,7 +17,20 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
-# [2026-12-22 21:20] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review 20618)
+# [2026-12-22 21:40] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FOURTH outside review of the arrival outcome, REJECT; law review 20626) -- the outcome's counters are read in ONE call, by name
+# What: _outcome_stats and _say_voids read NodeStore.sf_arrival_status (named counts from one moment) through
+#       _arrival_status. The reads of sf_outcome / sf_arrivals / sf_arrival_ends / sf_arrival_edges /
+#       sf_outcome_holes and every branch for an older wheel's tuple shapes are DELETED (the wheel no longer has
+#       them). New keys: arrivals.void_reader_changed, arrivals.parts_after_the_response; "node_counts_mended"
+#       (was ..._at_load: a pair can now also be made whole at a settlement); "response_life_steps" is gone (a
+#       response's length is on each arrival, from the reader that first read into it; the queue holds no one
+#       length). A wheel without the function: tuning_stats()["outcome"] = {"wheel_too_old": ...} and one WARNING
+#       from sync_tuning while the queue is on. Never an exception, never silence.
+# Why:  review finding 4 (status read two getters in two calls: a step between them showed more void than said) and
+#       finding 5 (a nine-number sf_arrival_ends from an older candidate wheel raised ValueError in a status read).
+#       Law review 20626 finding 6: four getters were read, two of them carrying the open count; fold them all.
+# How:  read-only. Note: times written "21:20" in the last round's notes were ahead of the clock (corrected 20:45).
+# [2026-12-22 20:45] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review 20618)
 # What: "watches_closed_unlived" is gone on the wheel that no longer keeps it (a watch that met no arrival read
 #       whole is "watches_met_no_arrival", whatever the reason); arrivals["node_counts_mended_at_load"]; sync_tuning
 #       warns when arrivals are open and the queue's own step has not run since the last sync.
@@ -240,7 +253,7 @@ from __future__ import annotations
 import heapq
 import logging
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ces_config import CESConfig
 
@@ -452,40 +465,58 @@ class SurfacingMonitor:
         self._say_voids(nodes)
         return want
 
-    _VOID_WHY = ("a report of the cause mark left a gap in the response",
-                 "a queue step went by with no report of the cause mark (if this keeps rising the mark or the "
-                 "queue's own step has stopped: a stalled clock, LAW 8)",
-                 "a checkpoint was loaded into the store during the response",
-                 "the queue was switched off during the response",
-                 "a report of the cause mark did not read the response whole (more than one step at once, or a "
-                 "node it could not read)")
+    _VOID_WHY = {
+        "void_gap": "a report of the cause mark left a gap in the response",
+        "void_no_report": "a queue step went by with no report of the cause mark (if this keeps rising the mark or "
+                          "the queue's own step has stopped: a stalled clock, LAW 8)",
+        "void_load": "a checkpoint was loaded into the store during the response",
+        "void_off": "the queue was switched off during the response",
+        "void_partial": "a report of the cause mark did not read the response whole (more than one step at once, "
+                        "or a node it could not read)",
+        "void_reader": "the reader changed inside the response (another cause mark was put in the first one's "
+                       "place, or the mark dropped its marks: another store, a clear)",
+    }
+
+    @staticmethod
+    def _arrival_status(nodes: Any, rate: bool = False) -> Optional[Tuple[Dict[str, int], float, float]]:
+        """[2026-12-22 21:40] The arrival outcome's counters, all from ONE call (NodeStore.sf_arrival_status):
+        (counts by name, the engine step the mark last reported up to or NaN, the whole mind's rate or NaN unless
+        `rate`: that one is a pass over every node row). None on a wheel without the function."""
+        fn = getattr(nodes, "sf_arrival_status", None)
+        if fn is None:
+            return None
+        pairs, ts, mind = fn(bool(rate))
+        return {str(k): int(v) for k, v in pairs}, float(ts), float(mind)
 
     def _say_voids(self, nodes: Any) -> None:
         """[2026-12-22 19:57] A void arrival is on no node's count and in no watch's outcome: said out loud here,
         by cause, the first one and whenever a hundred more have come. Called from sync_tuning (the host's own
         clock, before each save), never from a read."""
-        ends = getattr(nodes, "sf_arrival_ends", None)
-        if ends is None:
+        st = self._arrival_status(nodes)
+        if st is None:
+            if nodes.sf_stats()[0] and not self.__dict__.get("_old_wheel_said"):
+                self.__dict__["_old_wheel_said"] = True
+                logger.warning("Self-tuning surfacing queue: this ng_tract wheel is too old for the arrival "
+                               "outcome's counters (it has no sf_arrival_status). Void arrivals and a stopped "
+                               "queue step are NOT reported until the wheel is replaced.")
             return
-        e = ends()
-        if len(e) != 12:                # an older wheel's shape (its voids are in tuning_stats under their old names)
-            return
-        now, said = [int(x) for x in e[1:6]], int(e[10])
-        # [21:20, law review 20618] arrivals are open and the queue's own step has not run since the last sync:
+        c = st[0]
+        # [20:45, law review 20618] arrivals are open and the queue's own step has not run since the last sync:
         # nothing can settle or go void while it does not, so no void would ever be said. Said here, each time.
         steps = int(nodes.sf_stats()[2])
         was = self.__dict__.get("_voids_steps")
-        if int(e[11]) and was == steps:
+        if c["open"] and was == steps:
             logger.warning("Self-tuning surfacing queue: %d arrival(s) are open and the queue's own step has not "
                            "run since the last sync (still at step %d): the mind's clock may be stopped (LAW 8). "
-                           "Nothing is settled or scored while it is.", int(e[11]), steps)
+                           "Nothing is settled or scored while it is.", c["open"], steps)
         self.__dict__["_voids_steps"] = steps
-        seen = self.__dict__.setdefault("_voids_said", [0] * 5)
-        for k, n in enumerate(now):
-            if n and (seen[k] == 0 or n // 100 > seen[k] // 100):
+        seen = self.__dict__.setdefault("_voids_said", {})
+        for k, why in self._VOID_WHY.items():
+            n, old = c.get(k, 0), seen.get(k, 0)
+            if n and (old == 0 or n // 100 > old // 100):
                 logger.warning("Self-tuning surfacing queue: %d arrival(s) so far were VOID because %s. A void "
-                               "arrival scores nobody; %d arrivals were said in all.", n, self._VOID_WHY[k], said)
-            if n < seen[k] or n:
+                               "arrival scores nobody; %d arrivals were said in all.", n, why, c["said"])
+            if n < old or n:
                 seen[k] = n
 
     def _switch_tuning(self, nodes: Any, want: bool, graph_config: Dict[str, Any]) -> None:
@@ -603,92 +634,43 @@ class SurfacingMonitor:
 
     @staticmethod
     def _outcome_stats(nodes) -> Optional[Dict[str, Any]]:
-        """[2026-12-21] What the watches' outcomes were made of (NodeStore.sf_outcome); None on a wheel without it."""
-        fn = getattr(nodes, "sf_outcome", None)
-        if fn is None:
-            return None
-        o = fn()
-        # [2026-12-22 19:57] seven numbers on the wheel whose coverage is the arrival's alone (no "closed unread")
-        unread = o[6] if len(o) > 7 else None
-        seen, later, before, cue, unmarked, old, ts = tuple(o[:6]) + (o[-1],)
-        # [2026-12-22] the outcome is read at the arrival boundary: "counted_later" = arrivals a watched node took
-        # part in; the sixth number is a firing whose cause is no arrival that the watch met (the Tonic's thread,
-        # replay, an arrival said before the showing or whose response is over). On a wheel from before that
-        # (no sf_arrivals) it keeps its old name and meaning.
-        arr = getattr(nodes, "sf_arrivals", None)
-        out = {"firings_reported": int(seen), "counted_later": int(later), "not_after_showing": int(before),
-               "cues_own_cause": int(cue), "no_cause": int(unmarked),
-               ("no_such_arrival" if arr is not None else "cause_laid_before"): int(old),
-               "mark_read_to": (None if ts != ts else float(ts))}
-        if unread is not None:
-            out["watches_closed_unread"] = int(unread)
-        if arr is not None:
-            a = arr()
-            said, again, refused, dropped, parts, open_, life, mind = a[:8]
-            out["arrivals"] = {"said": int(said), "said_again": int(again), "refused": int(refused),
-                               "dropped_at_cap": int(dropped), "parts_counted": int(parts), "open": int(open_),
-                               "response_life_steps": (None if life != life or life == float("inf") else float(life)),
-                               "mind_rate": float(mind)}
-            # [2026-12-22 17:30] the settle-once wheel (it has sf_arrival_ends): an arrival is counted on the nodes
-            # and given to the watches ONCE, when its response has been read whole; how each one ended is counted.
-            # void = its response could not be read whole: on no node's count, in no watch's outcome. A void rate
-            # that stays high starves the tuner without any error: read void / said in every run.
-            ends = getattr(nodes, "sf_arrival_ends", None)
-            if ends is not None:
-                # [19:57] ONE call for everything that is compared: said and open come with how the others ended
-                (settled, v_gap, v_none, v_load, v_off, v_part, v_parts, v_watches, unbound, stray, said,
-                 open_) = ends()
-                void = int(v_gap) + int(v_none) + int(v_load) + int(v_off) + int(v_part)
-                e = nodes.sf_arrival_edges()
-                out["arrivals"].update({
-                    "said": int(said), "open": int(open_),
-                    "parts_for_a_gone_node": int(a[8]), "parts_own_cue": int(a[9]), "cues_told": int(a[10]),
-                    "settled": int(settled), "void": void,
-                    "void_mark_left_a_gap": int(v_gap), "void_no_report_in_a_queue_step": int(v_none),
-                    "void_checkpoint_loaded": int(v_load), "void_queue_switched_off": int(v_off),
-                    "void_report_not_whole": int(v_part),
-                    "void_share": (void / float(said)) if said else None,
-                    "parts_let_go_with_void": int(v_parts), "watches_that_met_a_void": int(v_watches),
-                    "watches_never_bound": int(unbound), "parts_for_no_open_arrival": int(stray),
-                    "cue_given_after_settlement": int(e[0]), "watches_closed_node_replaced": int(e[1]),
-                    "watches_closed_checkpoint_loaded": int(e[2])})
-                if len(e) > 3:      # [21:20] saved node pairs (took part in more than existed for) made whole at load
-                    out["arrivals"]["node_counts_mended_at_load"] = int(e[3])
-            elif len(a) > 10:
-                out["arrivals"].update({"parts_for_a_gone_node": int(a[8]), "parts_refused_own_cue": int(a[9]),
-                                        "cue_arrivals_taken_off_a_count": int(a[10])})
-                # [outside review 12-22 16:10] the declared edges, counted (a wheel without them: the keys are absent)
-                edges = getattr(nodes, "sf_arrival_edges", None)
-                if edges is not None:
-                    e = edges()
-                    out["arrivals"].update({"cue_given_after_a_score": int(e[0]),
-                                            "cue_given_after_the_response": int(e[1]),
-                                            "watches_closed_node_replaced": int(e[2])})
-        # [2026-12-22 outside review] where the watches' record had holes (a wheel without it: the keys are absent)
-        holes = getattr(nodes, "sf_outcome_holes", None)
-        if holes is not None and getattr(nodes, "sf_arrival_ends", None) is not None:
-            # the settle-once wheel: six numbers (a gain taken back as a cue and a second firing in one arrival no
-            # longer exist as events: both are read once, from the arrival's record, at its settlement)
-            h = holes()
-            broken, dropped, unreported, repeated = h[:4]
-            out.update({"watches_closed_broken": int(broken), "reports_thrown_away": int(dropped),
-                        "firings_not_reported": int(unreported), "reports_repeated": int(repeated),
-                        "watches_met_no_arrival": int(h[-1])})
-            if len(h) > 5:      # [21:20] a wheel from before the watch's own "no step read" went (law review 20618)
-                out["watches_closed_unlived"] = int(h[4])
-        elif holes is not None:
-            h = holes()
-            broken, dropped, unreported, withdrawn = h[:4]
-            out.update({"watches_closed_broken": int(broken), "reports_thrown_away": int(dropped),
-                        "firings_not_reported": int(unreported), "gains_taken_back_as_cue": int(withdrawn)})
-            if len(h) > 4:                              # [2026-12-22 second review] a report on a step already reported on
-                out["reports_repeated"] = int(h[4])
-            if len(h) > 5:                              # [2026-12-22 third review] closed before any step after the showing was read
-                out["watches_closed_unlived"] = int(h[5])
-            if len(h) > 7:                              # [2026-12-22] the arrival outcome
-                out["watches_met_no_arrival"] = int(h[6])      # nothing arrived while it was open: nothing to learn
-                out["firings_again_in_one_arrival"] = int(h[7])
-        return out
+        """[2026-12-21] What the watches' outcomes were made of, and how the arrivals ended.
+        [2026-12-22 21:40] Every number is from ONE call (NodeStore.sf_arrival_status), so no two of them are from
+        different moments. On a wheel without that function: {"wheel_too_old": why}.
+        "counted_later" = arrivals a watched node took part in; "no_such_arrival" = a firing whose cause is no
+        arrival that the watch met (the Tonic's thread, replay, an arrival said before the showing or whose response
+        is over). An arrival is counted on the nodes and given to the watches ONCE, when its response has been read
+        whole by one reader; void = it could not be: on no node's count, in no watch's outcome. A void share that
+        stays high starves the tuner without any error: read void / said in every run."""
+        st = SurfacingMonitor._arrival_status(nodes, rate=True)
+        if st is None:
+            return {"wheel_too_old": "this ng_tract wheel has no sf_arrival_status: the arrival outcome's "
+                                     "counters cannot be read"}
+        c, ts, mind = st
+        void = sum(c[k] for k in SurfacingMonitor._VOID_WHY)
+        return {
+            "firings_reported": c["seen_fires"], "counted_later": c["counted_later"],
+            "not_after_showing": c["out_before"], "cues_own_cause": c["out_cue"], "no_cause": c["out_unmarked"],
+            "no_such_arrival": c["out_no_arrival"], "mark_read_to": (None if ts != ts else ts),
+            "arrivals": {
+                "said": c["said"], "said_again": c["again"], "refused": c["refused"], "dropped_at_cap": c["dropped"],
+                "open": c["open"], "settled": c["settled"], "void": void,
+                "void_share": (void / float(c["said"])) if c["said"] else None,
+                "void_mark_left_a_gap": c["void_gap"], "void_no_report_in_a_queue_step": c["void_no_report"],
+                "void_checkpoint_loaded": c["void_load"], "void_queue_switched_off": c["void_off"],
+                "void_report_not_whole": c["void_partial"], "void_reader_changed": c["void_reader"],
+                "parts_counted": c["parts_counted"], "parts_own_cue": c["parts_cue"],
+                "parts_for_a_gone_node": c["parts_stale"], "parts_for_no_open_arrival": c["parts_no_arrival"],
+                "parts_after_the_response": c["parts_after_response"],
+                "parts_let_go_with_void": c["void_parts"], "watches_that_met_a_void": c["void_watches"],
+                "watches_never_bound": c["unbound"], "cues_told": c["cues_told"],
+                "cue_given_after_settlement": c["cue_after_response"],
+                "watches_closed_node_replaced": c["replaced"],
+                "watches_closed_checkpoint_loaded": c["closed_load"],
+                "node_counts_mended": c["arr_mended"], "mind_rate": mind},
+            "watches_closed_broken": c["broken"], "reports_thrown_away": c["notes_dropped"],
+            "firings_not_reported": c["fires_unreported"], "reports_repeated": c["repeat_reports"],
+            "watches_met_no_arrival": c["no_arrival"]}
 
     def note_shown(self, node_ids: List[str], learn: bool = True, cue_source: Optional[int] = None) -> int:
         """[2026-11-24] The host actually showed these nodes (whichever path surfaced them): have each watched for
@@ -744,7 +726,7 @@ class SurfacingMonitor:
             return []
         # [2026-12-22] on a wheel with the arrival outcome the fifth number is the node's usual rate of taking part
         # in an arrival (the mean over the arrivals the watch met); before, its firing rate when it was surfaced
-        key = "usual_rate_per_arrival" if hasattr(nodes, "sf_arrivals") else "rate_when_surfaced"
+        key = "usual_rate_per_arrival" if hasattr(nodes, "sf_arrival") else "rate_when_surfaced"
         return [{"node_id": nid, "excess": float(ex), "engagement": float(en), "fires": int(fires),
                  key: float(rate), "cue": bool(cue), "source": "shown" if src == 1 else "queue"}
                 for nid, ex, en, fires, rate, cue, src in nodes.sf_scores(bool(drain))]

@@ -1,5 +1,12 @@
 # ---- Changelog ----
-# [2026-12-22 21:25] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review 20618) -- the watch keeps no coverage of its own
+# [2026-12-22 21:45] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; FOURTH outside review; law review 20626) -- the named status read
+# What: markers are keyed on NodeStore.sf_arrival_status (the tuple getters are gone); _why reads the keys plainly.
+#       New: a response read by two cause marks is void and said by its cause; a wheel without the status read gives
+#       {"wheel_too_old"} and one WARNING, never an exception; a refusal the queue cannot explain is counted as
+#       "not_taken_unknown", not as "said again"; status adds up (said = settled + void + open) in one read.
+# Why:  review findings 1, 4, 5; design page section 20.
+# How:  needs the wheel with sf_arrival_status (ng-tract-rs branch cc-laptop-tuner-arrival-20261222, fourth-review commit).
+# [2026-12-22 20:50] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review 20618) -- the watch keeps no coverage of its own
 # What: "watches_closed_unlived" is read only where a wheel still has it (_why adds it to "met no arrival"); the
 #       trace-out-in-one-step test is turned round (a watch that met an arrival read whole is scored; with no
 #       arrival it is counted as having met none); the third-review marker tells the five-number wheel from the
@@ -140,9 +147,8 @@ def _marked(g, old_wheel_skips=True):
 
 # [2026-12-22 second review] this wheel keeps the queue's watch and the host's showing of one node apart
 def _two_watches():
-    g = S.graph_of(NF, "native")
-    fn = getattr(g.nodes, "sf_outcome_holes", None)
-    return fn is not None and len(fn()) >= 5
+    # [2026-12-22 21:40] keyed on a function's presence (the tuple this read the length of is gone)
+    return hasattr(S.graph_of(NF, "native").nodes, "sf_arrival_status")
 
 
 _TWO_WATCHES = hasattr(getattr(NF.ng_tract, "NodeStore", None), "sf_configure") and _two_watches()
@@ -150,11 +156,7 @@ needs_second_review = pytest.mark.skipif(not _TWO_WATCHES, reason="installed ng_
 
 
 def _third_review():
-    g = S.graph_of(NF, "native")
-    fn = getattr(g.nodes, "sf_outcome_holes", None)
-    # [2026-12-22 21:20] five numbers again once the watch's own "no step read" went: told apart from the wheel
-    # before that review by the settle-once function
-    return fn is not None and (len(fn()) >= 6 or hasattr(g.nodes, "sf_arrival_ends"))
+    return hasattr(S.graph_of(NF, "native").nodes, "sf_arrival_status")
 
 
 _THIRD = _TWO_WATCHES and _third_review()
@@ -213,11 +215,11 @@ def test_a_warm_node_enters_the_queue_a_cool_one_and_a_firing_one_do_not():
 def _why(out):
     """[2026-12-22 20:10] Why nothing was scored, as the queue counts it: (arrivals void for want of a report, void
     because a report left a gap, void because a report did not read the response whole, watches that met no
-    arrival they could be scored over). [21:20] "No step read after the showing" is no longer its own count (the
-    watch keeps nothing of its own about what was read): on a wheel that still has it, it is added to the last."""
-    a = out.get("arrivals", {})
-    return (a.get("void_no_report_in_a_queue_step"), a.get("void_mark_left_a_gap"), a.get("void_report_not_whole"),
-            out.get("watches_met_no_arrival", 0) + out.get("watches_closed_unlived", 0))
+    arrival they could be scored over)."""
+    a = out["arrivals"]
+    return (a["void_no_report_in_a_queue_step"], a["void_mark_left_a_gap"], a["void_report_not_whole"],
+            out["watches_met_no_arrival"])
+
 
 
 def _steps(g, n):
@@ -799,7 +801,7 @@ def test_a_mark_taken_away_mid_watch_leaves_the_watch_unscored():
     assert (out["arrivals"]["said"], out["arrivals"]["settled"], out["arrivals"]["watches_that_met_a_void"]) == (1, 0, 1)
 
 
-@pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_refusals", None) is None,
+@pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_status", None) is None,
                     reason="installed ng_tract is older than the third review's arrival counters")
 def test_a_void_arrival_is_said_out_loud_once_by_its_cause_and_not_again_at_every_sync(caplog):
     """[2026-12-22 third outside review, finding 6] A void arrival scores nobody. The host's own clock
@@ -818,10 +820,10 @@ def test_a_void_arrival_is_said_out_loud_once_by_its_cause_and_not_again_at_ever
     assert len(said) == 1 and "no report of the cause mark" in said[0] and "1 arrivals were said" in said[0]
 
 
-@pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_refusals", None) is None,
+@pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_status", None) is None,
                     reason="installed ng_tract is older than the third review's arrival counters")
 def test_arrivals_left_open_while_the_queues_step_does_not_run_are_said_at_the_next_sync(caplog):
-    """[2026-12-22 21:20, law review 20618 finding 8] Nothing settles or goes void while the queue's own step does
+    """[2026-12-22 20:45, law review 20618 finding 8] Nothing settles or goes void while the queue's own step does
     not run, so no void would ever be said. The host's sync says it when the step count has not moved since the
     sync before and arrivals are open; not while the mind steps."""
     g = _graph()
@@ -956,10 +958,12 @@ def test_a_mark_put_in_the_first_ones_place_and_stepped_over_the_same_firing_is_
     g.synapses.set_cause_mark(other)
     other.step(g.nodes, g.synapses, g.timestep)         # the same step, read again by the mark now attached
     _steps(g, 110)
-    (score,) = mon.engagement_scores()
-    assert score["fires"] == 1 and 0.8 < score["excess"] < 1.0
     out = mon.tuning_stats()["outcome"]
     assert out["firings_reported"] == 1 and out["reports_repeated"] == 1
+    # [2026-12-22 22:26] two marks read this one response, so nobody read it whole: it is void, said by its cause,
+    # and scores nobody (fourth outside review; before that the first mark's reading was taken as the whole).
+    assert mon.engagement_scores() == [] and out["arrivals"]["void_reader_changed"] == 1
+    assert (out["arrivals"]["said"], out["arrivals"]["void"]) == (1, 1)
 
 
 @needs_second_review
@@ -1018,6 +1022,34 @@ def test_a_stall_costs_the_watches_open_through_it_nothing_of_an_arrivals_outcom
     assert out["reports_thrown_away"] >= 1 and out["counted_later"] == 1     # n05's part in the arrival said in the stall
 
 
+# ---- [2026-12-22 22:26] the cause mark follows its nodes when the store repacks its rows ----
+
+@pytest.mark.skipif(not hasattr(NF.ng_tract.EvokedMark, "rows_followed"),
+                    reason="this wheel's cause mark drops its marks when the node rows are repacked")
+def test_a_repack_of_the_node_rows_inside_a_response_keeps_the_marks_and_the_score():
+    """Josh 2026-12-22: "Why would we think that designing a fix that throws out the marks is the way to go?" An
+    experience reaches a shown node; before the node fires, another node is removed and the store repacks its rows.
+    The mark goes with the node: the firing is read as part of the response, by the same reader, and the showing is
+    scored. (Before: every mark was dropped at a repack; the response was void, or settled with nothing counted.)"""
+    g = _graph()
+    mark = _marked(g)
+    mon = _mon(g)
+    g.step()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    _bring(g, mark, "n05", 9)
+    g.remove_node("n00")
+    g.nodes.compact_now()                               # n05 is in another row now
+    assert "n05" in g.step().fired_node_ids
+    _steps(g, 110)
+    (score,) = mon.engagement_scores()
+    assert score["fires"] == 1 and 0.8 < score["excess"] < 1.0
+    out = mon.tuning_stats()["outcome"]
+    assert (out["arrivals"]["said"], out["arrivals"]["settled"], out["arrivals"]["void"]) == (1, 1, 0)
+    f = mark.rows_followed()
+    assert f[0] >= 1 and f[1] >= 1 and f[2] == 0
+
+
 # ---- [2026-12-22] third outside review ----
 
 def _shown_mind(n=12):
@@ -1041,10 +1073,10 @@ def test_a_firing_read_again_a_step_later_by_a_mark_put_in_the_first_ones_place_
     assert "n05" in g.step().fired_node_ids
     g.synapses.set_cause_mark(other)
     _steps(g, 110)
-    (score,) = mon.engagement_scores()
-    assert score["fires"] == 1 and 0.8 < score["excess"] < 1.0
     out = mon.tuning_stats()["outcome"]
-    assert out["counted_later"] == 1 and out["reports_repeated"] >= 1 and "watches_closed_unread" not in out
+    assert out["reports_repeated"] >= 1 and "watches_closed_unread" not in out
+    # [2026-12-22 22:26] read by two marks: void, as above
+    assert mon.engagement_scores() == [] and out["arrivals"]["void_reader_changed"] == 1
 
 
 @needs_third_review
@@ -1136,7 +1168,7 @@ def test_nodes_shown_to_learn_from_after_a_showing_without_inputs_still_teach_th
 @pytest.mark.parametrize("seconds, arrives, scored", [(87, True, 2), (90, True, 2), (90, False, 0)])
 def test_lived_time_running_a_trace_out_inside_one_step_leaves_the_watch_the_arrival_it_met(seconds, arrives, scored):
     """The queue's watch and the host's showing of one node, and then 90 lived seconds in one step (a whole trace at
-    3 s a step). [2026-12-22 21:20, law review 20618] An experience that arrived while the trace was still up was
+    3 s a step). [2026-12-22 20:45, law review 20618] An experience that arrived while the trace was still up was
     met, its response is read whole, and both watches are scored over it, as at 87 seconds. With no arrival there
     is nothing to score and both are counted as having met none. (Before: the watch asked for itself whether a
     step after its showing had been read, and threw the arrival's result away.)"""
@@ -1390,7 +1422,8 @@ def test_the_door_says_the_arrival_at_first_contact_and_what_the_nudge_brought_u
     after = org.cc_cause_stats(g)
     assert {k2: after[k2] - before[k2] for k2 in after if k2.startswith("arrivals_")} == {
         "arrivals_taken": 1, "arrivals_said_again": 0, "arrivals_queue_off": 0, "arrivals_lock_busy": 0,
-        "arrivals_failed": 0, "arrivals_no_function": 0, "arrivals_at_cap": 0, "arrivals_refused": 0}
+        "arrivals_failed": 0, "arrivals_no_function": 0, "arrivals_at_cap": 0, "arrivals_refused": 0,
+        "arrivals_not_taken_unknown": 0}
 
 
 @needs_arrival
@@ -1444,7 +1477,7 @@ def test_a_mind_whose_queue_is_off_and_a_busy_step_lock_each_have_their_own_coun
     assert mon.tuning_stats()["outcome"]["arrivals"]["said"] == 0
 
 
-needs_settle = pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_refusals", None) is None,
+needs_settle = pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_status", None) is None,
                                   reason="installed ng_tract is older than the arrival outcome whose coverage is the arrival's own")
 
 
@@ -1506,3 +1539,72 @@ def test_the_queue_is_switched_only_under_the_step_lock():
         th.join()
         sw.join(5)
     assert switched.is_set() and not g.nodes.sf_stats()[0]
+
+
+# ---- [2026-12-22 21:45] fourth outside review (REJECT, seven); law review 20626 ----
+
+@needs_settle
+def test_a_response_read_by_two_cause_marks_is_void_and_said_by_its_cause(caplog):
+    """Finding 1. An arrival's response is going on when another cause mark is put in the first one's place (the
+    engine does this when the mark's settings change). No one reader read that response whole: it is void, counted
+    under its own cause, and said at the host's next sync. The status adds up in one read."""
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    g.step()
+    assert _arrive(g, 99)
+    _steps(g, 3)
+    g.synapses.set_cause_mark(NF.ng_tract.EvokedMark(max_depth=1, window=2, lookback=1))
+    _steps(g, 4)
+    a = mon.tuning_stats()["outcome"]["arrivals"]
+    assert (a["said"], a["void_reader_changed"], a["settled"], a["open"], a["void"]) == (1, 1, 0, 0, 1)
+    assert a["said"] == a["settled"] + a["void"] + a["open"] and a["void_share"] == 1.0
+    with caplog.at_level("WARNING", logger="neurograph.ces.surfacing"):
+        mon.sync_tuning()
+    said = [r.getMessage() for r in caplog.records if "VOID" in r.getMessage()]
+    assert len(said) == 1 and "the reader changed inside the response" in said[0]
+
+
+def test_a_wheel_without_the_named_status_read_is_said_and_never_raises(caplog):
+    """Finding 5. The engine met a wheel whose counters it could not read and raised inside a status read. Such a
+    wheel now gives one plain status key and one WARNING from the host's sync while the queue is on."""
+    class _OldStore:
+        def sf_stats(self):
+            return (True, 0.5, 7, 0, 0, 0, 0)
+
+        def sf_arrival_ends(self):                      # the nine-number shape of an older candidate wheel
+            return (0,) * 9
+
+    old = _OldStore()
+    out = SurfacingMonitor._outcome_stats(old)
+    assert list(out) == ["wheel_too_old"]
+    g = _graph()
+    mon = _mon(g)
+    with caplog.at_level("WARNING", logger="neurograph.ces.surfacing"):
+        mon._say_voids(old)
+        mon._say_voids(old)
+    said = [r.getMessage() for r in caplog.records if "too old" in r.getMessage()]
+    assert len(said) == 1 and "sf_arrival_status" in said[0]
+
+
+def test_an_arrival_not_taken_for_a_reason_the_queue_cannot_give_is_not_called_said_again():
+    """Finding 5. A wheel that takes arrivals and has no named status read: a refusal was counted as "said again"
+    (which reads as harmless) whatever its reason. It has its own count and is said."""
+    import cc_ng_organism as org
+
+    class _Nodes:
+        def sf_stats(self):
+            return (True, 0.5, 0, 0, 0, 0, 0)
+
+        def sf_arrival(self, k, t):
+            return False
+
+    class _G:
+        nodes = _Nodes()
+        timestep = 3
+
+    b = dict(org.cc_cause_stats(_G()))
+    org._cc_say_arrival(_G(), 12345)
+    a = dict(org.cc_cause_stats(_G()))
+    assert a["arrivals_not_taken_unknown"] - b["arrivals_not_taken_unknown"] == 1
+    assert a["arrivals_said_again"] == b["arrivals_said_again"]

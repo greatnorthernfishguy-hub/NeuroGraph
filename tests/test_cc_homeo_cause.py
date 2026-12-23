@@ -92,7 +92,8 @@ def fake_mark(monkeypatch):
 
 
 def test_off_by_default_nothing_is_called(fake_mark):
-    assert org.cc_cause_params() == {"on": False, "depth": 2, "window": 20, "reset": False, "groups": False}
+    assert org.cc_cause_params() == {"on": False, "depth": 2, "window": 20, "lookback": 3, "reset": False,
+                                     "groups": False}
     st = _Store(); g = _G(st)
     assert org.cc_cause_mark(g) is None and org.cc_enable_cause(g) is False
     assert org.cc_cause_seed(g, ["a"]) == 0
@@ -903,5 +904,27 @@ def test_the_cause_counters_can_be_read_for_a_status(monkeypatch):
     assert out["group_reads_lost_mark_busy"] == 4 and out["replay_revisit_failed"] >= 0
     g2.__dict__["_cc_cause_state"] = ("key", object())     # an older wheel's mark cannot say
     assert org.cc_cause_stats(g2)["mark_through_groups"] is None
-    bare = org.cc_cause_stats(types.SimpleNamespace(hyperedges=object()))
-    assert "groups_fired" not in bare and "group_notes_lost_mark_busy" not in bare and "error" not in bare
+    assert "mark_marks_carried" not in org.cc_cause_stats(g2)
+    # [2026-12-22 22:14] the mark's own count of following its nodes across a repack of the rows
+
+    class _M2(_M):
+        def rows_followed(self):
+            return (2, 7, 1, 0, 3)
+    g2.__dict__["_cc_cause_state"] = ("key", _M2())
+    out = org.cc_cause_stats(g2)
+    assert (out["mark_row_repacks_followed"], out["mark_marks_carried"], out["mark_marks_node_gone"],
+            out["mark_group_notes_node_gone"], out["mark_marks_lost_their_input"]) == (2, 7, 1, 0, 3)
+
+
+def test_the_cause_marks_look_back_comes_from_the_environment(fake_mark, monkeypatch):
+    """[2026-12-22 22:14] It was a literal 3 in cc_cause_mark's call. Default unchanged; a change makes a new mark,
+    as a changed depth or window does."""
+    monkeypatch.delenv("CC_NG_HOMEO_CAUSE_LOOKBACK", raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    assert org.cc_cause_params()["lookback"] == 3
+    st = _Store(); g = _G(st)
+    m1 = org.cc_cause_mark(g)
+    assert m1.kw["lookback"] == 3
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE_LOOKBACK", "5")
+    m2 = org.cc_cause_mark(g)
+    assert m2 is not m1 and m2.kw["lookback"] == 5 and org.cc_cause_mark(g) is m2

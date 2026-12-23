@@ -3,6 +3,24 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-22 22:14] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308) -- the cause mark's look-back from the environment; its follow counters in the status
+#   What: (1) cc_cause_params reads CC_NG_HOMEO_CAUSE_LOOKBACK (default 3, as before) and cc_cause_mark builds the
+#     mark with it and rebuilds the mark when it changes; (2) cc_cause_stats reports the mark's rows_followed()
+#     counters (mark_row_repacks_followed, mark_marks_carried, mark_marks_node_gone, mark_group_notes_node_gone,
+#     mark_marks_lost_their_input).
+#   Why: (1) the look-back was a literal 3 in the call beside two values read from the environment (LAW 5; law
+#     review #20626; Josh 12-22: not a punch-list row, fixed now). (2) the mark now follows its nodes when the store
+#     repacks its rows instead of dropping every mark (ng-tract-rs 487bb89 / the commit after it; Josh 12-22: "Why
+#     would we think that designing a fix that throws out the marks is the way to go?"); every gate gets a counter
+#     that can be read on the live mind.
+#   How: a .get with the old value for a params dict made elsewhere; an older wheel's mark is left out of the status.
+# [2026-12-22 21:40] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; FOURTH outside review of the arrival outcome, REJECT, finding 5) -- why an arrival was not taken, by name; "not known" is its own slot
+# What: _cc_say_arrival reads the queue's counters by name from NodeStore.sf_arrival_status (no scan of the node
+#       rows) on both sides of saying an arrival. A refusal whose reason cannot be read (a wheel without that
+#       function, or no counter moved) is counted in a new slot "not_taken_unknown" and said, where it was counted
+#       as "said_again" (which reads as harmless).
+# Why:  review finding 5; the wheel's sf_arrival_refusals is gone with the other tuple getters (law review 20626).
+# How:  one more slot in _CC_ARRIVAL_SLOTS; nothing else changes.
 # [2026-12-22 19:57] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; third outside review finding 7)
 # What: _cc_say_arrival reads why an arrival was not taken from NodeStore.sf_arrival_refusals (three counters, no
 #       scan) in place of sf_arrivals, which works out the whole mind's rate over every node row on each call.
@@ -4896,6 +4914,8 @@ def cc_cause_params() -> dict:
     return {"on": _cc_env_int("CC_NG_HOMEO_CAUSE", 0, 0, 1) == 1,
             "depth": _cc_env_int("CC_NG_HOMEO_CAUSE_DEPTH", 2, 1, 8),
             "window": _cc_env_int("CC_NG_HOMEO_CAUSE_WINDOW", 20, 1, 100000),
+            # [2026-12-22 21:57] was a literal 3 in cc_cause_mark's call (LAW 5; law review #20626). Default unchanged.
+            "lookback": _cc_env_int("CC_NG_HOMEO_CAUSE_LOOKBACK", 3, 1, 1000),
             "reset": _cc_env_int("CC_NG_HOMEO_CAUSE_RESET", 0, 0, 1) == 1,
             # [2026-12-07] the mark passes through hyperedges: a caused hyperedge firing marks what it drives
             "groups": _cc_env_int("CC_NG_CAUSE_GROUPS", 0, 0, 1) == 1}
@@ -5089,6 +5109,7 @@ def cc_cause_mark(graph, params=None):
     store = getattr(graph, "synapses", None)
     hes = getattr(graph, "hyperedges", None)
     key = (id(store), id(hes), id(getattr(graph, "nodes", None)), bool(p["on"]), int(p["depth"]), int(p["window"]),
+           int(p.get("lookback", 3)),
            bool(p.get("groups")))
     st = graph.__dict__.get("_cc_cause_state")
     fn = getattr(store, "set_cause_mark", None)
@@ -5122,7 +5143,8 @@ def cc_cause_mark(graph, params=None):
                              "regulation is unchanged")
         else:
             import ng_tract as _ngt
-            _kw = dict(max_depth=int(p["depth"]), min_inputs=1, min_share=0.0, window=int(p["window"]), lookback=3)
+            _kw = dict(max_depth=int(p["depth"]), min_inputs=1, min_share=0.0, window=int(p["window"]),
+                       lookback=int(p.get("lookback", 3)))
             _groups = False
             if p.get("groups"):
                 # [2026-12-07] asked of the wheel itself: an older one has no through_groups and says so, once
@@ -5238,6 +5260,13 @@ def cc_cause_stats(graph) -> dict:
         _tg = getattr(_mk, "through_groups_on", None)
         out["mark_installed"] = _mk is not None
         out["mark_through_groups"] = (bool(_tg()) if _tg is not None else None) if _mk is not None else False
+        # [2026-12-22 22:14] the mark follows its nodes when the store repacks its rows (ng-tract-rs evoked.rs): how
+        # often, how many marks went along, and what could not (its node was gone). Older wheel: left out.
+        _rf = getattr(_mk, "rows_followed", None)
+        if _rf is not None:
+            _f = _rf()
+            (out["mark_row_repacks_followed"], out["mark_marks_carried"], out["mark_marks_node_gone"],
+             out["mark_group_notes_node_gone"], out["mark_marks_lost_their_input"]) = (int(x) for x in _f)
         if hasattr(hes, "cause_mark_on"):
             out["mark_on_group_store"] = bool(hes.cause_mark_on())
         if hasattr(hes, "cause_read_lost"):
@@ -5300,7 +5329,9 @@ def cc_surfacing_arrived(graph, turn_id, lock_wait_s=None) -> int:
 # [2026-12-22] what became of each arrival the door said: taken as new / said again inside its own response /
 # the queue is off / the step lock was busy / the call failed / this wheel has no such function
 # [17:30] and: not taken because the queue already follows as many arrivals as it holds / because it had no cause
-_CC_ARRIVAL_SLOTS = ("taken", "said_again", "queue_off", "lock_busy", "failed", "no_function", "at_cap", "refused")
+# [21:40] and: not taken, and the queue could not say why (a wheel without the named status read)
+_CC_ARRIVAL_SLOTS = ("taken", "said_again", "queue_off", "lock_busy", "failed", "no_function", "at_cap", "refused",
+                     "not_taken_unknown")
 _CC_ARRIVALS = {k: 0 for k in _CC_ARRIVAL_SLOTS}
 
 
@@ -5324,18 +5355,20 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
                 # [17:30] not taken: the queue's own counters, read on both sides of the call inside this lock, say
                 # which it was (the same cause inside its response / no cause or step / at the cap). They were all
                 # counted here as "said again".
-                # [19:57] from the three counters alone (sf_arrivals also scans every node row for the mind's rate)
-                read = getattr(nodes, "sf_arrival_refusals", None)
-                before = read() if read is not None else None
+                # [21:40] by name, from the one status read (asked without the mind's rate: no scan of the rows)
+                read = getattr(nodes, "sf_arrival_status", None)
+
+                def _counts():
+                    return {str(a): int(b) for a, b in read()[0]}
+                before = _counts() if read is not None else None
                 if fn(int(k), int(graph.timestep)):
                     return "taken"
                 if before is not None:
-                    again, refused, dropped = (int(b) - int(a) for a, b in zip(before, read()))
-                    if dropped:
-                        return "at_cap"
-                    if refused:
-                        return "refused"
-                return "said_again"
+                    after = _counts()
+                    for name, slot_ in (("dropped", "at_cap"), ("refused", "refused"), ("again", "said_again")):
+                        if after[name] > before[name]:
+                            return slot_
+                return "not_taken_unknown"
             lock = getattr(graph, "_step_lock", None)
             if lock is None:
                 slot = _say()
@@ -5350,13 +5383,14 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
         logger.debug("cc arrival not said: %r", exc)
     with _CC_COUNT_LOCK:
         _n = _CC_ARRIVALS[slot] = _CC_ARRIVALS[slot] + 1
-    if slot in ("lock_busy", "failed", "no_function", "at_cap", "refused") and (_n == 1 or _n % 100 == 0):
+    if slot in ("lock_busy", "failed", "no_function", "at_cap", "refused", "not_taken_unknown") and (_n == 1 or _n % 100 == 0):
         logger.warning("The self-tuning surfacing queue was NOT told an experience arrived (%s): the nodes it is "
                        "watching are not scored by it. %d such so far.",
                        {"lock_busy": "the step lock was busy", "failed": "the call failed",
                         "no_function": "this ng_tract wheel has no sf_arrival",
                         "at_cap": "it already follows as many arrivals as it holds",
-                        "refused": "it had no cause or no step"}[slot], _n)
+                        "refused": "it had no cause or no step",
+                        "not_taken_unknown": "the queue did not take it and this ng_tract wheel cannot say why"}[slot], _n)
 
 
 def cc_cause_seed(graph, ids, currents=None, source=None) -> int:
