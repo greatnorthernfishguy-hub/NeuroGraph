@@ -3,6 +3,11 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-22 19:57] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; third outside review finding 7)
+# What: _cc_say_arrival reads why an arrival was not taken from NodeStore.sf_arrival_refusals (three counters, no
+#       scan) in place of sf_arrivals, which works out the whole mind's rate over every node row on each call.
+# Why:  two to three full passes over the node rows under the step lock on every prompt.
+# How:  a wheel without the function counts an untaken arrival as "said again", as before 17:30.
 # [2026-12-22 17:30] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; second outside review finding 8)
 # What: _cc_say_arrival counts an arrival the queue did not take by WHY (the queue's own counters read on both
 #       sides of the call, inside the step lock): arrivals_at_cap and arrivals_refused beside arrivals_said_again;
@@ -5319,12 +5324,13 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
                 # [17:30] not taken: the queue's own counters, read on both sides of the call inside this lock, say
                 # which it was (the same cause inside its response / no cause or step / at the cap). They were all
                 # counted here as "said again".
-                read = getattr(nodes, "sf_arrivals", None)
-                before = read()[1:4] if read is not None else None
+                # [19:57] from the three counters alone (sf_arrivals also scans every node row for the mind's rate)
+                read = getattr(nodes, "sf_arrival_refusals", None)
+                before = read() if read is not None else None
                 if fn(int(k), int(graph.timestep)):
                     return "taken"
                 if before is not None:
-                    again, refused, dropped = (int(b) - int(a) for a, b in zip(before, read()[1:4]))
+                    again, refused, dropped = (int(b) - int(a) for a, b in zip(before, read()))
                     if dropped:
                         return "at_cap"
                     if refused:

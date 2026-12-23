@@ -17,6 +17,14 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 19:57] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; third outside review)
+# What: the arrivals' ends are read from ONE call (twelve numbers: said and open come with settled and void, so a
+#       status cannot show more void than said); a fifth void cause (a report that did not read the response
+#       whole); watches closed by a checkpoint load; "watches_closed_unread" is gone with the watch's own coverage
+#       (older wheels still report it). sync_tuning says a void arrival out loud, first and every 100th, by cause;
+#       a queue step with no report is named as a possible stalled clock.
+# Why:  third outside review findings 6 and 8; design page section 19. A void must never be silent (Josh P370).
+# How:  needs the wheel whose NodeStore.sf_arrival_ends returns twelve numbers.
 # [2026-12-22 17:30] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; second outside review, law review #20593)
 # What: tuning_stats()["outcome"]["arrivals"] reads the settle-once wheel (NodeStore.sf_arrival_ends): settled,
 #       void by cause, void_share, parts and watches a void touched, cues_told, cue_given_after_settlement; the
@@ -433,7 +441,35 @@ class SurfacingMonitor:
                 self._switch_tuning(nodes, want, graph_config)
         else:
             self._switch_tuning(nodes, want, graph_config)
+        self._say_voids(nodes)
         return want
+
+    _VOID_WHY = ("a report of the cause mark left a gap in the response",
+                 "a queue step went by with no report of the cause mark (if this keeps rising the mark or the "
+                 "queue's own step has stopped: a stalled clock, LAW 8)",
+                 "a checkpoint was loaded into the store during the response",
+                 "the queue was switched off during the response",
+                 "a report of the cause mark did not read the response whole (more than one step at once, or a "
+                 "node it could not read)")
+
+    def _say_voids(self, nodes: Any) -> None:
+        """[2026-12-22 19:57] A void arrival is on no node's count and in no watch's outcome: said out loud here,
+        by cause, the first one and whenever a hundred more have come. Called from sync_tuning (the host's own
+        clock, before each save), never from a read."""
+        ends = getattr(nodes, "sf_arrival_ends", None)
+        if ends is None:
+            return
+        e = ends()
+        if len(e) != 12:                # an older wheel's shape (its voids are in tuning_stats under their old names)
+            return
+        now, said = [int(x) for x in e[1:6]], int(e[10])
+        seen = self.__dict__.setdefault("_voids_said", [0] * 5)
+        for k, n in enumerate(now):
+            if n and (seen[k] == 0 or n // 100 > seen[k] // 100):
+                logger.warning("Self-tuning surfacing queue: %d arrival(s) so far were VOID because %s. A void "
+                               "arrival scores nobody; %d arrivals were said in all.", n, self._VOID_WHY[k], said)
+            if n < seen[k] or n:
+                seen[k] = n
 
     def _switch_tuning(self, nodes: Any, want: bool, graph_config: Dict[str, Any]) -> None:
         """The switch itself (sync_tuning calls it, under the step lock when the graph has one)."""
@@ -554,7 +590,10 @@ class SurfacingMonitor:
         fn = getattr(nodes, "sf_outcome", None)
         if fn is None:
             return None
-        seen, later, before, cue, unmarked, old, unread, ts = fn()
+        o = fn()
+        # [2026-12-22 19:57] seven numbers on the wheel whose coverage is the arrival's alone (no "closed unread")
+        unread = o[6] if len(o) > 7 else None
+        seen, later, before, cue, unmarked, old, ts = tuple(o[:6]) + (o[-1],)
         # [2026-12-22] the outcome is read at the arrival boundary: "counted_later" = arrivals a watched node took
         # part in; the sixth number is a firing whose cause is no arrival that the watch met (the Tonic's thread,
         # replay, an arrival said before the showing or whose response is over). On a wheel from before that
@@ -563,7 +602,9 @@ class SurfacingMonitor:
         out = {"firings_reported": int(seen), "counted_later": int(later), "not_after_showing": int(before),
                "cues_own_cause": int(cue), "no_cause": int(unmarked),
                ("no_such_arrival" if arr is not None else "cause_laid_before"): int(old),
-               "watches_closed_unread": int(unread), "mark_read_to": (None if ts != ts else float(ts))}
+               "mark_read_to": (None if ts != ts else float(ts))}
+        if unread is not None:
+            out["watches_closed_unread"] = int(unread)
         if arr is not None:
             a = arr()
             said, again, refused, dropped, parts, open_, life, mind = a[:8]
@@ -577,18 +618,23 @@ class SurfacingMonitor:
             # that stays high starves the tuner without any error: read void / said in every run.
             ends = getattr(nodes, "sf_arrival_ends", None)
             if ends is not None:
-                settled, v_gap, v_none, v_load, v_off, v_parts, v_watches, unbound, stray = ends()
-                void = int(v_gap) + int(v_none) + int(v_load) + int(v_off)
+                # [19:57] ONE call for everything that is compared: said and open come with how the others ended
+                (settled, v_gap, v_none, v_load, v_off, v_part, v_parts, v_watches, unbound, stray, said,
+                 open_) = ends()
+                void = int(v_gap) + int(v_none) + int(v_load) + int(v_off) + int(v_part)
                 e = nodes.sf_arrival_edges()
                 out["arrivals"].update({
+                    "said": int(said), "open": int(open_),
                     "parts_for_a_gone_node": int(a[8]), "parts_own_cue": int(a[9]), "cues_told": int(a[10]),
                     "settled": int(settled), "void": void,
                     "void_mark_left_a_gap": int(v_gap), "void_no_report_in_a_queue_step": int(v_none),
                     "void_checkpoint_loaded": int(v_load), "void_queue_switched_off": int(v_off),
+                    "void_report_not_whole": int(v_part),
                     "void_share": (void / float(said)) if said else None,
                     "parts_let_go_with_void": int(v_parts), "watches_that_met_a_void": int(v_watches),
                     "watches_never_bound": int(unbound), "parts_for_no_open_arrival": int(stray),
-                    "cue_given_after_settlement": int(e[0]), "watches_closed_node_replaced": int(e[1])})
+                    "cue_given_after_settlement": int(e[0]), "watches_closed_node_replaced": int(e[1]),
+                    "watches_closed_checkpoint_loaded": int(e[2])})
             elif len(a) > 10:
                 out["arrivals"].update({"parts_for_a_gone_node": int(a[8]), "parts_refused_own_cue": int(a[9]),
                                         "cue_arrivals_taken_off_a_count": int(a[10])})

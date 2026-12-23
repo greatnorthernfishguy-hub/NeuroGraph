@@ -1,4 +1,14 @@
 # ---- Changelog ----
+# [2026-12-22 20:25] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; third outside review) -- coverage is on the arrival alone
+# What: twelve tests that read "watches_closed_unread" (removed with the watch's own coverage) now read WHY nothing
+#       was scored (_why: the arrival void for want of a report, by a gap, by a report that was not whole; the watch
+#       unlived; the watch met no arrival), each measured on the new wheel before its expectation was written. The
+#       two stall tests are turned round: a stall of the queue's own step no longer closes a watch, because an
+#       arrival's parts and the reports' spans wait and the arrival is settled whole when the step runs again.
+#       The mark-taken-away test now has an arrival for the missing mark to void. New: a void arrival is said out
+#       loud once by sync_tuning.
+# Why:  third outside review findings 2, 3, 6; design page section 19.
+# How:  needs the wheel with NodeStore.sf_arrival_refusals (ng-tract-rs b044bde).
 # [2026-12-22 19:28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308) -- tests moved to settlement, two added
 # What: helpers and three tests step past a response's end before reading a score or a node's own count (an
 #       arrival is settled once, then); an arrival said before the queue's first step is void, so setups take one
@@ -190,6 +200,15 @@ def test_a_warm_node_enters_the_queue_a_cool_one_and_a_firing_one_do_not():
     assert (st["on"], st["threshold_ratio"], st["total_surfaced"], st["queue_size"]) == (True, 0.72, 1, 1)
 
 
+def _why(out):
+    """[2026-12-22 20:10] Why nothing was scored, as the queue counts it: (arrivals void for want of a report, void
+    because a report left a gap, void because a report did not read the response whole, watches closed with no
+    step read after their showing, watches that met no arrival they could be scored over)."""
+    a = out.get("arrivals", {})
+    return (a.get("void_no_report_in_a_queue_step"), a.get("void_mark_left_a_gap"), a.get("void_report_not_whole"),
+            out.get("watches_closed_unlived"), out.get("watches_met_no_arrival"))
+
+
 def _steps(g, n):
     res = None
     for _ in range(n):
@@ -227,7 +246,7 @@ def test_engagement_is_graded_against_the_nodes_own_rate():
     assert st["threshold_ratio"] == pytest.approx(
         0.72 + by["n00"]["engagement"] * ENGAGE - by["n01"]["engagement"] * EXPIRE, abs=1e-12)
     out = st["outcome"]
-    assert (out["counted_later"], out["cues_own_cause"], out["no_cause"], out["watches_closed_unread"]) == (1, 0, 0, 0)
+    assert (out["counted_later"], out["cues_own_cause"], out["no_cause"]) == (1, 0, 0)
     assert mon.engagement_scores(drain=True) and mon.engagement_scores() == []
 
 
@@ -271,7 +290,7 @@ def test_on_a_mind_with_no_cause_mark_nothing_is_scored_and_the_status_says_so()
     assert mon.engagement_scores() == []
     st = mon.tuning_stats()
     assert (st["total_scored"], st["threshold_ratio"], st["watching"]) == (0, 0.72, 0)
-    assert st["outcome"]["watches_closed_unread"] == 2 and st["outcome"]["firings_reported"] == 0
+    assert _why(st["outcome"]) == (0, 0, 0, 2, 0) and st["outcome"]["firings_reported"] == 0   # no step read after either showing
     assert st["outcome"]["mark_read_to"] is None
 
 
@@ -696,9 +715,12 @@ def test_what_a_cause_brought_a_queued_node_is_left_out_when_that_cause_becomes_
     assert mon.tuning_stats()["outcome"]["counted_later"] == 0      # no watch was given a part: its only one was its cue's
 
 
-def test_when_the_queues_own_step_stops_running_its_watches_close_unscored_and_nothing_piles_up():
+def test_when_the_queues_own_step_stops_running_an_arrivals_parts_wait_and_it_is_settled_when_the_step_runs_again():
     """With a pre_fire handler the engine detects firing in Python and the queue's step does not run, while the
-    cause mark goes on reporting. The reports are not kept, and the open watches are not scored."""
+    cause mark goes on reporting. [2026-12-22 third outside review] Whether a response was read whole is kept on
+    the arrival alone: the reports' spans (joined into one) and the parts given to open arrivals wait, so an arrival
+    said in the stall is settled from its whole record when the step runs again, and the watch is scored over it.
+    Only the watch's own firing notes are thrown away (counted). Before: the stall closed the watch unscored."""
     g = _graph()
     mark = _marked(g)
     mon = _mon(g)
@@ -711,10 +733,12 @@ def test_when_the_queues_own_step_stops_running_its_watches_close_unscored_and_n
     assert mon.tuning_stats()["steps"] <= 3
     g._event_handlers["pre_fire"].clear()
     _bring(g, mark, "n05", 10)
-    _steps(g, 40)
-    assert mon.engagement_scores() == []
+    _steps(g, 120)
+    assert [sc["node_id"] for sc in mon.engagement_scores()] == ["n05"]
     out = mon.tuning_stats()["outcome"]
-    assert out["watches_closed_broken"] == 1 and out["counted_later"] == 0
+    arr = out["arrivals"]
+    assert (arr["said"], arr["settled"], arr["void"], arr["parts_counted"]) == (2, 2, 0, 2)
+    assert out["watches_closed_broken"] == 0 and out["counted_later"] == 2 and out["reports_thrown_away"] >= 1
     assert mon.tuning_stats()["watching"] == 0
 
 
@@ -756,9 +780,31 @@ def test_a_mark_taken_away_mid_watch_leaves_the_watch_unscored():
     assert mon.note_shown(["n05"], learn=False) == 1
     _steps(g, 3)
     g.synapses.set_cause_mark(None)                     # nothing can say what drives a firing from here on
-    _steps(g, 40)
+    _arrive(g, 99)                                      # [2026-12-22 20:40] an experience arrives; nothing reads its response
+    _steps(g, 110)
     assert mon.engagement_scores() == []
-    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
+    out = mon.tuning_stats()["outcome"]
+    assert _why(out) == (1, 0, 0, 0, 1)                 # the arrival is void for want of a report; nothing is left to score over
+    assert (out["arrivals"]["said"], out["arrivals"]["settled"], out["arrivals"]["watches_that_met_a_void"]) == (1, 0, 1)
+
+
+@pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_refusals", None) is None,
+                    reason="installed ng_tract is older than the third review's arrival counters")
+def test_a_void_arrival_is_said_out_loud_once_by_its_cause_and_not_again_at_every_sync(caplog):
+    """[2026-12-22 third outside review, finding 6] A void arrival scores nobody. The host's own clock
+    (sync_tuning, before each save) says so with the cause, the first time and not again until a hundred more."""
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    g.step()
+    g.synapses.set_cause_mark(None)                     # nothing reads the response
+    _arrive(g, 99)
+    _steps(g, 110)
+    with caplog.at_level("WARNING", logger="neurograph.ces.surfacing"):
+        mon.sync_tuning()
+        mon.sync_tuning()
+    said = [r.getMessage() for r in caplog.records if "VOID" in r.getMessage()]
+    assert len(said) == 1 and "no report of the cause mark" in said[0] and "1 arrivals were said" in said[0]
 
 
 # ---- [2026-12-22] second outside review (Codex): each remaining finding as it shows on a real mind ----
@@ -785,7 +831,7 @@ def test_what_fired_just_before_the_hosts_showing_teaches_the_weights_nothing():
     assert by["queue"]["excess"] > 0.3                  # the queue showed it first, and it took part in what then arrived
     assert by["shown"]["excess"] <= 0.0                 # it took no part in what followed the host's showing
     out = mon.tuning_stats()["outcome"]
-    assert out["counted_later"] == 1 and out["watches_closed_unread"] == 0
+    assert out["counted_later"] == 1 and "watches_closed_unread" not in out
 
 
 @needs_second_review
@@ -835,7 +881,7 @@ def test_one_step_the_mark_did_not_report_on_leaves_the_watch_unscored():
     # report while the arrival's response is going on. That arrival is void for everyone, by its cause, and the
     # part n05 took in it is counted nowhere (before: counted, on a watch that was then thrown away).
     arr = out["arrivals"]
-    assert out["watches_closed_unread"] == 1 and out["counted_later"] == 0
+    assert _why(out) == (1, 0, 0, 0, 1) and out["counted_later"] == 0
     assert (arr["said"], arr["settled"], arr["void"], arr["void_no_report_in_a_queue_step"]) == (1, 0, 1, 1)
     assert arr["watches_that_met_a_void"] == 1 and arr["parts_counted"] == 0
 
@@ -856,7 +902,7 @@ def test_ordinary_stepping_leaves_no_watch_unscored():
     _steps(g, 110)
     st = mon.tuning_stats()
     assert shown == 12 and st["watching"] == 0
-    assert st["outcome"]["watches_closed_unread"] == 0 and st["outcome"]["watches_closed_broken"] == 0
+    assert "watches_closed_unread" not in st["outcome"] and st["outcome"]["watches_closed_broken"] == 0
     assert st["total_scored"] == 12 + st["total_surfaced"]
 
 
@@ -913,10 +959,12 @@ def test_a_marked_node_that_fires_by_itself_long_after_passes_no_cause_to_what_i
 
 
 @needs_second_review
-def test_a_stall_breaks_only_the_watches_its_lost_reports_covered():
-    """Finding 6. While the queue's own step is stopped the mark's reports are thrown away. A watch opened after the
-    last of them loses nothing and is scored; the one open through the stall is not, and the thrown-away firings
-    are counted."""
+def test_a_stall_costs_the_watches_open_through_it_nothing_of_an_arrivals_outcome():
+    """Second review's finding 6, as it stands after the third outside review (2026-12-22 20:40). While the queue's
+    own step is stopped the watch's firing notes are thrown away (counted). A watch is scored over the arrivals it
+    met, and each arrival keeps whether ITS response was read whole: the arrival said in the stall and the one
+    said after it are both read whole and settled, so the watch open through the stall is scored as the one
+    opened after it is. Before: the stall closed the first watch unscored."""
     g = _graph()
     mark = _marked(g)
     mon = _mon(g)
@@ -931,10 +979,11 @@ def test_a_stall_breaks_only_the_watches_its_lost_reports_covered():
     assert mon.note_shown(["n06"], learn=False) == 1    # opened after the last report of the stall
     _arrive(g, 99)
     _steps(g, 110)
-    assert [sc["node_id"] for sc in mon.engagement_scores()] == ["n06"]
+    assert sorted(sc["node_id"] for sc in mon.engagement_scores()) == ["n05", "n06"]
     out = mon.tuning_stats()["outcome"]
-    assert out["watches_closed_broken"] == 1 and out["watches_closed_unread"] == 0
-    assert out["reports_thrown_away"] >= 1 and out["counted_later"] == 0
+    assert out["watches_closed_broken"] == 0 and "watches_closed_unread" not in out
+    assert (out["arrivals"]["said"], out["arrivals"]["settled"], out["arrivals"]["void"]) == (2, 2, 0)
+    assert out["reports_thrown_away"] >= 1 and out["counted_later"] == 1     # n05's part in the arrival said in the stall
 
 
 # ---- [2026-12-22] third outside review ----
@@ -963,7 +1012,7 @@ def test_a_firing_read_again_a_step_later_by_a_mark_put_in_the_first_ones_place_
     (score,) = mon.engagement_scores()
     assert score["fires"] == 1 and 0.8 < score["excess"] < 1.0
     out = mon.tuning_stats()["outcome"]
-    assert out["counted_later"] == 1 and out["reports_repeated"] >= 1 and out["watches_closed_unread"] == 0
+    assert out["counted_later"] == 1 and out["reports_repeated"] >= 1 and "watches_closed_unread" not in out
 
 
 @needs_third_review
@@ -1008,7 +1057,7 @@ def test_a_step_with_neither_a_queue_step_nor_a_report_leaves_the_watch_unscored
     _steps(g, 110)
     assert mon.engagement_scores() == []
     out = mon.tuning_stats()["outcome"]
-    assert out["watches_closed_unread"] == 1 and out["counted_later"] == 0
+    assert _why(out) == (0, 1, 0, 0, 1) and out["counted_later"] == 0    # the arrival is void: its reports left a gap
 
 
 @needs_third_review
@@ -1030,7 +1079,7 @@ def test_a_watched_node_the_mark_cannot_read_is_left_unscored():
         if t == 3:
             g.nodes["n05"].intrinsic_excitability = 1.0
     assert mon.engagement_scores() == []
-    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
+    assert _why(mon.tuning_stats()["outcome"]) == (0, 0, 1, 0, 1)    # void: a report did not read every node
 
 
 @needs_third_review
@@ -1048,7 +1097,7 @@ def test_nodes_shown_to_learn_from_after_a_showing_without_inputs_still_teach_th
         _bring(g, mark, nid, 9)
     _steps(g, 110)
     assert mon.tuned_weights()["cycles"] == 1
-    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 0
+    assert "watches_closed_unread" not in mon.tuning_stats()["outcome"]
 
 
 @needs_third_review
@@ -1073,7 +1122,7 @@ def test_lived_time_running_a_trace_out_inside_one_step_scores_neither_watch_of_
     _steps(g, 110)
     assert len(mon.engagement_scores()) == scored
     out = mon.tuning_stats()["outcome"]
-    assert out["watches_closed_unread"] == 0 and out["watches_closed_unlived"] == 2 - scored
+    assert "watches_closed_unread" not in out and out["watches_closed_unlived"] == 2 - scored
 
 
 @needs_third_review
@@ -1089,7 +1138,7 @@ def test_a_report_older_than_the_one_waiting_breaks_nothing():
     _steps(g, 110)
     assert [sc["node_id"] for sc in mon.engagement_scores()] == ["n05"]
     out = mon.tuning_stats()["outcome"]
-    assert out["watches_closed_broken"] == 0 and out["watches_closed_unread"] == 0
+    assert out["watches_closed_broken"] == 0 and "watches_closed_unread" not in out
 
 
 @needs_third_review
@@ -1148,7 +1197,7 @@ def test_cues_do_not_pile_up_along_overlapping_showings_of_one_node():
     _steps(g, 110)
     st = mon.tuning_stats()
     assert st["total_scored"] == 25 and st["outcome"]["watches_closed_broken"] == 0
-    assert st["outcome"]["watches_closed_unread"] == 0
+    assert "watches_closed_unread" not in st["outcome"]
 
 
 @needs_third_review
@@ -1167,7 +1216,7 @@ def test_a_step_nobody_read_is_a_hole_however_soon_after_the_showing(before):
     g.synapses.set_cause_mark(NF.ng_tract.EvokedMark())
     _steps(g, 110)
     assert mon.engagement_scores() == []
-    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
+    assert _why(mon.tuning_stats()["outcome"]) == (0, 1, 0, 0, 1)    # void: the reports left a gap in its response
 
 
 
@@ -1271,7 +1320,8 @@ def test_a_showing_before_the_minds_first_step_is_not_moved_over_a_step_nobody_r
     g.synapses.set_cause_mark(NF.ng_tract.EvokedMark())
     _steps(g, 110)
     assert mon.engagement_scores() == []
-    assert mon.tuning_stats()["outcome"]["watches_closed_unread"] == 1
+    # said before the queue's first step: no report came in a queue step of its response; a step later: a gap
+    assert _why(mon.tuning_stats()["outcome"]) == ((1, 0, 0, 0, 1) if before == 0 else (0, 1, 0, 0, 1))
 
 
 # ---- [2026-12-22] the door says when an experience arrived (cc_ng_organism.cc_surfacing_arrived) ----
@@ -1359,8 +1409,8 @@ def test_a_mind_whose_queue_is_off_and_a_busy_step_lock_each_have_their_own_coun
     assert mon.tuning_stats()["outcome"]["arrivals"]["said"] == 0
 
 
-needs_settle = pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_ends", None) is None,
-                                  reason="installed ng_tract is older than the settle-once arrival outcome")
+needs_settle = pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_refusals", None) is None,
+                                  reason="installed ng_tract is older than the arrival outcome whose coverage is the arrival's own")
 
 
 @needs_settle
