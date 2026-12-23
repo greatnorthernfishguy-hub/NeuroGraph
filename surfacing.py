@@ -17,6 +17,11 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-23 01:33] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SEVENTH outside review) -- one count shown
+#   What: tuning_stats outcome: queue_items_left_out_of_a_read (read with .get).
+#   Why: a queue read between two queue steps leaves out an item whose node was removed or made again (ng-tract-rs
+#        node_store.rs sf_queue); what a read leaves out must be visible.
+#   How: the native arrival status pair queue_read_left_out.
 # [2026-12-23 00:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SIXTH outside review) -- two counts shown
 #   What: tuning_stats outcome: queue_items_closed_node_replaced, queue_decisions_by_name (read with .get).
 #   Why: the queue's items now know their node (ng-tract-rs surfacing_tune.rs); what that closes is counted.
@@ -693,6 +698,8 @@ class SurfacingMonitor:
                 # queue took by NAME because it did not know the node (should stay 0 on a running mind)
                 "queue_items_closed_node_replaced": c.get("replaced_items", 0),
                 "queue_decisions_by_name": c.get("by_name", 0),
+                # [2026-12-23 01:33] items a queue READ left out: their node was gone or another by then
+                "queue_items_left_out_of_a_read": c.get("queue_read_left_out", 0),
                 "watches_closed_checkpoint_loaded": c["closed_load"],
                 "node_counts_mended": c["arr_mended"], "mind_rate": mind},
             "watches_closed_broken": c["broken"], "reports_thrown_away": c["notes_dropped"],

@@ -1639,3 +1639,28 @@ def test_an_arrival_not_taken_for_a_reason_the_queue_cannot_give_is_not_called_s
     a = dict(org.cc_cause_stats(_G()))
     assert a["arrivals_not_taken_unknown"] - b["arrivals_not_taken_unknown"] == 1
     assert a["arrivals_said_again"] == b["arrivals_said_again"]
+
+
+
+def test_a_surfaced_read_between_steps_leaves_out_a_node_made_again_and_the_engine_counts_it():
+    """[2026-12-23 01:33, seventh outside review, finding 3 and its test gap: through the ENGINE and the native
+    store.] A warm node is in the queue. It is removed and made again before the next step. The host's read gave
+    the new node with the removed one's warmth; it is left out now, and the three queue counters the engine shows
+    are read from the native store here, not from a stand-in."""
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    g.step()
+    _warm(g, "n03", 0.90)
+    g.step()
+    assert [i["node_id"] for i in mon._selftune_surfaced(10)] == ["n03"]
+    g.remove_node("n03")
+    g.create_node("n03")
+    assert mon._selftune_surfaced(10) == []                       # ["n03"] before, at the gone node's warmth
+    a = mon.tuning_stats()["outcome"]["arrivals"]
+    assert a["queue_items_left_out_of_a_read"] == 1
+    assert (a["queue_items_closed_node_replaced"], a["queue_decisions_by_name"]) == (0, 0)
+    g.step()                                                      # the queue's own step closes the item
+    a = mon.tuning_stats()["outcome"]["arrivals"]
+    assert (a["queue_items_closed_node_replaced"], a["queue_decisions_by_name"]) == (1, 0)
+

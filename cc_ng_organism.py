@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-23 01:33] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SEVENTH outside review) -- cc_cause_stats shows
+#   pending_pair_scores_forgotten_node_replaced (SynapseStore.cofire_tally_nodes_replaced()). Why: a pending pair's
+#   score belongs to its two nodes; what is forgotten when one is made again is counted. How: read when the wheel has it.
 # [2026-12-23 00:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SIXTH outside review) -- cc_cause_stats shows
 #   mark_ring_reads_unchecked (the mark's ring_unchecked()). Why: a firing-record read that cannot be checked
 #   against the node store is given no answer, and that must be visible. How: read when the wheel has it.
@@ -5284,6 +5287,10 @@ def cc_cause_stats(graph) -> dict:
         _ru = getattr(_mk, "ring_unchecked", None)
         if _ru is not None:
             out["mark_ring_reads_unchecked"] = int(_ru())
+        # [2026-12-23 01:33] names whose pending-pair scores were forgotten because another node is under the name
+        _tr = getattr(getattr(graph, "synapses", None), "cofire_tally_nodes_replaced", None)
+        if _tr is not None:
+            out["pending_pair_scores_forgotten_node_replaced"] = int(_tr())
         if hasattr(hes, "cause_mark_on"):
             out["mark_on_group_store"] = bool(hes.cause_mark_on())
         if hasattr(hes, "cause_read_lost"):
