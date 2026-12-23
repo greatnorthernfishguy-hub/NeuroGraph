@@ -1664,3 +1664,31 @@ def test_a_surfaced_read_between_steps_leaves_out_a_node_made_again_and_the_engi
     a = mon.tuning_stats()["outcome"]["arrivals"]
     assert (a["queue_items_closed_node_replaced"], a["queue_decisions_by_name"]) == (1, 0)
 
+
+def test_a_node_made_again_while_the_host_is_reading_what_to_show_is_never_shown_in_its_place():
+    """[2026-12-23 02:06, eighth outside review, finding 1] A surfacing read takes no step lock. Between the
+    queue's own check of an item and the host's reading of the node, the node is removed and made again (here:
+    inside the host's first read, as a racing step would). The new node came back with the gone node's score.
+    The item now comes with its node; a gone node answers KeyError and is left out, counted."""
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    g.step()
+    _warm(g, "n03", 0.90)
+    g.step()
+    real = mon._resolve_item
+    raced = []
+
+    def racing(node_id, node):
+        if not raced:
+            raced.append(node_id)
+            g.remove_node(node_id)
+            g.create_node(node_id)
+        return real(node_id, node)
+
+    mon._resolve_item = racing
+    assert mon._selftune_surfaced(10) == [] and raced == ["n03"]  # [{"node_id": "n03", "score": 0.873...}] before
+    out = mon.tuning_stats()
+    assert out["items_gone_while_read"] == 1
+    assert (out["queue_size"], out["watching"]) == (0, 0)         # finding 7: (1, 1) before, beside an empty read
+

@@ -17,6 +17,13 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-23 01:58] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; EIGHTH outside review, finding 1; law review P4)
+#   What: _selftune_surfaced reads the queue through NodeStore.sf_queue_nodes (each item WITH its node, a reference
+#     bound to the generation the queue checked) in place of sf_queue + nodes.get(name). tuning_stats:
+#     items_gone_while_read.
+#   Why: between the native check and the second lookup by NAME a node could be removed and made again (reads take
+#     no step lock): the new node was shown with the gone one's warmth.
+#   How: a reference to a gone node answers KeyError; the item is left out and counted.
 # [2026-12-23 01:33] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SEVENTH outside review) -- one count shown
 #   What: tuning_stats outcome: queue_items_left_out_of_a_read (read with .get).
 #   Why: a queue read between two queue steps leaves out an item whose node was removed or made again (ng-tract-rs
@@ -598,11 +605,17 @@ class SurfacingMonitor:
         if nodes is None or not nodes.sf_stats()[0]:
             return None
         results: List[Dict[str, Any]] = []
-        for node_id, warmth, _surfaced_at, _steps, _engaged in nodes.sf_queue():
-            node = nodes.get(node_id)
-            if node is None:
+        # [2026-12-23 01:58, eighth outside review 1] each item comes WITH its node (sf_queue_nodes: a reference
+        # bound to the node the queue checked). Before, the id was looked up again by name, and a node made
+        # under it in between was shown with the gone node's warmth. A node that goes while it is being read
+        # answers KeyError: it is left out and counted, never another node shown.
+        for node, node_id, warmth, _surfaced_at, _steps, _engaged in nodes.sf_queue_nodes():
+            try:
+                resolved_item = self._resolve_item(node_id, node)
+                node.threshold          # still that node after the read (the resolver may fall back to the vdb)
+            except KeyError:
+                self.__dict__["_surfaced_gone"] = self.__dict__.get("_surfaced_gone", 0) + 1
                 continue
-            resolved_item = self._resolve_item(node_id, node)
             if resolved_item is None:
                 continue
             content, image_ref, metadata = resolved_item
@@ -649,7 +662,10 @@ class SurfacingMonitor:
         if not on:
             return None
         watching, scored, unused, dropped, eng_sum = nodes.sf_engagement()
-        return {"on": True, "threshold_ratio": float(ratio), "steps": int(steps), "total_surfaced": int(surfaced),
+        # [2026-12-23 01:58] "items_gone_while_read": items whose node went while this monitor was reading what to
+        # show (left out, never another node shown)
+        return {"on": True, "items_gone_while_read": int(self.__dict__.get("_surfaced_gone", 0)),
+                "threshold_ratio": float(ratio), "steps": int(steps), "total_surfaced": int(surfaced),
                 "total_engaged": int(engaged), "total_expired": int(expired), "queue_size": int(active),
                 "watching": int(watching), "total_scored": int(scored), "total_unused": int(unused),
                 "watch_dropped": int(dropped),

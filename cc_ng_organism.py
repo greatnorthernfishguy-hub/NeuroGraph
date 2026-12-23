@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-23 01:58] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; EIGHTH outside review) -- cc_cause_stats shows
+#   pending_pair_names_not_checked (SynapseStore.cofire_tally_by_name()). Why: a feed that cannot ask which node a
+#   name is leaves the kept scores as they were, and that must be visible. How: read when the wheel has it.
 # [2026-12-23 01:33] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; SEVENTH outside review) -- cc_cause_stats shows
 #   pending_pair_scores_forgotten_node_replaced (SynapseStore.cofire_tally_nodes_replaced()). Why: a pending pair's
 #   score belongs to its two nodes; what is forgotten when one is made again is counted. How: read when the wheel has it.
@@ -5291,6 +5294,11 @@ def cc_cause_stats(graph) -> dict:
         _tr = getattr(getattr(graph, "synapses", None), "cofire_tally_nodes_replaced", None)
         if _tr is not None:
             out["pending_pair_scores_forgotten_node_replaced"] = int(_tr())
+        # [2026-12-23 01:58] names a pending-pair feed could not ask the node store about (should stay 0 on a mind
+        # whose cause mark is stepped)
+        _tn = getattr(getattr(graph, "synapses", None), "cofire_tally_by_name", None)
+        if _tn is not None:
+            out["pending_pair_names_not_checked"] = int(_tn())
         if hasattr(hes, "cause_mark_on"):
             out["mark_on_group_store"] = bool(hes.cause_mark_on())
         if hasattr(hes, "cause_read_lost"):
