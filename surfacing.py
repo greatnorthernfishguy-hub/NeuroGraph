@@ -17,6 +17,14 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 17:30] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; second outside review, law review #20593)
+# What: tuning_stats()["outcome"]["arrivals"] reads the settle-once wheel (NodeStore.sf_arrival_ends): settled,
+#       void by cause, void_share, parts and watches a void touched, cues_told, cue_given_after_settlement; the
+#       holes are six numbers there. sync_tuning switches the queue under the graph's step lock (_switch_tuning).
+# Why:  design docs superpowers/specs/2026-12-21-self-tuner-outcome-design.md sections 16, 17: an arrival is
+#       counted once, from one record; a void arrival must never be silent (Josh P370). Finding 7 of the second
+#       outside review: the switch was made beside the lock an arrival is said under.
+# How:  read-only for the stats; the older wheel's shapes are still read where the wheel is older.
 # [2026-12-22 16:22] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; outside review of the arrival outcome) -- three edge counters
 # What: outcome["arrivals"] adds cue_given_after_a_score, cue_given_after_the_response,
 #       watches_closed_node_replaced when the wheel has NodeStore.sf_arrival_edges.
@@ -417,6 +425,18 @@ class SurfacingMonitor:
                 logger.error("surfacing_selftune is on but the graph's node store has no self-tuning queue: "
                              "surfacing stays on the existing paths")
             return False
+        # [2026-12-22 17:30] the switch is made under the graph's step lock (re-entrant): saying an arrival reads
+        # "is the queue on" and speaks under that same lock, and a switch made beside it left that read stale
+        lock = getattr(self._graph, "_step_lock", None)
+        if lock is not None:
+            with lock:
+                self._switch_tuning(nodes, want, graph_config)
+        else:
+            self._switch_tuning(nodes, want, graph_config)
+        return want
+
+    def _switch_tuning(self, nodes: Any, want: bool, graph_config: Dict[str, Any]) -> None:
+        """The switch itself (sync_tuning calls it, under the step lock when the graph has one)."""
         if bool(nodes.sf_stats()[0]) != want:
             saved = graph_config.get("surfacing_threshold_ratio") if want else None
             try:
@@ -429,7 +449,6 @@ class SurfacingMonitor:
                 nodes.sf_configure(want)
             if want:
                 self._restore_weights(nodes, graph_config.get("surfacing_tuned_weights"))
-        return want
 
     def _restore_weights(self, nodes: Any, saved: Any) -> bool:
         """[2026-11-24] Hand the saved self-tuned weights (persist_tuning's dict) back to the queue's tuner. A
@@ -552,18 +571,44 @@ class SurfacingMonitor:
                                "dropped_at_cap": int(dropped), "parts_counted": int(parts), "open": int(open_),
                                "response_life_steps": (None if life != life or life == float("inf") else float(life)),
                                "mind_rate": float(mind)}
-            if len(a) > 10:
+            # [2026-12-22 17:30] the settle-once wheel (it has sf_arrival_ends): an arrival is counted on the nodes
+            # and given to the watches ONCE, when its response has been read whole; how each one ended is counted.
+            # void = its response could not be read whole: on no node's count, in no watch's outcome. A void rate
+            # that stays high starves the tuner without any error: read void / said in every run.
+            ends = getattr(nodes, "sf_arrival_ends", None)
+            if ends is not None:
+                settled, v_gap, v_none, v_load, v_off, v_parts, v_watches, unbound, stray = ends()
+                void = int(v_gap) + int(v_none) + int(v_load) + int(v_off)
+                e = nodes.sf_arrival_edges()
+                out["arrivals"].update({
+                    "parts_for_a_gone_node": int(a[8]), "parts_own_cue": int(a[9]), "cues_told": int(a[10]),
+                    "settled": int(settled), "void": void,
+                    "void_mark_left_a_gap": int(v_gap), "void_no_report_in_a_queue_step": int(v_none),
+                    "void_checkpoint_loaded": int(v_load), "void_queue_switched_off": int(v_off),
+                    "void_share": (void / float(said)) if said else None,
+                    "parts_let_go_with_void": int(v_parts), "watches_that_met_a_void": int(v_watches),
+                    "watches_never_bound": int(unbound), "parts_for_no_open_arrival": int(stray),
+                    "cue_given_after_settlement": int(e[0]), "watches_closed_node_replaced": int(e[1])})
+            elif len(a) > 10:
                 out["arrivals"].update({"parts_for_a_gone_node": int(a[8]), "parts_refused_own_cue": int(a[9]),
                                         "cue_arrivals_taken_off_a_count": int(a[10])})
-            # [outside review 12-22 16:10] the declared edges, counted (a wheel without them: the keys are absent)
-            edges = getattr(nodes, "sf_arrival_edges", None)
-            if edges is not None:
-                e = edges()
-                out["arrivals"].update({"cue_given_after_a_score": int(e[0]), "cue_given_after_the_response": int(e[1]),
-                                        "watches_closed_node_replaced": int(e[2])})
+                # [outside review 12-22 16:10] the declared edges, counted (a wheel without them: the keys are absent)
+                edges = getattr(nodes, "sf_arrival_edges", None)
+                if edges is not None:
+                    e = edges()
+                    out["arrivals"].update({"cue_given_after_a_score": int(e[0]),
+                                            "cue_given_after_the_response": int(e[1]),
+                                            "watches_closed_node_replaced": int(e[2])})
         # [2026-12-22 outside review] where the watches' record had holes (a wheel without it: the keys are absent)
         holes = getattr(nodes, "sf_outcome_holes", None)
-        if holes is not None:
+        if holes is not None and getattr(nodes, "sf_arrival_ends", None) is not None:
+            # the settle-once wheel: six numbers (a gain taken back as a cue and a second firing in one arrival no
+            # longer exist as events: both are read once, from the arrival's record, at its settlement)
+            broken, dropped, unreported, repeated, unlived, no_arr = holes()
+            out.update({"watches_closed_broken": int(broken), "reports_thrown_away": int(dropped),
+                        "firings_not_reported": int(unreported), "reports_repeated": int(repeated),
+                        "watches_closed_unlived": int(unlived), "watches_met_no_arrival": int(no_arr)})
+        elif holes is not None:
             h = holes()
             broken, dropped, unreported, withdrawn = h[:4]
             out.update({"watches_closed_broken": int(broken), "reports_thrown_away": int(dropped),

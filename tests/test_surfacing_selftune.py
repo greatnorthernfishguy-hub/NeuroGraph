@@ -1,4 +1,9 @@
 # ---- Changelog ----
+# [2026-12-22 17:34] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308) -- the settle-once form of the arrival outcome
+# What: the cue test reads the arrival's settlement (parts_own_cue, cues_told, settled, void) in place of the
+#       removed take-back counters; the arrival slots include at_cap and refused.
+# Why:  design docs superpowers/specs/2026-12-21-self-tuner-outcome-design.md sections 16, 17.
+# How:  needs the wheel with NodeStore.sf_arrival_ends.
 # [2026-12-22 16:00] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; law review #20575 of the arrival outcome) -- tests moved to
 #   the repaired rule. What: only first contact says an arrival (a kept deposit, the mind's own reply among them,
 #   says none: new test); the queue-off and busy-lock cases each have their own counter (new test); a watch that
@@ -647,7 +652,7 @@ def test_a_cue_cannot_earn_credit_through_a_node_another_cause_marked():
     assert out["counted_later"] == 0 and out["cues_own_cause"] >= 1
 
 
-def test_what_a_cause_brought_a_queued_node_is_taken_back_when_that_cause_becomes_its_cue():
+def test_what_a_cause_brought_a_queued_node_is_left_out_when_that_cause_becomes_its_cue():
     g = _graph()
     mark = _marked(g)
     mon = _mon(g)
@@ -658,24 +663,26 @@ def test_what_a_cause_brought_a_queued_node_is_taken_back_when_that_cause_become
     _bring(g, mark, "n00", 7)                           # a prompt's cause brings it up ...
     g.step()
     g.step()
-    assert mon.tuning_stats()["outcome"]["counted_later"] == 1
+    # its part is on that arrival's own record, on nothing else yet: the response is still going on
+    assert mon.tuning_stats()["outcome"]["counted_later"] == 0
     assert mon.note_shown(["n00"], cue_source=7) == 1   # ... and the host then shows it for that same prompt
     _arrive(g, 99)                                      # another experience arrives; n00 takes no part in it
     _steps(g, 110)
     scores = mon.engagement_scores()
     assert len(scores) == (2 if _TWO_WATCHES else 1)    # the queue's watch, and the host's own
     by = {sc["source"]: sc for sc in scores}
-    # the part it took in its cue's arrival is not "what followed", and (law review 20575) is off its own count
-    # too: what is left is one arrival it took no part in, by a node that has never taken part in any. Nothing is
+    # the part it took in its cue's arrival is not "what followed", and (law review 20575) is not on its own count
+    # either: at that arrival's settlement its one record says "this node's cue" to the watch and the count alike.
+    # What is left is one arrival it took no part in, by a node that has never taken part in any. Nothing is
     # usual for it yet, so it is scored at zero, not down, and the entry ratio does not move
     out = mon.tuning_stats()["outcome"]
-    assert (out["gains_taken_back_as_cue"], out["arrivals"]["cue_arrivals_taken_off_a_count"]) == (1, 1)
+    assert (out["arrivals"]["parts_own_cue"], out["arrivals"]["cues_told"]) == (1, 1)
+    assert (out["arrivals"]["settled"], out["arrivals"]["void"]) == (2, 0)
     assert by["queue"]["excess"] == 0.0 and by["queue"]["usual_rate_per_arrival"] == 0.0
     assert mon.tuning_stats()["threshold_ratio"] == pytest.approx(0.72)
     if _TWO_WATCHES:
         assert by["shown"]["excess"] == 0.0
-        assert mon.tuning_stats()["outcome"]["counted_later"] == 1
-    assert mon.tuning_stats()["outcome"]["gains_taken_back_as_cue"] == 1
+    assert mon.tuning_stats()["outcome"]["counted_later"] == 0      # no watch was given a part: its only one was its cue's
 
 
 def test_when_the_queues_own_step_stops_running_its_watches_close_unscored_and_nothing_piles_up():
@@ -1281,7 +1288,7 @@ def test_the_door_says_the_arrival_at_first_contact_and_what_the_nudge_brought_u
     after = org.cc_cause_stats(g)
     assert {k2: after[k2] - before[k2] for k2 in after if k2.startswith("arrivals_")} == {
         "arrivals_taken": 1, "arrivals_said_again": 0, "arrivals_queue_off": 0, "arrivals_lock_busy": 0,
-        "arrivals_failed": 0, "arrivals_no_function": 0}
+        "arrivals_failed": 0, "arrivals_no_function": 0, "arrivals_at_cap": 0, "arrivals_refused": 0}
 
 
 @needs_arrival

@@ -3,6 +3,12 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-22 17:30] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; second outside review finding 8)
+# What: _cc_say_arrival counts an arrival the queue did not take by WHY (the queue's own counters read on both
+#       sides of the call, inside the step lock): arrivals_at_cap and arrivals_refused beside arrivals_said_again;
+#       both are said, first and every 100th.
+# Why:  a refusal at the cap and one for want of a cause were counted as "said again" (Josh P370: no silent failures).
+# How:  two more slots in cc_cause_stats; no behaviour change.
 # [2026-12-22 16:25] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308) -- cc_surfacing_arrived is its own function; a race in the say
 # What: (1) saying an arrival is cc_surfacing_arrived(graph, turn_id, lock_wait_s=None); cc_surfacing_present is
 #       back to (graph, turn_id) and names the present cause only (the first_contact flag is gone). (2)
@@ -5288,7 +5294,8 @@ def cc_surfacing_arrived(graph, turn_id, lock_wait_s=None) -> int:
 
 # [2026-12-22] what became of each arrival the door said: taken as new / said again inside its own response /
 # the queue is off / the step lock was busy / the call failed / this wheel has no such function
-_CC_ARRIVAL_SLOTS = ("taken", "said_again", "queue_off", "lock_busy", "failed", "no_function")
+# [17:30] and: not taken because the queue already follows as many arrivals as it holds / because it had no cause
+_CC_ARRIVAL_SLOTS = ("taken", "said_again", "queue_off", "lock_busy", "failed", "no_function", "at_cap", "refused")
 _CC_ARRIVALS = {k: 0 for k in _CC_ARRIVAL_SLOTS}
 
 
@@ -5309,9 +5316,20 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
             def _say():
                 if not nodes.sf_stats()[0]:
                     return "queue_off"
-                # "said_again" = the queue did not take it as a new arrival (its own counters say why: the same
-                # cause inside its response, no cause, or at the cap)
-                return "taken" if fn(int(k), int(graph.timestep)) else "said_again"
+                # [17:30] not taken: the queue's own counters, read on both sides of the call inside this lock, say
+                # which it was (the same cause inside its response / no cause or step / at the cap). They were all
+                # counted here as "said again".
+                read = getattr(nodes, "sf_arrivals", None)
+                before = read()[1:4] if read is not None else None
+                if fn(int(k), int(graph.timestep)):
+                    return "taken"
+                if before is not None:
+                    again, refused, dropped = (int(b) - int(a) for a, b in zip(before, read()[1:4]))
+                    if dropped:
+                        return "at_cap"
+                    if refused:
+                        return "refused"
+                return "said_again"
             lock = getattr(graph, "_step_lock", None)
             if lock is None:
                 slot = _say()
@@ -5326,11 +5344,13 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
         logger.debug("cc arrival not said: %r", exc)
     with _CC_COUNT_LOCK:
         _n = _CC_ARRIVALS[slot] = _CC_ARRIVALS[slot] + 1
-    if slot in ("lock_busy", "failed", "no_function") and (_n == 1 or _n % 100 == 0):
+    if slot in ("lock_busy", "failed", "no_function", "at_cap", "refused") and (_n == 1 or _n % 100 == 0):
         logger.warning("The self-tuning surfacing queue was NOT told an experience arrived (%s): the nodes it is "
                        "watching are not scored by it. %d such so far.",
                        {"lock_busy": "the step lock was busy", "failed": "the call failed",
-                        "no_function": "this ng_tract wheel has no sf_arrival"}[slot], _n)
+                        "no_function": "this ng_tract wheel has no sf_arrival",
+                        "at_cap": "it already follows as many arrivals as it holds",
+                        "refused": "it had no cause or no step"}[slot], _n)
 
 
 def cc_cause_seed(graph, ids, currents=None, source=None) -> int:
