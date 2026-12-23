@@ -17,6 +17,12 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-22 21:20] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review 20618)
+# What: "watches_closed_unlived" is gone on the wheel that no longer keeps it (a watch that met no arrival read
+#       whole is "watches_met_no_arrival", whatever the reason); arrivals["node_counts_mended_at_load"]; sync_tuning
+#       warns when arrivals are open and the queue's own step has not run since the last sync.
+# Why:  law review 20618 findings 1, 7, 8; design page section 19.
+# How:  read-only; keyed on the shapes the wheel returns (sf_outcome_holes five numbers, sf_arrival_edges four).
 # [2026-12-22 19:57] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; third outside review)
 # What: the arrivals' ends are read from ONE call (twelve numbers: said and open come with settled and void, so a
 #       status cannot show more void than said); a fifth void cause (a report that did not read the response
@@ -423,6 +429,8 @@ class SurfacingMonitor:
         The ONE place the queue is switched: called at construction and by the host on its own clock (the laptop
         daemon: before each save), never from a read. On a switch-on the learned ratio saved in
         graph.config['surfacing_threshold_ratio'] (when it is a finite number) is handed back to the queue.
+        [2026-12-22] It also SAYS (log only, nothing written to the mind) when arrivals went void or the queue's
+        step has stopped with arrivals open (_say_voids): this is the host's own clock, and a read must not log.
         Returns whether the queue is on afterwards."""
         graph_config = getattr(self._graph, 'config', {})
         want = bool(graph_config.get("surfacing_selftune"))
@@ -463,6 +471,15 @@ class SurfacingMonitor:
         if len(e) != 12:                # an older wheel's shape (its voids are in tuning_stats under their old names)
             return
         now, said = [int(x) for x in e[1:6]], int(e[10])
+        # [21:20, law review 20618] arrivals are open and the queue's own step has not run since the last sync:
+        # nothing can settle or go void while it does not, so no void would ever be said. Said here, each time.
+        steps = int(nodes.sf_stats()[2])
+        was = self.__dict__.get("_voids_steps")
+        if int(e[11]) and was == steps:
+            logger.warning("Self-tuning surfacing queue: %d arrival(s) are open and the queue's own step has not "
+                           "run since the last sync (still at step %d): the mind's clock may be stopped (LAW 8). "
+                           "Nothing is settled or scored while it is.", int(e[11]), steps)
+        self.__dict__["_voids_steps"] = steps
         seen = self.__dict__.setdefault("_voids_said", [0] * 5)
         for k, n in enumerate(now):
             if n and (seen[k] == 0 or n // 100 > seen[k] // 100):
@@ -635,6 +652,8 @@ class SurfacingMonitor:
                     "watches_never_bound": int(unbound), "parts_for_no_open_arrival": int(stray),
                     "cue_given_after_settlement": int(e[0]), "watches_closed_node_replaced": int(e[1]),
                     "watches_closed_checkpoint_loaded": int(e[2])})
+                if len(e) > 3:      # [21:20] saved node pairs (took part in more than existed for) made whole at load
+                    out["arrivals"]["node_counts_mended_at_load"] = int(e[3])
             elif len(a) > 10:
                 out["arrivals"].update({"parts_for_a_gone_node": int(a[8]), "parts_refused_own_cue": int(a[9]),
                                         "cue_arrivals_taken_off_a_count": int(a[10])})
@@ -650,10 +669,13 @@ class SurfacingMonitor:
         if holes is not None and getattr(nodes, "sf_arrival_ends", None) is not None:
             # the settle-once wheel: six numbers (a gain taken back as a cue and a second firing in one arrival no
             # longer exist as events: both are read once, from the arrival's record, at its settlement)
-            broken, dropped, unreported, repeated, unlived, no_arr = holes()
+            h = holes()
+            broken, dropped, unreported, repeated = h[:4]
             out.update({"watches_closed_broken": int(broken), "reports_thrown_away": int(dropped),
                         "firings_not_reported": int(unreported), "reports_repeated": int(repeated),
-                        "watches_closed_unlived": int(unlived), "watches_met_no_arrival": int(no_arr)})
+                        "watches_met_no_arrival": int(h[-1])})
+            if len(h) > 5:      # [21:20] a wheel from before the watch's own "no step read" went (law review 20618)
+                out["watches_closed_unlived"] = int(h[4])
         elif holes is not None:
             h = holes()
             broken, dropped, unreported, withdrawn = h[:4]

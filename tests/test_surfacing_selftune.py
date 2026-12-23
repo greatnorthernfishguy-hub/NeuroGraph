@@ -1,4 +1,12 @@
 # ---- Changelog ----
+# [2026-12-22 21:25] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review 20618) -- the watch keeps no coverage of its own
+# What: "watches_closed_unlived" is read only where a wheel still has it (_why adds it to "met no arrival"); the
+#       trace-out-in-one-step test is turned round (a watch that met an arrival read whole is scored; with no
+#       arrival it is counted as having met none); the third-review marker tells the five-number wheel from the
+#       old one by the settle-once function (it would have skipped its tests in silence). New: open arrivals with
+#       the queue's step not running are said at the next sync.
+# Why:  law review 20618 findings 1 and 8; design page section 19.
+# How:  needs the wheel from ng-tract-rs d56ed79.
 # [2026-12-22 20:25] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; third outside review) -- coverage is on the arrival alone
 # What: twelve tests that read "watches_closed_unread" (removed with the watch's own coverage) now read WHY nothing
 #       was scored (_why: the arrival void for want of a report, by a gap, by a report that was not whole; the watch
@@ -144,7 +152,9 @@ needs_second_review = pytest.mark.skipif(not _TWO_WATCHES, reason="installed ng_
 def _third_review():
     g = S.graph_of(NF, "native")
     fn = getattr(g.nodes, "sf_outcome_holes", None)
-    return fn is not None and len(fn()) >= 6
+    # [2026-12-22 21:20] five numbers again once the watch's own "no step read" went: told apart from the wheel
+    # before that review by the settle-once function
+    return fn is not None and (len(fn()) >= 6 or hasattr(g.nodes, "sf_arrival_ends"))
 
 
 _THIRD = _TWO_WATCHES and _third_review()
@@ -202,11 +212,12 @@ def test_a_warm_node_enters_the_queue_a_cool_one_and_a_firing_one_do_not():
 
 def _why(out):
     """[2026-12-22 20:10] Why nothing was scored, as the queue counts it: (arrivals void for want of a report, void
-    because a report left a gap, void because a report did not read the response whole, watches closed with no
-    step read after their showing, watches that met no arrival they could be scored over)."""
+    because a report left a gap, void because a report did not read the response whole, watches that met no
+    arrival they could be scored over). [21:20] "No step read after the showing" is no longer its own count (the
+    watch keeps nothing of its own about what was read): on a wheel that still has it, it is added to the last."""
     a = out.get("arrivals", {})
     return (a.get("void_no_report_in_a_queue_step"), a.get("void_mark_left_a_gap"), a.get("void_report_not_whole"),
-            out.get("watches_closed_unlived"), out.get("watches_met_no_arrival"))
+            out.get("watches_met_no_arrival", 0) + out.get("watches_closed_unlived", 0))
 
 
 def _steps(g, n):
@@ -290,7 +301,7 @@ def test_on_a_mind_with_no_cause_mark_nothing_is_scored_and_the_status_says_so()
     assert mon.engagement_scores() == []
     st = mon.tuning_stats()
     assert (st["total_scored"], st["threshold_ratio"], st["watching"]) == (0, 0.72, 0)
-    assert _why(st["outcome"]) == (0, 0, 0, 2, 0) and st["outcome"]["firings_reported"] == 0   # no step read after either showing
+    assert _why(st["outcome"]) == (0, 0, 0, 2) and st["outcome"]["firings_reported"] == 0   # no step read after either showing
     assert st["outcome"]["mark_read_to"] is None
 
 
@@ -784,7 +795,7 @@ def test_a_mark_taken_away_mid_watch_leaves_the_watch_unscored():
     _steps(g, 110)
     assert mon.engagement_scores() == []
     out = mon.tuning_stats()["outcome"]
-    assert _why(out) == (1, 0, 0, 0, 1)                 # the arrival is void for want of a report; nothing is left to score over
+    assert _why(out) == (1, 0, 0, 1)                 # the arrival is void for want of a report; nothing is left to score over
     assert (out["arrivals"]["said"], out["arrivals"]["settled"], out["arrivals"]["watches_that_met_a_void"]) == (1, 0, 1)
 
 
@@ -805,6 +816,27 @@ def test_a_void_arrival_is_said_out_loud_once_by_its_cause_and_not_again_at_ever
         mon.sync_tuning()
     said = [r.getMessage() for r in caplog.records if "VOID" in r.getMessage()]
     assert len(said) == 1 and "no report of the cause mark" in said[0] and "1 arrivals were said" in said[0]
+
+
+@pytest.mark.skipif(getattr(NF.ng_tract.NodeStore, "sf_arrival_refusals", None) is None,
+                    reason="installed ng_tract is older than the third review's arrival counters")
+def test_arrivals_left_open_while_the_queues_step_does_not_run_are_said_at_the_next_sync(caplog):
+    """[2026-12-22 21:20, law review 20618 finding 8] Nothing settles or goes void while the queue's own step does
+    not run, so no void would ever be said. The host's sync says it when the step count has not moved since the
+    sync before and arrivals are open; not while the mind steps."""
+    g = _graph()
+    _marked(g)
+    mon = _mon(g)
+    g.step()
+    _arrive(g, 99)
+    with caplog.at_level("WARNING", logger="neurograph.ces.surfacing"):
+        mon.sync_tuning()
+        g.step()
+        mon.sync_tuning()                               # the mind stepped in between: nothing to say
+        assert not [r for r in caplog.records if "has not" in r.getMessage()]
+        mon.sync_tuning()                               # and now it did not
+    said = [r.getMessage() for r in caplog.records if "has not" in r.getMessage()]
+    assert len(said) == 1 and "1 arrival(s) are open" in said[0] and "LAW 8" in said[0]
 
 
 # ---- [2026-12-22] second outside review (Codex): each remaining finding as it shows on a real mind ----
@@ -881,7 +913,7 @@ def test_one_step_the_mark_did_not_report_on_leaves_the_watch_unscored():
     # report while the arrival's response is going on. That arrival is void for everyone, by its cause, and the
     # part n05 took in it is counted nowhere (before: counted, on a watch that was then thrown away).
     arr = out["arrivals"]
-    assert _why(out) == (1, 0, 0, 0, 1) and out["counted_later"] == 0
+    assert _why(out) == (1, 0, 0, 1) and out["counted_later"] == 0
     assert (arr["said"], arr["settled"], arr["void"], arr["void_no_report_in_a_queue_step"]) == (1, 0, 1, 1)
     assert arr["watches_that_met_a_void"] == 1 and arr["parts_counted"] == 0
 
@@ -1057,7 +1089,7 @@ def test_a_step_with_neither_a_queue_step_nor_a_report_leaves_the_watch_unscored
     _steps(g, 110)
     assert mon.engagement_scores() == []
     out = mon.tuning_stats()["outcome"]
-    assert _why(out) == (0, 1, 0, 0, 1) and out["counted_later"] == 0    # the arrival is void: its reports left a gap
+    assert _why(out) == (0, 1, 0, 1) and out["counted_later"] == 0    # the arrival is void: its reports left a gap
 
 
 @needs_third_review
@@ -1079,7 +1111,7 @@ def test_a_watched_node_the_mark_cannot_read_is_left_unscored():
         if t == 3:
             g.nodes["n05"].intrinsic_excitability = 1.0
     assert mon.engagement_scores() == []
-    assert _why(mon.tuning_stats()["outcome"]) == (0, 0, 1, 0, 1)    # void: a report did not read every node
+    assert _why(mon.tuning_stats()["outcome"]) == (0, 0, 1, 1)    # void: a report did not read every node
 
 
 @needs_third_review
@@ -1101,11 +1133,13 @@ def test_nodes_shown_to_learn_from_after_a_showing_without_inputs_still_teach_th
 
 
 @needs_third_review
-@pytest.mark.parametrize("seconds, scored", [(87, 2), (90, 0)])
-def test_lived_time_running_a_trace_out_inside_one_step_scores_neither_watch_of_the_node(seconds, scored):
-    """Finding 5. The queue's watch and the host's showing of one node, and then 90 lived seconds in one step (a
-    whole trace at 3 s a step): no step after either showing was read, so neither has an outcome and both are
-    counted. At 87 seconds both live to be read, and both are scored."""
+@pytest.mark.parametrize("seconds, arrives, scored", [(87, True, 2), (90, True, 2), (90, False, 0)])
+def test_lived_time_running_a_trace_out_inside_one_step_leaves_the_watch_the_arrival_it_met(seconds, arrives, scored):
+    """The queue's watch and the host's showing of one node, and then 90 lived seconds in one step (a whole trace at
+    3 s a step). [2026-12-22 21:20, law review 20618] An experience that arrived while the trace was still up was
+    met, its response is read whole, and both watches are scored over it, as at 87 seconds. With no arrival there
+    is nothing to score and both are counted as having met none. (Before: the watch asked for itself whether a
+    step after its showing had been read, and threw the arrival's result away.)"""
     g, mark, mon = _shown_mind()
     g.config.update(node_homeo_evidence_enabled=True, node_homeo_input_evidence_enabled=True,
                     syn_scale_evidence_enabled=True)
@@ -1115,14 +1149,15 @@ def test_lived_time_running_a_trace_out_inside_one_step_scores_neither_watch_of_
     g.step()
     assert _ids(mon) == ["n05"]
     assert mon.note_shown(["n05"], learn=False) == 1
-    _arrive(g, 99)
+    if arrives:
+        _arrive(g, 99)
     g.nodes.lived_clock_set(seconds)
     g.step()
     g.nodes.lived_clock_set(seconds + 6)
     _steps(g, 110)
     assert len(mon.engagement_scores()) == scored
     out = mon.tuning_stats()["outcome"]
-    assert "watches_closed_unread" not in out and out["watches_closed_unlived"] == 2 - scored
+    assert "watches_closed_unread" not in out and _why(out) == (0, 0, 0, 2 - scored)
 
 
 @needs_third_review
@@ -1216,7 +1251,7 @@ def test_a_step_nobody_read_is_a_hole_however_soon_after_the_showing(before):
     g.synapses.set_cause_mark(NF.ng_tract.EvokedMark())
     _steps(g, 110)
     assert mon.engagement_scores() == []
-    assert _why(mon.tuning_stats()["outcome"]) == (0, 1, 0, 0, 1)    # void: the reports left a gap in its response
+    assert _why(mon.tuning_stats()["outcome"]) == (0, 1, 0, 1)    # void: the reports left a gap in its response
 
 
 
@@ -1321,7 +1356,7 @@ def test_a_showing_before_the_minds_first_step_is_not_moved_over_a_step_nobody_r
     _steps(g, 110)
     assert mon.engagement_scores() == []
     # said before the queue's first step: no report came in a queue step of its response; a step later: a gap
-    assert _why(mon.tuning_stats()["outcome"]) == ((1, 0, 0, 0, 1) if before == 0 else (0, 1, 0, 0, 1))
+    assert _why(mon.tuning_stats()["outcome"]) == ((1, 0, 0, 1) if before == 0 else (0, 1, 0, 1))
 
 
 # ---- [2026-12-22] the door says when an experience arrived (cc_ng_organism.cc_surfacing_arrived) ----
