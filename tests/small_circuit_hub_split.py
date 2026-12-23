@@ -1,5 +1,5 @@
 # ---- Changelog ----
-# [2026-12-22 16:20] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review #20575) -- CREATE
+# [2026-12-22 16:07] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review #20575) -- CREATE
 # What: reads the small outcome rig (small_circuit_outcome_signals.py) and splits, for the hub H and the node TB,
 #       every non-cue arrival met inside a showing's window by what the node did: took part at once; took part by
 #       a later firing the mark gave to that cause; fired at once and the mark named another cause; did not fire
