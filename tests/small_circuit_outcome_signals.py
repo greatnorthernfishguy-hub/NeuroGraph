@@ -1,4 +1,11 @@
 # ---- Changelog ----
+# [2026-12-22 16:15] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review #20575) -- a late score goes to ITS showing
+# What: a watch that met an arrival it took no part in is now scored when that response is over (up to 69 steps
+#       after its trace ran out), which is inside the NEXT period. The rig threw such a score away at the next
+#       period's first drain or gave it to the next showing. Scores drained in the first 26 steps of a period now
+#       go to the showing before (a new watch cannot be scored before step 32 of its own period); settle() runs
+#       the last responses out at the end of a rig.
+# Why:  the rerun on the repaired wheel read "scored 0" for the relevant nodes in the bursty case: the rig, not the rule.
 # [2026-12-22 15:08] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308) -- the rerun on the BUILT arrival outcome
 # What: (1) the rig says each outside experience's arrival to the store (NodeStore.sf_arrival, the function the
 #       door calls) when its cause is first laid: the cue, the consequence, the unrelated event. The Tonic is not an
@@ -111,6 +118,20 @@ class Rig:
             self.events.append((i, kind, cause))
         self.fired.append(set(self.g.step().fired_node_ids))
 
+    def late(self):
+        """Scores of the showing BEFORE: its watches waited for the responses they met to end."""
+        got = {s["node_id"]: s for s in self.mon.engagement_scores(drain=True) if s["source"] == "shown"}
+        if got and self.trials:
+            for nid, sc in got.items():
+                assert nid not in self.trials[-1]["tuner"], (nid, len(self.trials))
+                self.trials[-1]["tuner"][nid] = sc
+            self.late_scores = getattr(self, "late_scores", 0) + len(got)
+
+    def settle(self):
+        for _ in range(120):
+            self.step()
+        self.late()
+
     def period(self, env):
         """One period of PERIOD steps. env None = warm-up (no cue, no showing)."""
         t0 = len(self.fired)
@@ -120,7 +141,9 @@ class Rig:
         if env is None:
             self.at(t0 + r.randrange(PERIOD), "conseq")
             self.at(t0 + r.randrange(PERIOD), "tonic")
-            for _ in range(PERIOD):
+            for k in range(PERIOD):
+                if k == 26:
+                    self.late()
                 self.step()
             return
         cue = self.at(t0, "cue")
@@ -153,11 +176,13 @@ class Rig:
             self.at(t0 + 10 if env == "cued" else t0 + 3 + r.randrange(PERIOD - 3), "conseq")
         self.step()
         self.step()
-        self.mon.engagement_scores(drain=True)
+        self.late()
         show = len(self.fired)
         ema = {n: float(self.g.nodes[n].firing_rate_ema) for n in WATCHED}
         added = self.mon.note_shown(list(WATCHED), learn=False, cue_source=cue)
-        for _ in range(PERIOD - 2):
+        for k in range(PERIOD - 2):
+            if k == 24:
+                self.late()
             self.step()
         tuner = {s["node_id"]: s for s in self.mon.engagement_scores(drain=True) if s["source"] == "shown"}
         self.trials.append({"env": env, "show": show, "cue": cue, "ema": ema, "tuner": tuner, "added": added})
@@ -280,6 +305,8 @@ def run(seed=11):
         d.period(None)
     for _ in range(TRIALS):
         d.period("together")
+    for rig in (a, b, c, d):
+        rig.settle()
     logging.disable(logging.NOTSET)
     out = {"cued": outcomes(a, "cued"), "reversed": outcomes(a, "reversed"), "shuffled": outcomes(b, "shuffled"),
            "bursty": outcomes(c, "bursty"), "together": outcomes(d, "together")}
