@@ -10,6 +10,9 @@
 #   outside look's Addendum 5 and its test corrections; law review 12-23 conditions 1, 6, 9.
 # How:  tests/small_circuit_transfer.py is the rig (run it by hand for the full read). Each test runs in its own
 #   process state as far as the cause switches go: they are environment variables, cleared before and after.
+# [2026-12-24 00:35] DudeMan CC -- the tests follow the RE-FORM (second outside review; law review 12-24): the
+#   provisional mark is on the link, the count knows no link, sleep settles from the links, nothing is removed awake,
+#   and a provisional link does not stop its own pair from holding or re-taking its place.
 # -------------------
 import os
 import sys
@@ -18,8 +21,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ng_tract = pytest.importorskip("ng_tract")
-pytestmark = pytest.mark.skipif(not hasattr(ng_tract.SynapseStore, "cofire_tally_tie"),
-                                reason="this ng_tract has no cofire_tally_tie")
+pytestmark = pytest.mark.skipif(not hasattr(ng_tract.SynapseStore, "cofire_tally_settle_provisional"),
+                                reason="this ng_tract has no cofire_tally_settle_provisional")
 
 import small_circuit_transfer as rig  # noqa: E402
 
@@ -68,7 +71,7 @@ def test_sleep_removes_an_unrepeated_tie_and_keeps_an_established_one():
     assert before == (25, 25)
     assert first == (25, 25)                 # lived once, 100 steps before the sleep: kept once
     assert second == (0, 25)                 # not lived again: gone; lived eight times: an ordinary link now
-    assert t2["tied_held"] == 0 and t2["tied_reached_bar"] == 25
+    assert t2["provisional_links"] == 0 and t2["promoted_at_bar"] == 25 and st.get("tie_promoted") == 25
     assert st.get("tie_removed_sleep") == 25 and not st.get("tie_removed_weight_risen")
     assert ab[1] < 0.05 and uv[1] > 0.5      # and the lone cue says the same
 
@@ -80,9 +83,12 @@ def test_an_old_tie_is_removed_at_the_sleep_and_its_cue_stirs_nothing():
     assert ab[1] < 0.05 and uv[1] > 0.5
 
 
-# ---- [2026-12-23 23:59] the first outside review of the tie (REJECT, eight): one test per finding it reproduced ----
-def _lived_ab(extra=None, uv=0):
-    """A then B once under one cause (and nothing else); returns the mind with its 25 ties held."""
+# ---- [2026-12-24] the two outside reviews of the tie (REJECT, eight and eight), in the re-formed mechanism ----
+PROV = {"creation_mode": "first_contact", "provisional": True, "born_weight": 0.1}
+
+
+def _lived_ab(extra=None):
+    """A then B once under one cause (and nothing else); returns the mind with its 25 provisional links."""
     import logging
     logging.disable(logging.WARNING)
     try:
@@ -100,32 +106,67 @@ def _lived_ab(extra=None, uv=0):
     return g
 
 
-def _ab_ids(g):
-    return [g._find_synapse(a, b).synapse_id for a in rig.ids("A") for b in rig.ids("B")
-            if g._find_synapse(a, b) is not None]
-
-
-def test_a_tie_whose_link_another_hand_removed_crosses_like_any_pair():      # finding 1
-    g = _lived_ab({"sprout_tally_horizon_steps": 3000.0})
-    assert len(_ab_ids(g)) == 25
-    for sid in _ab_ids(g):
-        g._remove_synapse_internal(sid)
-    assert len(_ab_ids(g)) == 0
-    for k in range(6):                       # lived again and again: the pair reaches the bar
+def _again(g, tag, first="A", then="B"):
+    import logging
+    logging.disable(logging.WARNING)
+    try:
         for _ in range(8):
             g.step()
-        rig.give(g, ("A",), "cc:conv::ab%d" % k)
+        rig.give(g, (first,), "cc:conv::%s" % tag)
         g.step(); g.step()
-        rig.give(g, ("B",), "cc:conv::ab%d" % k)
+        rig.give(g, (then,), "cc:conv::%s" % tag)
         g.step(); g.step()
-    ts = dict(g.synapses.cofire_tally_tie_stats())
-    assert ts["tied_at_bar_link_gone"] == 25 and ts["tied_reached_bar"] == 0
-    assert len(_ab_ids(g)) == 25             # the links were made again, as for any pair at the bar
+    finally:
+        logging.disable(logging.NOTSET)
 
 
-def test_one_failed_removal_does_not_strand_the_rest(monkeypatch):           # finding 2
+def _ab(g, x="A", y="B"):
+    return [g._find_synapse(a, b) for a in rig.ids(x) for b in rig.ids(y) if g._find_synapse(a, b) is not None]
+
+
+def test_a_first_meeting_link_is_born_with_its_own_note():
     g = _lived_ab()
-    ids_ = _ab_ids(g)
+    links = _ab(g)
+    assert len(links) == 25
+    for syn in links:
+        m = dict(syn.metadata)
+        assert m.get("creation_mode") == "first_contact" and m.get("provisional") is True
+        assert abs(m.get("born_weight") - syn.weight) < 1e-9
+    assert g.first_contact_status() == {"placed": 25, "provisional_links": 25, "provisional_with_place": 25,
+                                        "promoted_at_bar": 0}
+
+
+def test_a_link_another_hand_removed_is_simply_made_at_the_bar_like_any_pair():      # review 1, finding 1
+    g = _lived_ab({"sprout_tally_horizon_steps": 3000.0})
+    for syn in _ab(g):
+        g._remove_synapse_internal(syn.synapse_id)
+    assert len(_ab(g)) == 0
+    for k in range(6):                       # lived again and again: the pair reaches the bar
+        _again(g, "ab%d" % k)
+    links = _ab(g)
+    assert len(links) == 25                  # every pair linked again, none twice
+    fc, st = g.first_contact_status(), g._sprout_tally_stats_dict()
+    ordinary = [x for x in links if not dict(x.metadata).get("provisional")]
+    # the ten-a-call limit on links MADE at the bar is today's rail: 10 are made there; the pairs it stopped gave up
+    # their place, meet again as first meetings, and are provisional links holding a place (nothing is orphaned)
+    assert len(ordinary) == 10 and st.get("blocked_cap") == 15
+    assert fc["provisional_links"] == 15 and fc["provisional_with_place"] == 15
+
+
+def test_more_than_ten_pairs_at_the_bar_are_all_promoted():
+    """[2026-12-24] the per-call limit bounds links MADE; a provisional link that reached the bar is promoted first."""
+    g = _lived_ab({"sprout_tally_horizon_steps": 3000.0})
+    for k in range(6):
+        _again(g, "ab%d" % k)
+    fc, st = g.first_contact_status(), g._sprout_tally_stats_dict()
+    assert st.get("tie_promoted") == 25 and not st.get("blocked_cap")
+    assert fc["provisional_links"] == 0 and fc["promoted_at_bar"] == 25 and len(_ab(g)) == 25
+    g._sprout_tally_sleep_retract()
+    assert len(_ab(g)) == 25
+
+
+def test_a_removal_that_fails_is_met_again_at_the_next_sleep(monkeypatch):           # review 1 finding 2, review 2 finding 3
+    g = _lived_ab()
     real = g._remove_synapse_internal
     state = {"n": 0}
 
@@ -135,16 +176,17 @@ def test_one_failed_removal_does_not_strand_the_rest(monkeypatch):           # f
             raise RuntimeError("injected")
         return real(sid)
     monkeypatch.setattr(g, "_remove_synapse_internal", flaky)
-    for _ in range(400):                     # the once-lived ties fade under the floor
+    for _ in range(400):                     # the once-lived pairs fade under the floor
         g.step()
     g._sprout_tally_sleep_retract()
     st = g._sprout_tally_stats_dict()
-    assert st.get("tie_remove_failed") == 1 and st.get("tie_removed_sleep") == 24
-    assert len(_ab_ids(g)) == 1 and len(ids_) == 25
-    assert dict(g.synapses.cofire_tally_tie_stats())["lost_waiting"] == 0
+    assert st.get("tie_remove_failed") == 1 and st.get("tie_removed_sleep") == 24 and len(_ab(g)) == 1
+    assert g.first_contact_status()["provisional_links"] == 1      # the one left still carries its note
+    g._sprout_tally_sleep_retract()                                # the next sleep meets it again
+    assert len(_ab(g)) == 0 and st.get("tie_removed_sleep") == 25
 
 
-def test_a_failed_creation_leaves_no_untold_link(monkeypatch):               # finding 3
+def test_a_creation_that_fails_leaves_nothing_half_made(monkeypatch):                # review 1 finding 3, review 2 finding 4
     import logging
     logging.disable(logging.WARNING)
     try:
@@ -169,30 +211,95 @@ def test_a_failed_creation_leaves_no_untold_link(monkeypatch):               # f
     finally:
         logging.disable(logging.NOTSET)
     st = g._sprout_tally_stats_dict()
-    assert st.get("first_create_failed") == 1 and st.get("first_tied") == 24 and not st.get("first_tie_not_taken")
-    assert len(_ab_ids(g)) == 24
-    assert dict(g.synapses.cofire_tally_tie_stats())["tied_held"] == 24      # every link made is held by its place
+    assert st.get("first_create_failed") == 1 and st.get("first_tied") == 24
+    links = _ab(g)
+    assert len(links) == 24 and all(dict(x.metadata).get("provisional") is True for x in links)
+    fc = g.first_contact_status()
+    assert fc["provisional_links"] == 24 and fc["provisional_with_place"] == 24 and fc["placed"] == 25
 
 
-def test_the_count_takes_a_tie_only_for_a_pair_it_just_placed():             # finding 5
+def test_a_provisional_link_whose_pair_holds_no_place_goes_at_the_sleep_and_an_ordinary_link_stays():
+    # review 1 finding 5, review 2 findings 5 and 6: nothing binds a link to a place, so a link noted provisional for
+    # a pair the count never placed (a stale list, a surprise touch, any other hand) is settled like every other one
     g = _lived_ab()
-    a, b = rig.ids("A")[0], rig.ids("B")[0]
-    sid = g._find_synapse(a, b).synapse_id
-    assert g.synapses.cofire_tally_last_firsts() == [] or (a, b) not in [tuple(x) for x in g.synapses.cofire_tally_last_firsts()]
-    assert g.synapses.cofire_tally_tie([(a, b, sid)]) == 0                   # already tied, and not a fresh placement
     u, v = rig.ids("U")[0], rig.ids("V")[0]
-    other = g.create_synapse(u, v, weight=0.1, delay=1)
-    assert g.synapses.cofire_tally_tie([(u, v, other.synapse_id)]) == 0      # a pair the count never placed
+    stray = g.create_synapse(u, v, weight=0.1, delay=1, metadata=dict(PROV)).synapse_id
+    plain = g.create_synapse(rig.ids("U")[1], rig.ids("V")[1], weight=0.1, delay=1).synapse_id
+    assert g.first_contact_status()["provisional_links"] == 26
+    g._sprout_tally_sleep_retract()          # A>B still hold their places (lived 4 steps ago)
+    assert stray not in g.synapses and plain in g.synapses and len(_ab(g)) == 25
+
+
+def test_ties_made_earlier_are_settled_with_the_setting_off():                       # review 2, finding 1
+    g = _lived_ab()
+    g.config["sprout_first_contact_enabled"] = False
+    for _ in range(400):
+        g.step()
+    assert len(_ab(g)) == 25                 # nothing is removed while awake
+    g._sprout_tally_sleep_retract()
+    assert len(_ab(g)) == 0 and g._sprout_tally_stats_dict().get("tie_removed_sleep") == 25
+
+
+def test_a_pair_that_lost_its_place_and_recurs_takes_it_again_and_is_kept():         # law review 12-24, option C
+    ex = {"sprout_tally_horizon_steps": 3000.0}
+    g = _lived_ab(ex)
+    assert g.synapses.cofire_tally_clear() == 25          # the count is lost (as at a restart: it is not saved)
+    assert g.first_contact_status()["provisional_with_place"] == 0 and len(_ab(g)) == 25
+    _again(g, "ab2")                                      # the experience is lived again
+    fc = g.first_contact_status()
+    assert fc["provisional_with_place"] == 25 and fc["provisional_links"] == 25 and len(_ab(g)) == 25   # no second link
+    g._sprout_tally_sleep_retract()
+    assert len(_ab(g)) == 25
+    # and the same loss with no recurrence: gone at the sleep
+    h = _lived_ab(ex)
+    h.synapses.cofire_tally_clear()
+    h._sprout_tally_sleep_retract()
+    assert len(_ab(h)) == 0
+
+
+def test_a_provisional_link_the_other_way_round_still_blocks_the_pair():             # law review 12-24, condition 1
+    import logging
+    logging.disable(logging.WARNING)
+    try:
+        rig.causes_on()
+        g = rig.bare1(ON)
+        for _ in range(5):
+            g.step()
+        for a in rig.ids("A"):
+            for b in rig.ids("B"):
+                g.create_synapse(b, a, weight=0.001, delay=1, metadata=dict(PROV))      # later -> earlier
+    finally:
+        logging.disable(logging.NOTSET)
+    _again(g, "ab")
+    assert len(_ab(g)) == 0 and len(_ab(g, "B", "A")) == 25
+    assert g.first_contact_status()["placed"] == 0
+
+
+def test_the_note_is_saved_with_the_link(tmp_path):                                  # law review 12-24, condition 6
+    g = _lived_ab()
+    before = g.first_contact_status()["provisional_links"]
+    path = str(tmp_path / "mind.msgpack")
+    g.checkpoint(path)
+    import logging
+    logging.disable(logging.WARNING)
+    try:
+        h = rig.bare1(ON)
+        h.restore(path)
+    finally:
+        logging.disable(logging.NOTSET)
+    after = h.first_contact_status()
+    assert before == 25 and after["provisional_links"] == 25
+    assert after["provisional_with_place"] == 0          # the count is not saved: said, counted, and settled at sleep
 
 
 @pytest.mark.parametrize("keep", [0, 0.0, 1, 1.5, True, "half"])
-def test_a_settling_the_sleep_could_not_run_makes_no_tie(keep):              # finding 6
+def test_a_settling_the_sleep_could_not_run_makes_no_tie(keep):                      # review 1, finding 6
     out, wiring, stats = rig.one_experience({"sprout_first_contact_enabled": True, "sprout_tally_sleep_keep": keep},
                                             repeats=1, spacing=22, cause=True, show=False)
     assert wiring == "none" and not stats.get("first_tied")
 
 
-def test_a_sleep_with_the_setting_off_reads_no_birth_weight_setting():       # finding 7
+def test_a_sleep_with_the_setting_off_reads_no_birth_weight_setting():               # review 1, finding 7
     import logging
     logging.disable(logging.WARNING)
     try:
@@ -205,9 +312,9 @@ def test_a_sleep_with_the_setting_off_reads_no_birth_weight_setting():       # f
         logging.disable(logging.NOTSET)
 
 
-def test_a_removed_tie_is_judged_against_the_weight_it_was_tied_at():        # finding 7, second half
+def test_a_removed_link_is_judged_against_the_weight_it_was_born_at():               # review 1, finding 7
     g = _lived_ab()
-    sid = _ab_ids(g)[0]
+    sid = _ab(g)[0].synapse_id
     g.synapses[sid].weight = 0.15                                            # learning raised it
     g.config["initial_sprouting_weight"] = 0.2                               # the setting changed since
     for _ in range(400):

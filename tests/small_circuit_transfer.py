@@ -357,14 +357,14 @@ def sleep_settles(extra=None, uv=3, wait=0, second_after=None, show=True):
         for _ in range(wait):
             g.step()
         n = lambda: (len(links(g, "A", "B")), len(links(g, "U", "V")))
-        rows = [("before the sleep", n(), dict(g.synapses.cofire_tally_tie_stats()))]
+        rows = [("before the sleep", n(), dict(g.first_contact_status()))]
         g._sprout_tally_sleep_retract()
-        rows.append(("after the sleep", n(), dict(g.synapses.cofire_tally_tie_stats())))
+        rows.append(("after the sleep", n(), dict(g.first_contact_status())))
         if second_after is not None:
             for _ in range(second_after):
                 g.step()
             g._sprout_tally_sleep_retract()
-            rows.append(("after a second sleep %d steps on" % second_after, n(), dict(g.synapses.cofire_tally_tie_stats())))
+            rows.append(("after a second sleep %d steps on" % second_after, n(), dict(g.first_contact_status())))
         st = dict(g._sprout_tally_stats_dict())
         ab = stir(g, "A", "B")
         uvr = stir(g, "U", "V")
@@ -373,8 +373,8 @@ def sleep_settles(extra=None, uv=3, wait=0, second_after=None, show=True):
     if show:
         print("A then B lived once; U then V lived %d time(s); %d steps to the sleep" % (uv, wait))
         for name, (a, u), ts in rows:
-            print("      %-38s links A>B %2d, U>V %2d | tied places held %s, tied pairs that reached the bar %s"
-                  % (name, a, u, ts.get("tied_held"), ts.get("tied_reached_bar")))
+            print("      %-38s links A>B %2d, U>V %2d | provisional links %s (with a place %s), made ordinary at the bar %s"
+                  % (name, a, u, ts.get("provisional_links"), ts.get("provisional_with_place"), ts.get("promoted_at_bar")))
         print("      count: %s" % ", ".join("%s %s" % (k, v) for k, v in sorted(st.items()) if v))
         print("      A alone -> B: most %.3f, mean %.3f, fired %d | U alone -> V: most %.3f, mean %.3f, fired %d"
               % (ab + uvr))
@@ -446,25 +446,25 @@ def probe_two(g, cue, steps=12, settle=30):
     return {p: (n[p], first[p], round(top[p], 3)) for p in ("B", "C")}
 
 
-def tied_report(repeats, rest=8, schedule="mixed", extra=None):
+def tied_report(repeats, rest=8, schedule="mixed", extra=None, seed=7):
     logging.disable(logging.WARNING)
     try:
         ex = {"sprout_first_contact_enabled": True, "sprout_tally_sleep_keep": 0.5}
         ex.update(extra or {})
-        g = lived_two(ex, repeats, rest, schedule)
+        g = lived_two(ex, repeats, rest, schedule, seed=seed)
         wiring, st = grown(g), dict(g._sprout_tally_stats_dict())
-        ts = dict(g.synapses.cofire_tally_tie_stats())
+        ts = dict(g.first_contact_status())
         thr = {p: round(sum(g.nodes.get(x).threshold for x in ids(p)) / N, 3) for p in ("B", "C")}
         out = {}
         for name, cue in (("A with X", ("A", "X")), ("A alone", ("A",)), ("X alone", ("X",)), ("B alone", ("B",)),
                           ("B with X", ("B", "X"))):
-            out[name] = probe_two(lived_two(ex, repeats, rest, schedule), cue)
+            out[name] = probe_two(lived_two(ex, repeats, rest, schedule, seed=seed), cue)
     finally:
         logging.disable(logging.NOTSET)
     print("each experience lived %d time(s), %s, %d steps of rest | firing point B %.3f, C %.3f" % (repeats, schedule, rest, thr["B"], thr["C"]))
     print("      links: %s" % wiring)
-    print("      count: %s | ties held %s, reached the bar %s" % (", ".join("%s %s" % (k, v) for k, v in sorted(st.items()) if v),
-                                                              ts.get("tied_held"), ts.get("tied_reached_bar")))
+    print("      count: %s | provisional links %s, made ordinary at the bar %s"
+          % (", ".join("%s %s" % (k, v) for k, v in sorted(st.items()) if v), ts.get("provisional_links"), ts.get("promoted_at_bar")))
     for name, r in out.items():
         print("      %-10s B fired %2d (first at step %s), mean charge %.3f | C fired %2d (first at step %s), mean charge %.3f"
               % (name, r["B"][0], r["B"][1], r["B"][2], r["C"][0], r["C"][1], r["C"][2]))
