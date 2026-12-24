@@ -13,6 +13,11 @@
 # [2026-12-24 00:35] DudeMan CC -- the tests follow the RE-FORM (second outside review; law review 12-24): the
 #   provisional mark is on the link, the count knows no link, sleep settles from the links, nothing is removed awake,
 #   and a provisional link does not stop its own pair from holding or re-taking its place.
+# [2026-12-24 01:02] DudeMan CC -- outside review 3 (REJECT, ten): the prune sweep never takes a provisional link; the
+#   sleep's removals are told to the save guardian's ledger and are in the sleep's record; a sleep with the count
+#   off still settles; a preview settles nothing and counts nothing; a promoted link is marked changed; the rail's
+#   order (promotion before the ten-a-call limit) tested with ten ordinary crossings first; a failure INSIDE the
+#   making of a link.
 # -------------------
 import os
 import sys
@@ -133,7 +138,7 @@ def test_a_first_meeting_link_is_born_with_its_own_note():
         assert m.get("creation_mode") == "first_contact" and m.get("provisional") is True
         assert abs(m.get("born_weight") - syn.weight) < 1e-9
     assert g.first_contact_status() == {"placed": 25, "provisional_links": 25, "provisional_with_place": 25,
-                                        "promoted_at_bar": 0}
+                                        "promoted_at_bar": 0, "provisional_unreadable": 0}
 
 
 def test_a_link_another_hand_removed_is_simply_made_at_the_bar_like_any_pair():      # review 1, finding 1
@@ -322,3 +327,116 @@ def test_a_removed_link_is_judged_against_the_weight_it_was_born_at():          
     g._sprout_tally_sleep_retract()
     st = g._sprout_tally_stats_dict()
     assert st.get("tie_removed_weight_risen", 0) >= 1 and not st.get("tie_removed_weight_fallen")
+
+
+# ---- [2026-12-24] outside review 3 (REJECT, ten) ----
+needs_among = pytest.mark.skipif(not hasattr(ng_tract.SynapseStore, "provisional_among"),
+                                 reason="this ng_tract has no provisional_among")
+
+
+@needs_among
+def test_the_prune_sweep_never_takes_a_provisional_link_awake():                     # review 3, finding 2
+    g = _lived_ab({"grace_period": 20, "sprout_tally_horizon_steps": 3000.0})
+    for _ in range(80):                      # far past the grace period, at birth weight, never repeated
+        g.step()
+    assert len(_ab(g)) == 25
+    assert g.first_contact_status()["provisional_with_place"] == 25
+    assert g._sprout_tally_stats_dict().get("tie_prune_left", 0) > 0     # the sweep did choose them, and left them
+
+
+@needs_among
+def test_the_sleeps_removals_are_told_to_the_ledger_and_are_in_its_record():        # review 3, finding 1
+    g = _lived_ab()
+    told = []
+    g._event_handlers.setdefault("pruned", []).append(lambda count=0, **_: told.append(count))
+    cycles = []
+    g._event_handlers.setdefault("sleep_cycle", []).append(lambda **r: cycles.append(r))
+    for _ in range(400):
+        g.step()
+    before = len(g.synapses)
+    rec = g.sleep_cycle()
+    assert len(_ab(g)) == 0
+    assert before - len(g.synapses) <= sum(told)          # every link that went is explained to the ledger
+    assert rec["synapses_after"] == len(g.synapses) and rec.get("first_contact_removed") == 25
+    if not rec.get("disuse"):                              # the one-hold sleep emits its record after the settling
+        assert cycles and cycles[-1]["synapses_after"] == len(g.synapses)
+
+
+@needs_among
+def test_a_sleep_with_the_count_switched_off_still_settles_saved_provisional_links():   # review 3, finding 3
+    g = _lived_ab()
+    g.synapses.cofire_tally_clear()          # as after a restart: the notes are saved, the places are not
+    g.config["sprout_tally_enabled"] = False
+    g.config["sprout_first_contact_enabled"] = False
+    assert len(_ab(g)) == 25
+    g.sleep_cycle()
+    assert len(_ab(g)) == 0
+
+
+@needs_among
+def test_a_preview_of_the_sleep_settles_nothing_and_counts_nothing():               # review 3, finding 4
+    g = _lived_ab()
+    st = g._sprout_tally_stats_dict()
+    before = dict(st)
+    g.sleep_observe()
+    assert len(_ab(g)) == 25 and not st.get("tie_removed_sleep")
+    assert {k: v for k, v in st.items() if k.startswith("tie_")} == {k: v for k, v in before.items() if k.startswith("tie_")}
+    assert g.first_contact_status()["provisional_with_place"] == 25
+
+
+def test_a_promoted_link_is_marked_changed_for_the_next_incremental_save():          # review 3, finding 8
+    g = _lived_ab({"sprout_tally_horizon_steps": 3000.0})
+    ids_ = {x.synapse_id for x in _ab(g)}
+    st = g._sprout_tally_stats_dict()
+    for k in range(6):
+        if st.get("tie_promoted"):
+            break
+        g._dirty_synapses.clear()            # as an incremental save does
+        _again(g, "ab%d" % k)
+    assert st.get("tie_promoted") == 25
+    assert ids_ <= set(g._dirty_synapses)
+
+
+def test_promotion_comes_before_the_ten_a_call_limit():                               # review 3, finding 10
+    g = _lived_ab()
+    us, vs = rig.ids("U"), rig.ids("V")
+    crossings = [(u, v) for u in us for v in vs][:10] + [(rig.ids("A")[0], rig.ids("B")[0])]
+    assert len(crossings) == 11
+    r = {"crossings": 0, "blocked_cap": 0, "blocked_missing": 0, "blocked_existing": 0, "blocked_degree": 0}
+    made = g._sprout_tally_rails(crossings, r, at_bar=True)
+    assert len(made) == 10 and r.get("tie_promoted") == 1 and r["blocked_cap"] == 0
+    assert not dict(g._find_synapse(rig.ids("A")[0], rig.ids("B")[0]).metadata).get("provisional")
+
+
+def test_a_failure_inside_the_making_of_a_link_leaves_nothing_half_made(monkeypatch):   # review 3, finding 10
+    import logging
+    import neuro_foundation as nf
+    logging.disable(logging.WARNING)
+    try:
+        rig.causes_on()
+        g = rig.bare1(ON)
+        for _ in range(5):
+            g.step()
+        real = nf.Synapse
+        state = {"n": 0}
+
+        def flaky(*a, **k):
+            if dict(k.get("metadata") or {}).get("creation_mode") == "first_contact":
+                state["n"] += 1
+                if state["n"] == 2:
+                    raise RuntimeError("injected")
+            return real(*a, **k)
+        monkeypatch.setattr(nf, "Synapse", flaky)
+        rig.give(g, ("A",), "cc:conv::ab")
+        g.step(); g.step()
+        rig.give(g, ("B",), "cc:conv::ab")
+        for _ in range(4):
+            g.step()
+    finally:
+        logging.disable(logging.NOTSET)
+    st = g._sprout_tally_stats_dict()
+    assert st.get("first_create_failed") == 1 and st.get("first_tied") == 24
+    links = _ab(g)
+    assert len(links) == 24 and all(dict(x.metadata).get("provisional") is True for x in links)
+    n_adj = sum(len(g._outgoing.get(a, ())) for a in rig.ids("A"))
+    assert n_adj == 24                        # no adjacency entry for a link that was not made
