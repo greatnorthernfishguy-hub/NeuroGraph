@@ -953,7 +953,7 @@ class _MarkD(_MarkS):
         return super().seed(nodes, ids, ts, source)
 
     def door_stats(self):
-        return ((0, 3, 1, 2), (0, 5, 1, 2), 4, 7, 1)
+        return ((0, 3, 1, 2), (0, 5, 1, 2), 4, 7, 1, 0)
 
 
 @pytest.fixture
@@ -981,8 +981,8 @@ def test_a_driver_that_cannot_pass_arguments_leaves_the_door_on_the_graph(door_m
     g, m = door_mark
     g.__dict__["_evoked_door"], g.__dict__["_evoked_hand"] = "edge", "nudge"
     g.__dict__["_evoked_seed"](["a"])                             # through the graph's seed hook, as the parser does
-    org.cc_cause_seed(g, ["b"], door="relived")                   # what the caller says wins over what is left
-    assert m.doors == [(["a"], 1, 1), (["b"], 3, 1)]
+    org.cc_cause_seed(g, ["b"], door="relived")                   # what the caller says wins over what is left,
+    assert m.doors == [(["a"], 1, 1), (["b"], 3, 0)]              # and a stated door with no hand has NO hand
 
 
 def test_a_name_this_code_does_not_know_is_counted_and_logged_not_silent(door_mark, caplog):
@@ -1042,5 +1042,5 @@ def test_the_door_counts_are_in_the_cause_status(door_mark):
     out = org.cc_cause_stats(g)
     assert out["door_record"] is True
     assert (out["door_seeds_unstated"], out["door_seeds_edge"], out["door_seeds_thread"], out["door_seeds_relived"]) == (0, 3, 1, 2)
-    assert (out["door_nodes_edge"], out["door_events_held"], out["door_events_aged_out"], out["door_asked_and_mixed"]) == (5, 4, 7, 1)
+    assert (out["door_nodes_edge"], out["door_events_held"], out["door_events_aged_out"], out["door_asked_and_mixed"]) == (5, 4, 7, 1) and out["door_asked_and_none"] == 0
     assert out["door_wheel_without_doors"] == 0 and out["door_unknown_door_name"] == 0

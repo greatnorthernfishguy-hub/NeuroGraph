@@ -5311,11 +5311,12 @@ def cc_cause_stats(graph) -> dict:
         _ds = getattr(_mk, "door_stats", None)
         out["door_record"] = _ds is not None if _mk is not None else False
         if _ds is not None:
-            _c, _m, _held, _aged, _mixed = _ds()
+            _c, _m, _held, _aged, _mixed, _none = _ds()
             for _i, _nm in enumerate(("unstated", "edge", "thread", "relived")):
                 out["door_seeds_" + _nm], out["door_nodes_" + _nm] = int(_c[_i]), int(_m[_i])
             out["door_events_held"], out["door_events_aged_out"] = int(_held), int(_aged)
             out["door_asked_and_mixed"] = int(_mixed)   # a mark whose cause came through more than one door
+            out["door_asked_and_none"] = int(_none)     # a live mark with no seed of its cause in reach: should stay 0
         for _k, _v in _CC_DOOR_COUNTS.items():
             out["door_" + _k] = int(_v)
         # [2026-12-23 12:48] sightings of a pending-pair name whose node had been made again since it was last seen.
@@ -5492,7 +5493,9 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
         key = source if source is not None else graph.__dict__.get("_evoked_source")
         # [2026-12-24] which door and hand: the caller's, else what the driver left on the graph, else unstated (0)
         _d = door if door is not None else graph.__dict__.get("_evoked_door")
-        _h = hand if hand is not None else graph.__dict__.get("_evoked_hand")
+        # [law review 3] a caller that states its door and no hand has NO hand: it never takes one an enclosing
+        # caller left on the graph (the sleep's recognition says "relived" with no hand)
+        _h = hand if (hand is not None or door is not None) else graph.__dict__.get("_evoked_hand")
         dn, hn = _CC_DOORS.get(_d, 0), _CC_HANDS.get(_h, 0)
         if (_d is not None and dn == 0) or (_h is not None and hn == 0):
             _CC_DOOR_COUNTS["unknown_door_name" if (_d is not None and dn == 0) else "unknown_hand_name"] += 1
