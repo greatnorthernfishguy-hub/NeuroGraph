@@ -37,6 +37,9 @@ Laws observed:
     - All thresholds are bootstrap scaffolding.
 
 # ---- Changelog ----
+# [2026-12-24 13:39] DudeMan CC (Claude Fable 5.2, laptop; SQ11; design 2026-12-24 "what arrived, and what the mind made" 3.1) -- the door
+#   What: the engine's unified drive says door="thread" (tonic_thread.tonic_unified_drive). Why: the cause mark records
+#         which door a stimulation came through. How: one argument passed on; nothing else changes.
 # [2026-12-21 11:06] DudeMan CC (Claude Fable 5.2, laptop; SQ11; outside review of the log-only lines) -- log only: autostep_lock_wait is
 #   reset every tick, so a tick that skips its autostep (interval floor) no longer logs an earlier tick's wait.
 # [2026-12-20] DudeMan CC (Claude Fable 5.2, laptop; SQ11, assembly G3 Part A) -- log only: the over-budget line gains step_lock_wait / step_lock_hold / holds / mind_scan for THAT tick, and autostep_lock_wait. What: deltas of the thread's _unified_stats sums across the tick. Why: design 2026-12-20-the-tick-off-the-lock s4 Part A (which of a slow tick's seconds are waiting for the step lock, which are the Python scan, which are steps). How: _tick_lock_mark() at the tick's start, _tick_lock_delta() in the log call; appended fields only, the existing ones unchanged.
@@ -312,7 +315,8 @@ def _tonic_unified_drive(graph, node_ids, currents, steps, stats):
     from tonic_thread import tonic_unified_drive
     # [2026-12-07 review, Grok 4.7] the engine's drive is the Tonic too: the same source as the thread's own drives
     # (growth follows cause asks for one cause at both ends). No observer installed = nothing changes.
-    return tonic_unified_drive(graph, node_ids, currents, steps, stats, source="tonic")
+    # [2026-12-24] and it comes through the mind's own thread (the door record; design 2026-12-24 3.1)
+    return tonic_unified_drive(graph, node_ids, currents, steps, stats, source="tonic", door="thread")
 
 # Try to import torch — the engine is a no-op without it
 _TORCH_AVAILABLE = False

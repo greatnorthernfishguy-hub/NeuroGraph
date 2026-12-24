@@ -3,6 +3,18 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-24 13:35] DudeMan CC (Claude Fable 5.2, laptop; SQ11; design 2026-12-24 "what arrived, and what the mind
+#   made" 3.1, law-reviewed twice; Josh 12-24 "Yes, please do") -- every stimulation says which door it came through
+# What: cc_cause_seed(.., door=, hand=) hands the door and the hand to the native mark's seed, which records the
+#       stimulation as an event (ng-tract-rs evoked.rs, same date). Said by the caller: a turn's line node and a
+#       turn's recognition = "edge" / "deposit"; the sleep's recognition of old turns = "relived"; replay's drive
+#       leaves "relived" on the graph beside the source it already leaves. The Tonic's drives say "thread"
+#       (tonic_thread.py, tonic_engine.py) and the parser's nudge "edge" / "nudge" (stream_parser.py), each in its
+#       own commit. cc_cause_stats reports the counts (door_seeds_*, door_nodes_*, door_events_*, and three host
+#       counts that should stay 0: door_unknown_door_name, door_unknown_hand_name, door_wheel_without_doors).
+# Why:  a replay's seed was the same as the first arrival and nothing recorded which hand stimulated; the replay
+#       design (s11) and the self-tuner's design (s14) each owed this fact.
+# How:  no new function and no second record: the one seed function passes two small numbers on.
 # [2026-12-23 12:48] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; Josh 12-23: "Yes to a removed and remade node
 #   being the same memory") -- cc_cause_stats: pending_pair_scores_forgotten_node_replaced is renamed
 #   pending_pair_names_seen_made_again. Why: the wheel forgets nothing when a node is made again under its name; the
@@ -4385,7 +4397,7 @@ def _cc_line_felt(graph, line, turn_id) -> bool:
             need = max(0.0, float(node.threshold) * 1.02 / decay - float(node.voltage)) / exc
             if need > 0.0:
                 graph.stimulate(lid, need)
-                cc_cause_seed(graph, [lid], [need], source=turn_id)
+                cc_cause_seed(graph, [lid], [need], source=turn_id, door="edge", hand="deposit")   # [2026-12-24]
         with _CC_LINE_STATS_LOCK:
             _CC_LINE_STATS["stimulated" if need > 0.0 else "already_up"] += 1
             k = line if need > 0.0 else line + ":already_up"
@@ -5294,6 +5306,17 @@ def cc_cause_stats(graph) -> dict:
         _ru = getattr(_mk, "ring_unchecked", None)
         if _ru is not None:
             out["mark_ring_reads_unchecked"] = int(_ru())
+        # [2026-12-24] which door each stimulation came through, counted where it is recorded (the mark's seed).
+        # "unstated" should stay 0; the three host counts say why a door was not recorded as it was said.
+        _ds = getattr(_mk, "door_stats", None)
+        out["door_record"] = _ds is not None if _mk is not None else False
+        if _ds is not None:
+            _c, _m, _held, _aged = _ds()
+            for _i, _nm in enumerate(("unstated", "edge", "thread", "relived")):
+                out["door_seeds_" + _nm], out["door_nodes_" + _nm] = int(_c[_i]), int(_m[_i])
+            out["door_events_held"], out["door_events_aged_out"] = int(_held), int(_aged)
+        for _k, _v in _CC_DOOR_COUNTS.items():
+            out["door_" + _k] = int(_v)
         # [2026-12-23 12:48] sightings of a pending-pair name whose node had been made again since it was last seen.
         # Nothing is forgotten for it (Josh 12-23: a removed and re-made node is the same memory); this says how often
         _tr = getattr(getattr(graph, "synapses", None), "cofire_tally_nodes_replaced", None)
@@ -5430,12 +5453,28 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
                         "not_taken_unknown": "the queue did not take it and this ng_tract wheel cannot say why"}[slot], _n)
 
 
-def cc_cause_seed(graph, ids, currents=None, source=None) -> int:
+# [2026-12-24] The door a stimulation comes through, said by whoever stimulates (design 2026-12-24 "what arrived, and
+# what the mind made" 3.1). The names are which CALLER it was, nothing about content: "edge" = it arrived from outside
+# (a prompt's or tool call's nudge, a turn laid down); "thread" = the mind's own thread drove it (the Tonic; the
+# daemon warming its own want); "relived" = the stored past stimulated again in sleep (replay; the sleep's
+# recognition of old turns). A hand, at the edge only: "nudge" = first contact, as the text arrives; "deposit" = the
+# turn laid down. A caller that cannot pass arguments (it goes through the graph's seed hook) leaves both on the
+# graph as "_evoked_door" / "_evoked_hand" beside "_evoked_source", under the same hold of the step lock.
+_CC_DOORS = {"edge": 1, "thread": 2, "relived": 3}
+_CC_HANDS = {"nudge": 1, "deposit": 2}
+_CC_DOOR_COUNTS = {"unknown_door_name": 0, "unknown_hand_name": 0, "wheel_without_doors": 0}
+_CC_DOOR_WARNED = [False, False]   # [a name this code does not know, a wheel that cannot record doors]
+
+
+def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) -> int:
     """The mind stimulates these nodes on purpose at this step: mark them as a cause and note the stimulation in the
     regulator's ledger. `currents` (one per id) = what each is about to be given; an id with a current of 0 or less
     is left out (nothing stimulates it), and the ledger gets current x excitability, so a stimulus too small to be
     an input event is not counted as one (review 2026-12-05). None = unknown amounts. Returns how many were marked
-    (0 when off)."""
+    (0 when off).
+    [2026-12-24] `door` / `hand`: which door the stimulation came through and, at the edge, which hand (the names
+    above); None = what the driver left on the graph ("_evoked_door" / "_evoked_hand"), else unstated (recorded and
+    counted as unstated by the mark; that count should stay 0 on a running mind)."""
     try:      # [2026-12-04 review] setting the mark up is inside the guard too
         mark = cc_cause_mark(graph)
         if mark is None:
@@ -5450,10 +5489,30 @@ def cc_cause_seed(graph, ids, currents=None, source=None) -> int:
         # [2026-12-07] which cause: the caller's, else what the driver left on the graph ("_evoked_source"), else none
         # (the mark then gives this call a source of its own). A wheel without sources is seeded as before.
         key = source if source is not None else graph.__dict__.get("_evoked_source")
-        if key is not None and hasattr(mark, "sources"):
-            k = int(mark.seed(graph.nodes, ids, int(graph.timestep), _cc_source_id(key)))
+        # [2026-12-24] which door and hand: the caller's, else what the driver left on the graph, else unstated (0)
+        _d = door if door is not None else graph.__dict__.get("_evoked_door")
+        _h = hand if hand is not None else graph.__dict__.get("_evoked_hand")
+        dn, hn = _CC_DOORS.get(_d, 0), _CC_HANDS.get(_h, 0)
+        if (_d is not None and dn == 0) or (_h is not None and hn == 0):
+            _CC_DOOR_COUNTS["unknown_door_name" if (_d is not None and dn == 0) else "unknown_hand_name"] += 1
+            if not _CC_DOOR_WARNED[0]:
+                _CC_DOOR_WARNED[0] = True
+                logger.error("cc_cause_seed: door %r / hand %r is not a name this code knows (%s; %s): the "
+                             "stimulation is recorded as unstated", _d, _h, sorted(_CC_DOORS), sorted(_CC_HANDS))
+        if hasattr(mark, "door_stats"):
+            k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
+                              _cc_source_id(key) if key is not None else None, dn, hn))
         else:
-            k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
+            # a wheel from before 12-24: the mark is laid as before and no door is recorded anywhere (said, counted)
+            _CC_DOOR_COUNTS["wheel_without_doors"] += 1
+            if not _CC_DOOR_WARNED[1]:
+                _CC_DOOR_WARNED[1] = True
+                logger.error("cc_cause_seed: this ng_tract wheel's cause mark has no door record (door_stats): "
+                             "which door a stimulation came through is NOT recorded")
+            if key is not None and hasattr(mark, "sources"):
+                k = int(mark.seed(graph.nodes, ids, int(graph.timestep), _cc_source_id(key)))
+            else:
+                k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
         graph.nodes.cause_note(ids, cur)     # a node stimulated on purpose has received caused input
         return k
     except Exception as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
@@ -5778,9 +5837,16 @@ def _cc_replay_drive(graph, ids, strength: float, drive_fn, source=None, seen=No
         _had, _prev = "_evoked_source" in graph.__dict__, graph.__dict__.get("_evoked_source")
         if source is not None:
             graph.__dict__["_evoked_source"] = source
+        # [2026-12-24] and it is RE-LIVED: the same cause number as the turn's first arrival, another door
+        _hadd, _prevd = "_evoked_door" in graph.__dict__, graph.__dict__.get("_evoked_door")
+        graph.__dict__["_evoked_door"] = "relived"
         try:
             _r = drive_fn(graph, nn, cc, 1, None)
         finally:
+            if _hadd:
+                graph.__dict__["_evoked_door"] = _prevd
+            else:
+                graph.__dict__.pop("_evoked_door", None)
             if source is not None:
                 if _had:
                     graph.__dict__["_evoked_source"] = _prev
@@ -6065,7 +6131,7 @@ def _cc_concept_nearest_k(vector_db, vec, match, k):
     return list(fn(q, float(match), int(k)))
 
 
-def _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, journal):
+def _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, journal, _door=None, _hand=None):
     """TRIAL (CC_NG_CONCEPT_ALSO): link a matched tree to the next-nearest concepts as well, and reactivate them with
     it. `cid` is its nearest concept (already linked). Returns the ids added now. Caller holds the step lock."""
     also = int(params.get("also", 0) or 0)
@@ -6083,7 +6149,7 @@ def _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, jou
     for c2 in extra:
         _cc_concept_link(graph, tree_id, c2, params["birth_up"], params, journal)
         _cc_concept_link(graph, c2, tree_id, params["birth_down"], params, journal)
-        _cc_concept_reactivate(graph, c2, params, journal, source=tree_id.split("::tree::", 1)[0])
+        _cc_concept_reactivate(graph, c2, params, journal, source=tree_id.split("::tree::", 1)[0], door=_door, hand=_hand)
     have = [c for c in (node.metadata.get("_cc_concept_also") or []) if c != cid]
     merged = have + [c for c in extra if c not in have]
     if merged != (node.metadata.get("_cc_concept_also") or []):
@@ -6273,6 +6339,9 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
     """Recognise one tree node (spec §5.1): link it to the nearest concept (and strengthen and nudge that concept), or
     found a new concept from it. The tree itself only gains `_cc_concept_id` (or `_cc_concept_skip`). Returns
     "matched", "created", "repaired" or "skipped". Every write is journalled first. Caller holds the step lock."""
+    # [2026-12-24] the door of what this recognition stimulates: at encoding the turn is being laid down (the edge, a
+    # deposit); otherwise the sleep is recognising a turn stored earlier (the stored past stimulated again)
+    _door, _hand = ("edge", "deposit") if encoding else ("relived", None)
     import hashlib as _hl
     import numpy as _np
     node = graph.nodes.get(tree_id)
@@ -6301,13 +6370,13 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
             # the deposit of an exact repeat has just re-stamped this tree's damping (_cc_deposit_memory_node); its concept exists, so
             # the exemption applies again (Grok review 2026-11-30: without this a repeated matched tree was damped anew)
             _cc_concept_lift_damping(graph, tree_id, node, journal, params)   # [2026-12-06 review] the start state holds on a repeat too
-        _cc_concept_reactivate(graph, cid, params, journal, source=tree_id.split("::tree::", 1)[0])
+        _cc_concept_reactivate(graph, cid, params, journal, source=tree_id.split("::tree::", 1)[0], door=_door, hand=_hand)
         if int(params.get("also", 0) or 0) > 0:   # TRIAL: the same idea again reaches its other concepts too
             for c2 in list(node.metadata.get("_cc_concept_also") or []):
                 if c2 != cid and c2 in graph.nodes:
                     _cc_concept_link(graph, tree_id, c2, params["birth_up"], params, journal)
                     _cc_concept_link(graph, c2, tree_id, params["birth_down"], params, journal)
-                    _cc_concept_reactivate(graph, c2, params, journal, source=tree_id.split("::tree::", 1)[0])
+                    _cc_concept_reactivate(graph, c2, params, journal, source=tree_id.split("::tree::", 1)[0], door=_door, hand=_hand)
         return "recurred"
     if mark and mark in graph.nodes:
         cid, outcome = mark, "repaired"
@@ -6368,12 +6437,12 @@ def _cc_concept_recognize_tree(graph, vector_db, tree_id, params, journal, encod
     if outcome == "matched" and params.get("match_exempt"):
         _cc_concept_lift_damping(graph, tree_id, node, journal, params)
     if outcome != "repaired":
-        _cc_concept_reactivate(graph, cid, params, journal, source=tree_id.split("::tree::", 1)[0])
+        _cc_concept_reactivate(graph, cid, params, journal, source=tree_id.split("::tree::", 1)[0], door=_door, hand=_hand)
     if outcome == "matched" and int(params.get("also", 0) or 0) > 0:
-        _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, journal)
+        _cc_concept_link_also(graph, vector_db, tree_id, node, vec, cid, params, journal, _door=_door, _hand=_hand)
     if encoding and outcome in ("matched", "created") and params.get("fire_tree", 0.0) > 0.0:
         # the experience fires its own idea (TRIAL, default off): the same stimulus the concept gets, on the tree itself
-        _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"] * _hab}, journal, source=tree_id.split("::tree::", 1)[0])
+        _cc_concept_reactivate(graph, tree_id, {"reactivate": params["fire_tree"] * _hab}, journal, source=tree_id.split("::tree::", 1)[0], door=_door, hand=_hand)
     return outcome
 
 
@@ -6455,7 +6524,7 @@ def _cc_concept_lift_damping(graph, tree_id, node, journal, params=None) -> bool
     return True
 
 
-def _cc_concept_reactivate(graph, cid, params, journal, source=None):
+def _cc_concept_reactivate(graph, cid, params, journal, source=None, door=None, hand=None):
     """Make the recognised concept fire with the turn (spec §5.1): a stimulus of `reactivate` x what brings it from
     its current voltage to its own threshold (graph.stimulate scales by intrinsic_excitability)."""
     if params["reactivate"] <= 0.0:
@@ -6469,7 +6538,9 @@ def _cc_concept_reactivate(graph, cid, params, journal, source=None):
         return
     _cc_concept_journal_add(journal, ("volt", cid, float(cnode.voltage)))
     # [2026-12-04] regulation follows cause: the experience stimulates this on purpose, by this much
-    cc_cause_seed(graph, [cid], [params["reactivate"] * need], source=source)   # [2026-12-07] the depositing turn
+    # [2026-12-24] `door` / `hand`: said by the caller (a turn being laid down, or the sleep recognising old turns)
+    cc_cause_seed(graph, [cid], [params["reactivate"] * need], source=source,   # [2026-12-07] the depositing turn
+                  door=door, hand=hand)
     graph.stimulate(cid, params["reactivate"] * need)
 
 

@@ -248,7 +248,7 @@ def test_concept_reactivation_seeds_before_it_stimulates(fake_mark, monkeypatch)
     order = []
     amounts = []
     monkeypatch.setattr(org, "cc_cause_seed",
-                        lambda graph, ids, currents=None, source=None: (order.append(("seed", list(ids))), amounts.extend(currents or [])) and 0)
+                        lambda graph, ids, currents=None, source=None, door=None, hand=None: (order.append(("seed", list(ids))), amounts.extend(currents or [])) and 0)
     g = Graph()
     g.create_node(node_id="cc:concept::x")
     real = g.stimulate
@@ -937,3 +937,100 @@ def test_the_cause_marks_look_back_comes_from_the_environment(fake_mark, monkeyp
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE_LOOKBACK", "5")
     m2 = org.cc_cause_mark(g)
     assert m2 is not m1 and m2.kw["lookback"] == 5 and org.cc_cause_mark(g) is m2
+
+
+# ---- [2026-12-24] which door a stimulation came through (design "what arrived, and what the mind made" 3.1) ----
+# What: cc_cause_seed hands door and hand to the mark's seed; said by the caller, else what the driver left on the
+#       graph, else unstated; an unknown name and a wheel without the record are counted and logged, never silent.
+# Why:  a replay's seed was the same as the first arrival. How: a stand-in mark that keeps what it was handed.
+class _MarkD(_MarkS):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.doors = []
+
+    def seed(self, nodes, ids, ts, source=None, door=0, hand=0):
+        self.doors.append((list(ids), door, hand))
+        return super().seed(nodes, ids, ts, source)
+
+    def door_stats(self):
+        return ((0, 0, 0, 0), (0, 0, 0, 0), 0, 0)
+
+
+@pytest.fixture
+def door_mark(fake_mark, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkD))
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "_CC_DOOR_COUNTS", {k: 0 for k in org._CC_DOOR_COUNTS})
+    monkeypatch.setattr(org, "_CC_DOOR_WARNED", [False, False])
+    g = _G(_Store())
+    return g, org.cc_cause_mark(g)
+
+
+def test_the_door_and_the_hand_reach_the_mark_as_said_by_the_caller(door_mark):
+    g, m = door_mark
+    org.cc_cause_seed(g, ["a"], door="edge", hand="deposit")
+    org.cc_cause_seed(g, ["b"], door="edge", hand="nudge")
+    org.cc_cause_seed(g, ["c"], door="thread")
+    org.cc_cause_seed(g, ["d"], door="relived")
+    org.cc_cause_seed(g, ["e"])                                   # nobody said: unstated
+    assert m.doors == [(["a"], 1, 2), (["b"], 1, 1), (["c"], 2, 0), (["d"], 3, 0), (["e"], 0, 0)]
+    assert org._CC_DOOR_COUNTS == {"unknown_door_name": 0, "unknown_hand_name": 0, "wheel_without_doors": 0}
+
+
+def test_a_driver_that_cannot_pass_arguments_leaves_the_door_on_the_graph(door_mark):
+    g, m = door_mark
+    g.__dict__["_evoked_door"], g.__dict__["_evoked_hand"] = "edge", "nudge"
+    g.__dict__["_evoked_seed"](["a"])                             # through the graph's seed hook, as the parser does
+    org.cc_cause_seed(g, ["b"], door="relived")                   # what the caller says wins over what is left
+    assert m.doors == [(["a"], 1, 1), (["b"], 3, 1)]
+
+
+def test_a_name_this_code_does_not_know_is_counted_and_logged_not_silent(door_mark, caplog):
+    import logging
+    g, m = door_mark
+    with caplog.at_level(logging.ERROR):
+        org.cc_cause_seed(g, ["a"], door="window")
+        org.cc_cause_seed(g, ["b"], door="edge", hand="foot")
+    assert m.doors == [(["a"], 0, 0), (["b"], 1, 0)]              # recorded, as unstated
+    assert org._CC_DOOR_COUNTS["unknown_door_name"] == 1 and org._CC_DOOR_COUNTS["unknown_hand_name"] == 1
+    assert len([r for r in caplog.records if "is not a name this code knows" in r.getMessage()]) == 1
+
+
+def test_a_wheel_without_the_door_record_still_lays_the_mark_and_says_so(fake_mark, monkeypatch, caplog):
+    import logging
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkS))
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "_CC_DOOR_COUNTS", {k: 0 for k in org._CC_DOOR_COUNTS})
+    monkeypatch.setattr(org, "_CC_DOOR_WARNED", [False, False])
+    g = _G(_Store()); m = org.cc_cause_mark(g)
+    with caplog.at_level(logging.ERROR):
+        assert org.cc_cause_seed(g, ["a"], door="edge", hand="deposit") == 1
+        assert org.cc_cause_seed(g, ["b"], source="turn-1", door="thread") == 1
+    assert [s[0] for s in m.seeds] == [["a"], ["b"]] and m.seeds[1][2] is not None
+    assert org._CC_DOOR_COUNTS["wheel_without_doors"] == 2
+    assert len([r for r in caplog.records if "has no door record" in r.getMessage()]) == 1
+
+
+def test_a_turn_recognised_while_laid_down_and_one_recognised_in_sleep_say_different_doors(monkeypatch):
+    got = []
+    monkeypatch.setattr(org, "cc_cause_seed",
+                        lambda graph, ids, currents=None, source=None, door=None, hand=None: got.append((door, hand)) or 0)
+    g = Graph()
+    for nid in ("cc:concept::x", "cc:concept::y"):
+        g.create_node(node_id=nid)
+    org._cc_concept_reactivate(g, "cc:concept::x", {"reactivate": 1.1}, None, door="edge", hand="deposit")
+    org._cc_concept_reactivate(g, "cc:concept::y", {"reactivate": 1.1}, None, door="relived")
+    assert got == [("edge", "deposit"), ("relived", None)]
+
+
+def test_the_thread_says_its_door_only_while_the_observer_runs_and_replay_says_relived():
+    g = Graph(config={"tonic_unified_step": True})
+    g.create_node(node_id="a")
+    seen = []
+    g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append(g.__dict__.get("_evoked_door"))
+    tonic_unified_drive(g, ["a"], [1.0], 1, door="thread")
+    assert seen == ["thread"] and "_evoked_door" not in g.__dict__
+    tonic_unified_drive(g, ["a"], [1.0], 1)                       # nobody said
+    assert seen == ["thread", None]
+    org._cc_replay_drive(g, ["a"], 1.1, tonic_unified_drive, source="turn-1")
+    assert seen[-1] == "relived" and "_evoked_door" not in g.__dict__ and "_evoked_source" not in g.__dict__
