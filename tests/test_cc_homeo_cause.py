@@ -1044,3 +1044,36 @@ def test_the_door_counts_are_in_the_cause_status(door_mark):
     assert (out["door_seeds_unstated"], out["door_seeds_edge"], out["door_seeds_thread"], out["door_seeds_relived"]) == (0, 3, 1, 2)
     assert (out["door_nodes_edge"], out["door_events_held"], out["door_events_aged_out"], out["door_asked_and_mixed"]) == (5, 4, 7, 1) and out["door_asked_and_none"] == 0
     assert out["door_wheel_without_doors"] == 0 and out["door_unknown_door_name"] == 0
+
+
+def test_on_the_real_wheel_the_door_is_recorded_when_it_happens_and_read_back(monkeypatch):
+    """[2026-12-24] The native record itself (ng-tract-rs cc-laptop-door-20261224): skipped on a wheel without it."""
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "door_stats"):
+        pytest.skip("this ng_tract wheel has no door record")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "_CC_DOOR_COUNTS", {k: 0 for k in org._CC_DOOR_COUNTS})
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    t = int(g.timestep)
+    assert org.cc_cause_seed(g, ["seed"], [1.0], source="turn-1", door="edge", hand="nudge") == 1
+    assert org.cc_cause_seed(g, ["bgx"], [1.0], door="thread") == 1
+    landed = m.arrivals(g.nodes, ["seed", "bgx", "t1", "nobody"], t)
+    assert [[(a[0], a[2], a[3]) for a in x] for x in landed] == [[(t, 1, 1)], [(t, 2, 0)], [], []]
+    assert landed[0][0][1] != landed[1][0][1]                 # two causes
+    assert m.doors(g.nodes, ["seed", "bgx", "t1"], t) == [1, 2, -1]
+    g.step()
+    t2 = int(g.timestep)
+    assert org.cc_cause_seed(g, ["t2"], [1.0], source="turn-1", door="relived") == 1    # the same turn, re-lived
+    assert m.doors(g.nodes, ["t2"], t2) == [3]                # its own seed is a replay's
+    assert m.doors(g.nodes, ["seed"], t2) == [1]              # the mark laid by the arrival stays an arrival's
+    assert m.arrivals(g.nodes, ["seed"], t2) == [[]]          # nothing landed on it THIS step
+    assert [(a[0], a[2]) for a in m.arrivals(g.nodes, ["seed"], t2, 5)[0]] == [(t, 1)]
+    st = org.cc_cause_stats(g)
+    assert (st["door_seeds_unstated"], st["door_seeds_edge"], st["door_seeds_thread"], st["door_seeds_relived"]) == (0, 1, 1, 1)
+    assert st["door_record"] is True and st["door_events_held"] == 3 and st["door_wheel_without_doors"] == 0
+    with pytest.raises(ValueError):
+        m.seed(g.nodes, ["seed"], t2, None, 9, 0)             # a door the record does not know is refused, not stored
