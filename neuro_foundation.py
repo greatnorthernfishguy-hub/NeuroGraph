@@ -1,3 +1,15 @@
+# [2026-12-24 00:59] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- first contact: outside review 3's findings
+# What: (1) the sleep's removal of provisional links emits "pruned" (the save guardian's ledger) and counts into
+#       _total_pruned; sleep_cycle's returned record is brought up to date after it (synapses_after,
+#       first_contact_removed). (2) the prune sweep never takes a provisional link, awake or asleep (native
+#       provisional_among): its life is the sleep's settling alone. (3) the settling runs at every sleep, also with
+#       the pending-pair count switched off (a saved provisional link is then removed, its pair holding no place).
+#       (4) a sleep-observe preview copy does not settle (its fresh store has no places: it would name every
+#       provisional link and count into the live counters). (5) a promoted link is marked changed for the
+#       incremental checkpoint. (6) _first_contact_on also asks for cofire_tally_scale and provisional_among.
+# Why:  outside code review 3 (REJECT, ten). Josh 12-19: a review finding that needs fixing gets fixed.
+# How:  needs ng-tract-rs with provisional_among. NOT changed (finding 7): a pair reaching the bar under whatever
+#       rule is in force promotes its provisional link; refusing would remove at the next sleep a link the bar earned.
 # [2026-12-24 00:33] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the tie at first contact RE-FORMED: the provisional mark is on the link
 # What: a first-meeting link is born with its own note (metadata creation_mode "first_contact", provisional True,
 #       born_weight); create_synapse takes an optional metadata (written in the one call that makes the link).
@@ -6908,9 +6920,15 @@ class Graph:
         _c3_rel = self._stab_release_weak_targets()   # [2026-10-19] S (#1136) C3 release (None = off: no key below)
         if self.config.get("sleep_disuse_enabled", False):
             record = self._sleep_cycle_disuse(t0)
-            if self.config.get("sprout_tally_enabled", False):   # [2026-10-08] #1050 (absent = unchanged)
-                with self._step_lock:
+            with self._step_lock:
+                _fc0 = len(self.synapses)
+                if self.config.get("sprout_tally_enabled", False):   # [2026-10-08] #1050 (absent = unchanged)
                     record["tally_retracted"] = self._sprout_tally_sleep_retract()
+                else:   # [2026-12-24, review 3 finding 3] the count is off: saved provisional links still settle
+                    self._first_contact_settle(self.__dict__.get("_sprout_tally_stats"))
+                if len(self.synapses) != _fc0:   # [review 3 finding 1] the returned record says what the sleep left
+                    record["first_contact_removed"] = _fc0 - len(self.synapses)
+                    record["synapses_after"] = len(self.synapses)
             if _c3_rel is not None:
                 record["he_targets_released"] = len(_c3_rel)
             _ir = self._stab_interneurons_sleep()   # [2026-10-20] round I (#1151); None = off (no key)
@@ -6934,8 +6952,14 @@ class Graph:
                 "in_sleep_mode": bool(self.config.get("structural_plasticity_in_sleep", False)),
                 "seconds": _time.perf_counter() - t0,
             }
+            _fc0 = len(self.synapses)
             if self.config.get("sprout_tally_enabled", False):   # [2026-10-08] #1050 (absent = unchanged)
                 record["tally_retracted"] = self._sprout_tally_sleep_retract()
+            else:   # [2026-12-24, review 3 finding 3] the count is off: saved provisional links still settle
+                self._first_contact_settle(self.__dict__.get("_sprout_tally_stats"))
+            if len(self.synapses) != _fc0:   # [review 3 finding 1] before the event: the record says what the sleep left
+                record["first_contact_removed"] = _fc0 - len(self.synapses)
+                record["synapses_after"] = len(self.synapses)
             if _c3_rel is not None:
                 record["he_targets_released"] = len(_c3_rel)
             self._emit("sleep_cycle", **record)
@@ -7867,6 +7891,19 @@ class Graph:
             if age > grace and syn.peak_weight < 2.0 * initial_w:
                 to_prune.append(sid)
 
+        # [2026-12-24, review 3 finding 2] a provisional link (first contact) is never taken by this sweep, awake or
+        # asleep: whether it stays is decided once, at the sleep's settling, from whether its pair still holds a
+        # place (_first_contact_settle). The store alone reads the note. Counted.
+        _prov_among = getattr(self.synapses, "provisional_among", None)
+        if to_prune and _prov_among is not None:
+            _held = set(_prov_among(list(to_prune)))
+            if _held:
+                to_prune = [sid for sid in to_prune if sid not in _held]
+                _pst = self.__dict__.get("_sprout_tally_stats")
+                if _pst is not None:
+                    _pst["tie_prune_left"] = _pst.get("tie_prune_left", 0) + len(_held)
+                if report is not None:
+                    report["provisional_left"] = len(_held)
         if sleep_units and report is not None:
             report["rule_chosen"] = len(to_prune)      # after the lifeline filter, before the shield / last-link grace
         if sleep_units and credit_shield_kappa > 0.0 and to_prune:
@@ -8865,9 +8902,12 @@ class Graph:
                 and hasattr(self.synapses, "cofire_tally_last_firsts")
                 and hasattr(self.synapses, "cofire_tally_settle_provisional")
                 and hasattr(self.synapses, "provisional_promote")
+                and hasattr(self.synapses, "provisional_among")      # [12-24 review 3] the prune sweep's question
+                and hasattr(self.synapses, "cofire_tally_scale")     # [12-24 review 3] the first sleep needs it
                 and _cofire_tally_native(self.synapses) is not None
                 and getattr(self._pb, "sprout_tally_feed", None) is not None):
-            need.append("the native feed and an ng_tract with cofire_tally_settle_provisional and provisional_promote")
+            need.append("the native feed and an ng_tract with cofire_tally_settle_provisional, provisional_promote, "
+                        "provisional_among and cofire_tally_scale")
         keep = c.get("sprout_tally_sleep_keep")
         if isinstance(keep, bool) or not isinstance(keep, (int, float)) or not (0.0 < float(keep) < 1.0):
             need.append("sprout_tally_sleep_keep a number between 0 and 1 (the sleep's settling)")
@@ -8889,6 +8929,10 @@ class Graph:
         walk = getattr(self.synapses, "cofire_tally_settle_provisional", None)
         if walk is None:
             return 0
+        if getattr(self, "_sleep_observe_shadow", False):
+            # [2026-12-24, review 3 finding 4] a preview copy has a fresh store with NO places: it would name every
+            # provisional link, and its counters are the live graph's. The preview does not project this removal.
+            return 0
         if st is None:
             st = {}
         n = 0
@@ -8909,6 +8953,10 @@ class Graph:
                     st["tie_removed_weight_fallen"] = st.get("tie_removed_weight_fallen", 0) + 1
         if n:
             st["tie_removed_sleep"] = st.get("tie_removed_sleep", 0) + n
+            # [2026-12-24, review 3 finding 1] these are removals like any other: the save guardian's ledger counts
+            # "pruned" events, and an unexplained fall in links makes it refuse the next save.
+            self._total_pruned += n
+            self._emit("pruned", count=n, timestep=self.timestep)
         return n
 
     def first_contact_status(self) -> Dict[str, int]:
@@ -8977,6 +9025,9 @@ class Graph:
                 # standing (a pair the limit stops has already given up its place in the count).
                 _np = int(_promote(pre, post))
                 if _np:
+                    _ps = self._find_synapse(pre, post)   # [12-24 review 3 finding 8] the note changed natively:
+                    if _ps is not None:                   # the incremental checkpoint must carry this link
+                        self._dirty_synapses.add(_ps.synapse_id)
                     st["tie_promoted"] = st.get("tie_promoted", 0) + _np
                     st["blocked_existing"] += 1
                     continue
