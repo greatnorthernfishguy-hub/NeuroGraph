@@ -376,6 +376,73 @@ def sleep_settles(extra=None, uv=3, wait=0, second_after=None, show=True):
     return rows, st, ab, uvr
 
 
+# ---- [2026-12-23 23:50] the transfer experiment with the tie at first contact on: the two experiences lived UNDER
+# THEIR OWN CAUSES (A then B; B with X then C), then the probes, each on a freshly lived mind. Reads the next hop:
+# does B FIRE from A alone, and C from A with X, B and C never supplied.
+def lived_two(extra, repeats, rest=8, schedule="mixed", seed=7, lag=2):
+    import random
+    random.seed(seed)
+    causes_on()
+    g = bare(extra)
+    for _ in range(5):
+        g.step()
+    e1, e2 = (("A",), ("B",), "e1"), (("B", "X"), ("C",), "e2")
+    order = [e1] * repeats + [e2] * repeats if schedule == "blocked" else [e1, e2] * repeats
+    for k, (first, then, name) in enumerate(order):
+        c = "cc:conv::%s_%d" % (name, k)
+        give(g, first, c)
+        for _ in range(lag):
+            g.step()
+        give(g, then, c)
+        for _ in range(rest + 1):
+            g.step()
+    return g
+
+
+def probe_two(g, cue, steps=12, settle=30):
+    for _ in range(settle):
+        g.step()
+    top = {p: 0.0 for p in ("B", "C")}
+    n = {p: 0 for p in ("B", "C")}
+    first = {p: None for p in ("B", "C")}
+    for t in range(steps):
+        if t == 0:
+            give(g, cue, "cc:conv::probe")
+        res = g.step()
+        f = set(getattr(res, "fired_node_ids", None) or [])
+        for p in ("B", "C"):
+            k = sum(1 for x in ids(p) if x in f)
+            n[p] += k
+            if k and first[p] is None:
+                first[p] = t
+            top[p] = max(top[p], sum(g.nodes.get(x).voltage / g.nodes.get(x).threshold for x in ids(p)) / N)
+    return {p: (n[p], first[p], round(top[p], 3)) for p in ("B", "C")}
+
+
+def tied_report(repeats, rest=8, schedule="mixed", extra=None):
+    logging.disable(logging.WARNING)
+    try:
+        ex = {"sprout_first_contact_enabled": True, "sprout_tally_sleep_keep": 0.5}
+        ex.update(extra or {})
+        g = lived_two(ex, repeats, rest, schedule)
+        wiring, st = grown(g), dict(g._sprout_tally_stats_dict())
+        ts = dict(g.synapses.cofire_tally_tie_stats())
+        thr = {p: round(sum(g.nodes.get(x).threshold for x in ids(p)) / N, 3) for p in ("B", "C")}
+        out = {}
+        for name, cue in (("A with X", ("A", "X")), ("A alone", ("A",)), ("X alone", ("X",)), ("B with X", ("B", "X"))):
+            out[name] = probe_two(lived_two(ex, repeats, rest, schedule), cue)
+    finally:
+        logging.disable(logging.NOTSET)
+    print("each experience lived %d time(s), %s, %d steps of rest | firing point B %.3f, C %.3f" % (repeats, schedule, rest, thr["B"], thr["C"]))
+    print("      links: %s" % wiring)
+    print("      count: %s | ties held %s, reached the bar %s" % (", ".join("%s %s" % (k, v) for k, v in sorted(st.items()) if v),
+                                                              ts.get("tied_held"), ts.get("tied_reached_bar")))
+    for name, r in out.items():
+        print("      %-10s B fired %2d (first at step %s), mean charge %.3f | C fired %2d (first at step %s), mean charge %.3f"
+              % (name, r["B"][0], r["B"][1], r["B"][2], r["C"][0], r["C"][1], r["C"][2]))
+    return out
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "once":
         ex = {}
@@ -385,6 +452,16 @@ if __name__ == "__main__":
         for cz in (False, True):
             for reps, sp in ((1, 22), (4, 22), (8, 12)):
                 one_experience(ex, repeats=reps, spacing=sp, cause=cz)
+        sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "tied":
+        sched = sys.argv[2] if len(sys.argv) > 2 else "mixed"
+        reps = [int(x) for x in (sys.argv[3].split(",") if len(sys.argv) > 3 else ["1", "4", "16"])]
+        ex = {}
+        for a in sys.argv[4:]:
+            k, v = a.split("=")
+            ex[k] = {"True": True, "False": False}[v] if v in ("True", "False") else float(v)
+        for n_ in reps:
+            tied_report(n_, schedule=sched, extra=ex)
         sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "sleep":
         ex = {"sprout_first_contact_enabled": True, "sprout_tally_sleep_keep": 0.5}
