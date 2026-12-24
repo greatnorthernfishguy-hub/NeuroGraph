@@ -325,6 +325,57 @@ def one_experience(extra=None, repeats=1, spacing=22, cause=False, show=True):
     return out, wiring, stats
 
 
+# ---- [2026-12-23 23:55] sleep settles the ties (act design 3.2 row 2; the outside look: "verify that an unrepeated
+# association disappears at sleep while an established one survives"). A then B is lived ONCE, early; U then V is
+# lived `uv` times, the last just before the sleep. The sleep is the engine's own settling of the pending-pair count
+# (_sprout_tally_sleep_retract, what a sleep calls). Read: links before and after, and a lone cue after.
+def sleep_settles(extra=None, uv=3, wait=0, second_after=None, show=True):
+    import random
+    random.seed(7)
+    logging.disable(logging.WARNING)
+    try:
+        causes_on()
+        g = bare1(extra)
+        for _ in range(5):
+            g.step()
+        give(g, ("A",), "cc:conv::ab")
+        g.step(); g.step()
+        give(g, ("B",), "cc:conv::ab")
+        for _ in range(12):
+            g.step()
+        for k in range(uv):
+            give(g, ("U",), "cc:conv::uv%d" % k)
+            g.step(); g.step()
+            give(g, ("V",), "cc:conv::uv%d" % k)
+            for _ in range(12):
+                g.step()
+        for _ in range(wait):
+            g.step()
+        n = lambda: (len(links(g, "A", "B")), len(links(g, "U", "V")))
+        rows = [("before the sleep", n(), dict(g.synapses.cofire_tally_tie_stats()))]
+        g._sprout_tally_sleep_retract()
+        rows.append(("after the sleep", n(), dict(g.synapses.cofire_tally_tie_stats())))
+        if second_after is not None:
+            for _ in range(second_after):
+                g.step()
+            g._sprout_tally_sleep_retract()
+            rows.append(("after a second sleep %d steps on" % second_after, n(), dict(g.synapses.cofire_tally_tie_stats())))
+        st = dict(g._sprout_tally_stats_dict())
+        ab = stir(g, "A", "B")
+        uvr = stir(g, "U", "V")
+    finally:
+        logging.disable(logging.NOTSET)
+    if show:
+        print("A then B lived once; U then V lived %d time(s); %d steps to the sleep" % (uv, wait))
+        for name, (a, u), ts in rows:
+            print("      %-38s links A>B %2d, U>V %2d | tied places held %s, tied pairs that reached the bar %s"
+                  % (name, a, u, ts.get("tied_held"), ts.get("tied_reached_bar")))
+        print("      count: %s" % ", ".join("%s %s" % (k, v) for k, v in sorted(st.items()) if v))
+        print("      A alone -> B: most %.3f, mean %.3f, fired %d | U alone -> V: most %.3f, mean %.3f, fired %d"
+              % (ab + uvr))
+    return rows, st, ab, uvr
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "once":
         ex = {}
@@ -334,6 +385,16 @@ if __name__ == "__main__":
         for cz in (False, True):
             for reps, sp in ((1, 22), (4, 22), (8, 12)):
                 one_experience(ex, repeats=reps, spacing=sp, cause=cz)
+        sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "sleep":
+        ex = {"sprout_first_contact_enabled": True, "sprout_tally_sleep_keep": 0.5}
+        for a in sys.argv[2:]:
+            k, v = a.split("=")
+            ex[k] = {"True": True, "False": False}[v] if v in ("True", "False") else float(v)
+        sleep_settles(ex, uv=1)
+        sleep_settles(ex, uv=3)
+        sleep_settles(ex, uv=3, wait=200)
+        sleep_settles(ex, uv=8, second_after=300)
         sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "learned":
         sched = sys.argv[2] if len(sys.argv) > 2 else "blocked"
