@@ -21,9 +21,11 @@ Usage::
 
 # ---- Changelog ----
 # [2026-12-24 13:39] DudeMan CC (Claude Fable 5.2, laptop; SQ11; design 2026-12-24 "what arrived, and what the mind made" 3.1) -- the door
-# What: while the cause observer is told of a nudge, "_evoked_door" = "edge" and "_evoked_hand" = "nudge" are on the
-#       graph beside the piece's source, and put back after.
-# Why:  a nudge is first contact at the edge; the cause mark's seed records door and hand (cc_cause_seed).
+# What: while the cause observer is told of a nudge, "_evoked_door" = "edge" and "_evoked_hand" are on the graph
+#       beside the piece's source, and put back after. The hand is the kind of piece: fed text = "nudge" (first
+#       contact), fed items (a kept turn's phrases, the hand-off) = "deposit".
+# Why:  the cause mark's seed records door and hand (cc_cause_seed); the self-tuner's design (s14) calls only first
+#       contact an arrival, and the hand-off of the mind's own reply is not one.
 # How:  saved and put back in the same finally as the source; the nudge itself is unchanged.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- second outside review (Codex gpt-6.3-astra), finding 4
 # What: feed_items returns True when the pieces were queued and False when they were not (stopped, bad or empty items,
@@ -176,6 +178,7 @@ class StreamParser:
         self._paused = False
         self._stopped = False
         self._cur_source: Any = None   # [2026-12-07] the source of the piece being processed (worker thread only)
+        self._cur_hand: Any = None     # [2026-12-24] "nudge" (fed text) or "deposit" (fed items) while a piece is processed
         self._lock = threading.Lock()
 
         # Stats
@@ -299,17 +302,21 @@ class StreamParser:
             try:
                 if isinstance(text, tuple) and text and text[0] == "text":   # [2026-12-07] feed(text, source)
                     self._cur_source = text[2]
+                    self._cur_hand = "nudge"      # [2026-12-24] text as it arrives: first contact
                     self._process_text(text[1])
                 elif isinstance(text, tuple):   # [2026-12-01] feed_items: ("items", [(text, vector)], exclude[, source])
                     self._cur_source = text[3] if len(text) > 3 else None
+                    self._cur_hand = "deposit"    # [2026-12-24] a kept turn's own phrases handed on: the turn laid down
                     self._process_items(text[1], text[2])
                 else:
                     self._cur_source = None
+                    self._cur_hand = "nudge"      # [2026-12-24]
                     self._process_text(text)
             except Exception as exc:
                 logger.debug("Stream parser error: %s", exc)
             finally:
                 self._cur_source = None
+                self._cur_hand = None
 
     def _process_text(self, text: str) -> None:
         """Process a single text through the full pipeline."""
@@ -503,11 +510,13 @@ class StreamParser:
             _had, _prev = "_evoked_source" in _gd, _gd.get("_evoked_source")
             if _src is not None:
                 _gd["_evoked_source"] = _src
-            # [2026-12-24] and which door: a nudge is first contact at the edge, as the text arrives. Left on the
-            # graph beside the source for the length of the observer's call (under the step lock this method holds).
+            # [2026-12-24] and which door: the edge. Which hand is the kind of piece being processed: text as it
+            # arrives is first contact ("nudge"); a kept turn's phrases handed on (feed_items) are the turn laid
+            # down ("deposit"); a caller outside the worker states none. Left on the graph beside the source for
+            # the length of the observer's call (under the step lock this method holds).
             _hadd, _prevd = "_evoked_door" in _gd, _gd.get("_evoked_door")
             _hadh, _prevh = "_evoked_hand" in _gd, _gd.get("_evoked_hand")
-            _gd["_evoked_door"], _gd["_evoked_hand"] = "edge", "nudge"
+            _gd["_evoked_door"], _gd["_evoked_hand"] = "edge", getattr(self, "_cur_hand", None)
             try:
                 _marked = _seed([i for i, _ in _nudged], [c for _, c in _nudged])
                 self._cause_seed_calls = getattr(self, "_cause_seed_calls", 0) + 1

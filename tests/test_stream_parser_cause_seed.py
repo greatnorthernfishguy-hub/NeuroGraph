@@ -147,6 +147,19 @@ def test_a_nudge_is_first_contact_at_the_edge_while_the_observer_runs_and_not_af
     g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append(
         (g.__dict__.get("_evoked_door"), g.__dict__.get("_evoked_hand")))
     g.__dict__["_evoked_door"] = "relived"                        # something an outer caller left
+    p._cur_hand = "nudge"                                         # the worker is processing fed text
     StreamParser._nudge_nodes(p, [("a", 0.8)])
-    assert seen == [("edge", "nudge")]
+    p._cur_hand = "deposit"                                       # ... a kept turn's phrases (feed_items)
+    StreamParser._nudge_nodes(p, [("a", 0.1)])
+    del p._cur_hand                                               # a caller outside the worker states no hand
+    StreamParser._nudge_nodes(p, [("a", 0.1)])
+    assert seen == [("edge", "nudge"), ("edge", "deposit"), ("edge", None)]
     assert g.__dict__.get("_evoked_door") == "relived" and "_evoked_hand" not in g.__dict__
+
+
+def test_the_worker_names_the_hand_by_the_kind_of_piece_it_is_processing():
+    import inspect
+    src = inspect.getsource(StreamParser)
+    i, j = src.index('text[0] == "text"'), src.index("self._process_items(text[1], text[2])")
+    assert 'self._cur_hand = "nudge"' in src[i:j] and 'self._cur_hand = "deposit"' in src[i:j]
+    assert "self._cur_hand = None" in src[j:j + 600]
