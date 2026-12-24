@@ -18,6 +18,11 @@
 #   off still settles; a preview settles nothing and counts nothing; a promoted link is marked changed; the rail's
 #   order (promotion before the ten-a-call limit) tested with ten ordinary crossings first; a failure INSIDE the
 #   making of a link.
+# [2026-12-24 01:48] DudeMan CC -- outside review 4 (REJECT, nine): with a second ordinary link between the same two nodes the
+#   PROMOTED link is the one marked changed; a node whose other link is provisional keeps its last-link fair chance;
+#   a count switched off in place still ages its places at each sleep; a removal that raises after the link left
+#   the store is counted and told; a preview counts nothing in the prune sweep; the sleep's EVENT says what the
+#   sleep left, in all three sleeps; a negative k is refused by the surprise touch itself.
 # -------------------
 import os
 import sys
@@ -92,13 +97,15 @@ def test_an_old_tie_is_removed_at_the_sleep_and_its_cue_stirs_nothing():
 PROV = {"creation_mode": "first_contact", "provisional": True, "born_weight": 0.1}
 
 
-def _lived_ab(extra=None):
+def _lived_ab(extra=None, before=None):
     """A then B once under one cause (and nothing else); returns the mind with its 25 provisional links."""
     import logging
     logging.disable(logging.WARNING)
     try:
         rig.causes_on()
         g = rig.bare1(dict(ON, **(extra or {})))
+        if before is not None:
+            before(g)
         for _ in range(5):
             g.step()
         rig.give(g, ("A",), "cc:conv::ab")
@@ -358,8 +365,7 @@ def test_the_sleeps_removals_are_told_to_the_ledger_and_are_in_its_record():    
     assert len(_ab(g)) == 0
     assert before - len(g.synapses) <= sum(told)          # every link that went is explained to the ledger
     assert rec["synapses_after"] == len(g.synapses) and rec.get("first_contact_removed") == 25
-    if not rec.get("disuse"):                              # the one-hold sleep emits its record after the settling
-        assert cycles and cycles[-1]["synapses_after"] == len(g.synapses)
+    assert cycles and cycles[-1]["synapses_after"] == len(g.synapses)
 
 
 @needs_among
@@ -440,3 +446,156 @@ def test_a_failure_inside_the_making_of_a_link_leaves_nothing_half_made(monkeypa
     assert len(links) == 24 and all(dict(x.metadata).get("provisional") is True for x in links)
     n_adj = sum(len(g._outgoing.get(a, ())) for a in rig.ids("A"))
     assert n_adj == 24                        # no adjacency entry for a link that was not made
+
+
+# ---- [2026-12-24 01:48] outside review 4 (REJECT, nine) ----
+def _promote_names_links():
+    try:
+        return isinstance(rig.bare1(ON).synapses.provisional_promote("a", "b"), list)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+needs_ids = pytest.mark.skipif(not _promote_names_links(),
+                               reason="this ng_tract's provisional_promote does not name the links it promoted")
+
+
+@needs_ids
+def test_with_a_parallel_ordinary_link_the_promoted_link_is_the_one_marked_changed():    # review 4, finding 1
+    junk = {}
+
+    def before(g):
+        junk["id"] = g.create_synapse(rig.ids("U")[0], rig.ids("V")[0], weight=0.3).synapse_id
+    g = _lived_ab({"sprout_tally_horizon_steps": 3000.0}, before=before)
+    a, b = rig.ids("A")[0], rig.ids("B")[0]
+    prov = g._find_synapse(a, b).synapse_id
+    plain = g.create_synapse(a, b, weight=0.3).synapse_id
+    g._remove_synapse_internal(junk["id"])       # the ordinary parallel link moves into the freed, lower row
+    g._dirty_synapses.clear()                    # as an incremental save does
+    r = {"crossings": 0, "blocked_cap": 0, "blocked_missing": 0, "blocked_existing": 0, "blocked_degree": 0}
+    assert g._sprout_tally_rails([(a, b)], r, at_bar=True) == [] and r.get("tie_promoted") == 1
+    assert prov in g._dirty_synapses
+    assert not dict(g.synapses[prov].metadata).get("provisional")
+    assert "provisional" not in dict(g.synapses[plain].metadata or {})
+
+
+@needs_ids
+def test_a_node_whose_other_link_is_provisional_keeps_its_last_link_fair_chance():      # review 4, finding 2
+    g = _lived_ab({"grace_period": 20, "prune_protected_faint_links": True})
+    a = rig.ids("A")[0]
+
+    def links(n):
+        return set(g._outgoing.get(n, ())) | set(g._incoming.get(n, ()))
+    assert len(links(a)) == 6                    # its anchor link and five provisional ones
+    for _ in range(400):                         # far past the grace period; the pairs' places fade
+        g.step()
+    g.sleep_cycle()
+    assert g.first_contact_status()["provisional_links"] == 0     # the sleep settled them all away
+    left = links(a)
+    assert len(left) == 1                        # the ordinary link was held: the node is not cut off
+    assert "last_link_since" in dict(g.synapses[next(iter(left))].metadata or {})
+
+
+@needs_ids
+def test_a_count_switched_off_in_place_still_ages_its_places_at_each_sleep():           # review 4, finding 3
+    g = _lived_ab()
+    g.config["sprout_tally_enabled"] = False     # in place: the places are still there, and nothing feeds them
+    g.config["sprout_first_contact_enabled"] = False
+    assert g.first_contact_status()["provisional_with_place"] == 25
+    for _ in range(6):
+        g.sleep_cycle()
+    assert len(_ab(g)) == 0
+
+
+@needs_ids
+def test_a_removal_that_raises_after_the_link_left_is_counted_and_told(monkeypatch):    # review 4, finding 6
+    g = _lived_ab()
+    real = g._remove_synapse_internal
+    state = {"n": 0}
+
+    def half(sid):
+        state["n"] += 1
+        real(sid)
+        if state["n"] == 1:
+            raise RuntimeError("injected after the link left the store")
+    monkeypatch.setattr(g, "_remove_synapse_internal", half)
+    told = []
+    g._event_handlers.setdefault("pruned", []).append(lambda count=0, **_: told.append(count))
+    for _ in range(400):
+        g.step()
+    told.clear()
+    before = len(g.synapses)
+    g._sprout_tally_sleep_retract()
+    st = g._sprout_tally_stats_dict()
+    assert len(_ab(g)) == 0 and before - len(g.synapses) == 25 == sum(told)
+    assert st.get("tie_remove_partial") == 1 and st.get("tie_removed_sleep") == 25 and not st.get("tie_remove_failed")
+
+
+@needs_ids
+def test_a_preview_counts_nothing_in_the_prune_sweep_either():                          # review 4, finding 7
+    g = _lived_ab({"grace_period": 20, "sprout_tally_horizon_steps": 3000.0})
+    for _ in range(80):
+        g.step()
+    st = g._sprout_tally_stats_dict()
+    was = st.get("tie_prune_left", 0)
+    assert was > 0
+    g.sleep_observe()
+    assert st.get("tie_prune_left", 0) == was and len(_ab(g)) == 25
+
+
+DISUSE = {"sleep_disuse_enabled": True, "structural_plasticity_in_sleep": True, "sleep_downscale_d0": 0.1,
+          "sleep_downscale_h": 0.05, "sleep_weight_grace_sleeps": 1, "sleep_last_link_grace_sleeps": 2,
+          "sleep_credit_shield_kappa": 0.15}
+
+
+@needs_ids
+@pytest.mark.parametrize("mode", ["plain", "disuse", "chunked"])
+def test_the_sleeps_event_says_what_the_sleep_left(mode):                               # review 4, finding 8
+    extra = {} if mode == "plain" else dict(DISUSE)
+    if mode == "chunked":
+        extra.update({"sleep_clearance_chunk_seconds": 0.05, "sleep_clearance_chunk_gap_seconds": 0.0})
+    g = _lived_ab(extra)
+    told, cycles = [], []
+    g._event_handlers.setdefault("pruned", []).append(lambda count=0, **_: told.append(count))
+    g._event_handlers.setdefault("sleep_cycle", []).append(lambda **r: cycles.append(r))
+    for _ in range(400):
+        g.step()
+    told.clear()
+    before = len(g.synapses)
+    rec = g.sleep_cycle()
+    assert len(_ab(g)) == 0 and rec.get("disuse", False) == (mode != "plain")
+    ev = cycles[-1]
+    assert ev["synapses_after"] == len(g.synapses) == rec["synapses_after"]
+    assert ev.get("first_contact_removed") == 25 and "tally_retracted" in ev
+    assert ev["pruned"] == before - len(g.synapses) == sum(told)      # the ledger's two sums agree
+
+
+@needs_ids
+def test_the_surprise_touch_refuses_a_negative_k_itself():                              # review 4, finding 9
+    g = _lived_ab()
+    with pytest.raises(ValueError):
+        g.synapses.cofire_tally_surprise("a", "zz", 30, -1, 4.0, 0.98, 0.3, 5)
+    assert list(g.synapses.cofire_tally_last_firsts()) == []
+
+
+@needs_ids
+def test_the_capture_keeps_first_contacts_counts_of_its_own_instant(tmp_path):          # review 4, finding 5
+    from openclaw_hook import NeuroGraphMemory
+    ng = NeuroGraphMemory(workspace_dir=str(tmp_path), config={"tonic": {"enabled": False},
+                                                               "peer_bridge": {"enabled": False}})
+    calls = []
+    real = ng.graph.first_contact_status
+
+    def spy():
+        calls.append(bool(ng.graph._step_lock._is_owned()))
+        return dict(real(), provisional_links=7)
+    ng.graph.first_contact_status = spy
+    ng._capture_checkpoint_state()
+    assert calls == [True]                                   # read once, inside the capture's own lock hold
+    assert ng._first_contact_at_capture["provisional_links"] == 7
+
+    def boom():
+        raise RuntimeError("x")
+    ng.graph.first_contact_status = boom
+    ng._capture_checkpoint_state()                           # a failed read never stops a capture, and is kept
+    assert ng._first_contact_at_capture == {"read_error": "RuntimeError"}
