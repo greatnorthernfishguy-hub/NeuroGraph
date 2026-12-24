@@ -1,0 +1,233 @@
+# ---- Changelog ----
+# [2026-12-23 22:55] DudeMan CC -- the LEARNED arm added (no wiring given; the two experiences are lived under the
+#       daemon's own growth and plasticity settings; each probe runs on a separate identical mind).
+#       Run: tests/small_circuit_transfer.py learned blocked|mixed <rests> <repeats>;
+#       hop-by-hop read: tests/small_circuit_transfer_read.py. Results: docs dev-log 2026-12-08 file, entry 12-23 22:55.
+# [2026-12-23 22:49] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- CREATE
+# What: the native transfer experiment, WIRED arm. Four small populations on the real native stores and the normal
+#       step: A (warming snow), B (water), X (a freezing surface), C (ice forming). Wiring given by hand: A -> B, and
+#       B with X -> C by convergence (each alone is not enough). Probe: A and X are supplied, B and C never are.
+#       Question: does B come up by itself, and does C follow? Every hop is read: firing, charge, registered forecast.
+# Why:  the outside look's Addendum 4 (docs reports/2026-12-20-outside-look-neurograph-as-a-mind.md, section B):
+#       "Give the native engine two experiences that never contained the answer together. See whether it can use one
+#       to finish the other." Josh 12-23: the ice-melt, and "there is a metric butt ton of chronological and time
+#       based functionality built natively into the SNN." A wired success shows capacity only; the learned arm follows.
+# How:  a script, not a test file yet: it prints what happened hop by hop and each control. No recall sweep, no
+#       anticipation list, no vector store: stimulation of A and X only. Run with every CC_* variable cleared.
+# -------------------
+import logging
+import sys
+
+from neuro_foundation import Graph
+
+N = 5                      # cells in each population
+POPS = ("A", "B", "X", "C")
+
+
+def ids(p):
+    return [f"{p}{i}" for i in range(N)]
+
+
+def mind(w_ab, w_bc, w_xc, d_ab=2, d_bc=2, d_xc=4, extra=None, cut=()):
+    cfg = {"native_propagation_enabled": True, "grace_period": 10 ** 9, "scaling_interval": 10 ** 9}
+    cfg.update(extra or {})
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    if not getattr(g, "_native_nodes", False):
+        sys.exit("this build does not run the native stores")
+    for p in POPS:
+        for n in ids(p):
+            g.create_node(node_id=n)
+    g.create_node(node_id="anchor")
+    for p in POPS:                                   # every cell has one weak link, as in the other small rigs
+        for n in ids(p):
+            g.create_synapse("anchor", n, weight=0.05, delay=1)
+    if "A>B" not in cut:
+        for a in ids("A"):
+            for b in ids("B"):
+                g.create_synapse(a, b, weight=w_ab, delay=d_ab)
+    if "B>C" not in cut:
+        for b in ids("B"):
+            for c in ids("C"):
+                g.create_synapse(b, c, weight=w_bc, delay=d_bc)
+    if "X>C" not in cut:
+        for x in ids("X"):
+            for c in ids("C"):
+                g.create_synapse(x, c, weight=w_xc, delay=d_xc)
+    return g
+
+
+def fire(g, n):
+    nd = g.nodes.get(n)
+    g.stimulate(n, (nd.threshold * 1.05 / g.config["decay_rate"] - nd.voltage) / max(nd.intrinsic_excitability, 1e-6))
+
+
+def probe(g, supply, steps=14, quiet=5, show=True):
+    """Supply the named populations once (at the first probe step), run the clock, read every step."""
+    for _ in range(quiet):
+        g.step()
+    rows = []
+    for t in range(steps):
+        if t == 0:
+            for p in supply:
+                for n in ids(p):
+                    fire(g, n)
+        res = g.step()
+        fired = set(getattr(res, "fired_node_ids", None) or [])
+        row = {"t": t}
+        for p in POPS:
+            row[p] = sum(1 for n in ids(p) if n in fired)
+            row[p + "v"] = max(g.nodes.get(n).voltage / g.nodes.get(n).threshold for n in ids(p))
+        row["pred"] = len(getattr(g, "active_predictions", None) or ())
+        rows.append(row)
+    if show:
+        for r in rows:
+            print("   t=%2d  fired A %d B %d X %d C %d | charge/firing point  B %.2f  C %.2f | open forecasts %d"
+                  % (r["t"], r["A"], r["B"], r["X"], r["C"], r["Bv"], r["Cv"], r["pred"]))
+    return {p: sum(r[p] for r in rows) for p in POPS}, {p: next((r["t"] for r in rows if r[p]), None) for p in POPS}
+
+
+def run(name, supply, show=False, **kw):
+    logging.disable(logging.WARNING)
+    try:
+        g = mind(**kw)
+        tot, first = probe(g, supply, show=show)
+    finally:
+        logging.disable(logging.NOTSET)
+    print("%-34s supplied %-4s | B fired %d (first t=%s) | C fired %d (first t=%s)"
+          % (name, "+".join(supply), tot["B"], first["B"], tot["C"], first["C"]))
+    return tot, first
+
+
+# ---- the LEARNED arm: no wiring given; the two experiences are lived, the native rules grow what they grow ----
+# The growth and plasticity settings are the daemon's own (cc-ng-daemon.py CC_SNN_CONFIG, read 12-23) with the
+# switches the copy run had on: the pending-pair count fed natively, receiver prediction, three-factor learning.
+# Held out of reach, and said so: scaling and pruning (a rig that fires by hand is worn down by them; working map).
+COPY = {"learning_rate": 0.03, "tau_plus": 10.0, "tau_minus": 10.0, "A_plus": 1.2, "A_minus": 1.4,
+        "decay_rate": 0.97, "default_threshold": 0.85, "refractory_period": 2, "max_weight": 5.0,
+        "co_activation_window": 5, "initial_sprouting_weight": 0.1, "sprout_degree_cap": 100,
+        "sprout_tally_enabled": True, "sprout_tally_slots": 8, "sprout_tally_theta": 4.0,
+        "sprout_tally_horizon_steps": 50.0, "native_sprout_feed_enabled": True,
+        "prediction_threshold": 3.0, "prediction_pre_charge_factor": 0.3, "prediction_window": 10,
+        "prediction_chain_decay": 0.7, "prediction_max_chain_depth": 3, "prediction_confirm_bonus": 0.01,
+        "prediction_error_penalty": 0.02, "three_factor_enabled": True, "prediction_receiver_enabled": True,
+        "reward_rpe_enabled": True, "reward_rpe_tau": 2000.0}
+
+
+def bare(extra=None):
+    cfg = dict(COPY)
+    cfg.update({"native_propagation_enabled": True, "grace_period": 10 ** 9, "scaling_interval": 10 ** 9,
+                "inactivity_threshold": 10 ** 9})   # else the unused anchor links die at 1,000 steps and the cells go
+    cfg.update(extra or {})
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for p in POPS:
+        for n in ids(p):
+            g.create_node(node_id=n)
+    g.create_node(node_id="anchor")
+    for p in POPS:
+        for n in ids(p):
+            g.create_synapse("anchor", n, weight=0.05, delay=1)
+    return g
+
+
+def live(g, first, then, lag=2, rest=8):
+    """One experience: `first` populations arrive together, `then` arrives `lag` steps later, then `rest` quiet steps."""
+    for t in range(lag + 1 + rest):
+        if t == 0:
+            for p in first:
+                for n in ids(p):
+                    fire(g, n)
+        if t == lag:
+            for p in then:
+                for n in ids(p):
+                    fire(g, n)
+        g.step()
+
+
+def links(g, a, b):
+    out = []
+    for x in ids(a):
+        for y in ids(b):
+            s = g._find_synapse(x, y)
+            if s is not None:
+                out.append((round(float(s.weight), 3), int(s.delay)))
+    return out
+
+
+def grown(g):
+    txt = []
+    for a in POPS:
+        for b in POPS:
+            if a == b:
+                continue
+            L = links(g, a, b)
+            if L:
+                ws = sorted(w for w, _ in L)
+                txt.append("%s>%s %d (weight %.3f to %.3f, delays %s)"
+                           % (a, b, len(L), ws[0], ws[-1], sorted(set(d for _, d in L))))
+    return "; ".join(txt) or "none"
+
+
+def learned(repeats, rest, schedule, seed=7, extra=None, lag=2):
+    """A fresh mind lives the two experiences `repeats` times each, then is probed. Returns the trained mind."""
+    import random
+    random.seed(seed)
+    g = bare(extra)
+    for _ in range(5):
+        g.step()
+    e1 = (("A",), ("B",))
+    e2 = (("B", "X"), ("C",))
+    order = [e1] * repeats + [e2] * repeats if schedule == "blocked" else [e1, e2] * repeats
+    for first, then in order:
+        live(g, first, then, lag=lag, rest=rest)
+    return g
+
+
+def learned_report(repeats, rest, schedule, extra=None):
+    logging.disable(logging.WARNING)
+    try:
+        res = {}
+        for name, supply in (("A with X", ("A", "X")), ("A alone", ("A",)), ("X alone", ("X",))):
+            g = learned(repeats, rest, schedule, extra=extra)      # a separate identical copy for each probe
+            if name == "A with X":
+                st = dict(g._sprout_tally_stats_dict())
+                wiring = grown(g)
+            for _ in range(60):                                    # let the lived traces settle before the probe
+                g.step()
+            res[name] = probe(g, supply, show=False)
+    finally:
+        logging.disable(logging.NOTSET)
+    print("%-11s repeats %2d rest %2d | count calls %d, reached the bar %d, links made %d, stopped (cap %d, existing %d)"
+          % (schedule, repeats, rest, st["calls"], st["crossings"], st["sprouted"], st["blocked_cap"],
+             st["blocked_existing"]))
+    print("      grown: %s" % wiring)
+    for name in ("A with X", "A alone", "X alone"):
+        tot, first = res[name]
+        print("      probe %-9s B fired %d (first t=%s) | C fired %d (first t=%s)"
+              % (name, tot["B"], first["B"], tot["C"], first["C"]))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "learned":
+        sched = sys.argv[2] if len(sys.argv) > 2 else "blocked"
+        rests = [int(x) for x in (sys.argv[3].split(",") if len(sys.argv) > 3 else ["8"])]
+        reps = [int(x) for x in (sys.argv[4].split(",") if len(sys.argv) > 4 else ["1", "4", "8", "16"])]
+        for r in rests:
+            for n in reps:
+                learned_report(n, r, sched)
+        sys.exit(0)
+    W = dict(w_ab=float(sys.argv[1]) if len(sys.argv) > 1 else 0.3,
+             w_bc=float(sys.argv[2]) if len(sys.argv) > 2 else 0.12,
+             w_xc=float(sys.argv[3]) if len(sys.argv) > 3 else 0.12)
+    extra = {}
+    for a in sys.argv[4:]:
+        k, v = a.split("=")
+        extra[k] = {"True": True, "False": False}.get(v, v) if v in ("True", "False") else float(v)
+    print("weights", W, "extra", extra)
+    run("THE PROBE: A with X", ("A", "X"), show=True, extra=extra, **W)
+    run("control: A alone", ("A",), extra=extra, **W)
+    run("control: X alone", ("X",), extra=extra, **W)
+    run("control: B with X (both given)", ("B", "X"), extra=extra, **W)
+    run("control: B alone (given)", ("B",), extra=extra, **W)
+    run("cut A>B, A with X", ("A", "X"), extra=extra, cut=("A>B",), **W)
+    run("cut B>C, A with X", ("A", "X"), extra=extra, cut=("B>C",), **W)
+    run("cut X>C, A with X", ("A", "X"), extra=extra, cut=("X>C",), **W)
