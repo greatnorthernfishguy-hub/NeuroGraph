@@ -1,3 +1,16 @@
+# [2026-12-24 01:57] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- first contact: outside review 4's findings
+# What: (1) the rail marks changed EXACTLY the links the store says it promoted (provisional_promote returns their
+#       ids); a lookup by pair found a parallel ordinary link first. (2) _last_link_grace never counts a provisional
+#       link as a node's surviving link, nor holds or stamps one (kw also_leaving, and the store is asked about the
+#       other links of the nodes concerned): the ordinary link keeps its fair chance. (3) and (8) _sleep_count_settle:
+#       ONE settling of the count and of first contact, called by all three sleeps before their record is built
+#       and their event sent; record["pruned"] includes the provisional links removed; with the count switched off
+#       and provisional links standing, the places are still aged (keep factor) or emptied (said once). (6) a
+#       removal that raises after the link has left the store is counted removed (tie_remove_partial) and told.
+#       (7) a preview copy counts nothing in the prune sweep.
+# Why:  outside code review 4 (REJECT, nine). Josh 12-19: a review finding that needs fixing gets fixed.
+# How:  needs ng-tract-rs whose provisional_promote returns ids. The sleeps' "tally_retracted" key is now in the
+#       disuse sleeps' EVENT as well as in the returned record (it was added after the event before).
 # [2026-12-24 00:59] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- first contact: outside review 3's findings
 # What: (1) the sleep's removal of provisional links emits "pruned" (the save guardian's ledger) and counts into
 #       _total_pruned; sleep_cycle's returned record is brought up to date after it (synapses_after,
@@ -6919,16 +6932,7 @@ class Graph:
         t0 = _time.perf_counter()
         _c3_rel = self._stab_release_weak_targets()   # [2026-10-19] S (#1136) C3 release (None = off: no key below)
         if self.config.get("sleep_disuse_enabled", False):
-            record = self._sleep_cycle_disuse(t0)
-            with self._step_lock:
-                _fc0 = len(self.synapses)
-                if self.config.get("sprout_tally_enabled", False):   # [2026-10-08] #1050 (absent = unchanged)
-                    record["tally_retracted"] = self._sprout_tally_sleep_retract()
-                else:   # [2026-12-24, review 3 finding 3] the count is off: saved provisional links still settle
-                    self._first_contact_settle(self.__dict__.get("_sprout_tally_stats"))
-                if len(self.synapses) != _fc0:   # [review 3 finding 1] the returned record says what the sleep left
-                    record["first_contact_removed"] = _fc0 - len(self.synapses)
-                    record["synapses_after"] = len(self.synapses)
+            record = self._sleep_cycle_disuse(t0)   # [12-24 review 4] the count settles inside it, before its event
             if _c3_rel is not None:
                 record["he_targets_released"] = len(_c3_rel)
             _ir = self._stab_interneurons_sleep()   # [2026-10-20] round I (#1151); None = off (no key)
@@ -6941,6 +6945,8 @@ class Graph:
             pruned = self._prune_synapses()
             collected = self._collect_orphan_nodes()
             self._total_pruned += pruned
+            _fcn, _fck = self._sleep_count_settle()   # [12-24 review 4] before the record and the event
+            pruned += _fcn
             record = {
                 "timestep": self.timestep,
                 "pruned": pruned,
@@ -6952,14 +6958,7 @@ class Graph:
                 "in_sleep_mode": bool(self.config.get("structural_plasticity_in_sleep", False)),
                 "seconds": _time.perf_counter() - t0,
             }
-            _fc0 = len(self.synapses)
-            if self.config.get("sprout_tally_enabled", False):   # [2026-10-08] #1050 (absent = unchanged)
-                record["tally_retracted"] = self._sprout_tally_sleep_retract()
-            else:   # [2026-12-24, review 3 finding 3] the count is off: saved provisional links still settle
-                self._first_contact_settle(self.__dict__.get("_sprout_tally_stats"))
-            if len(self.synapses) != _fc0:   # [review 3 finding 1] before the event: the record says what the sleep left
-                record["first_contact_removed"] = _fc0 - len(self.synapses)
-                record["synapses_after"] = len(self.synapses)
+            record.update(_fck)
             if _c3_rel is not None:
                 record["he_targets_released"] = len(_c3_rel)
             self._emit("sleep_cycle", **record)
@@ -7179,6 +7178,8 @@ class Graph:
             collected = self._collect_orphan_nodes()
             t_e = _time.perf_counter()
             self._total_pruned += pruned
+            _fcn, _fck = self._sleep_count_settle()   # [12-24 review 4] before the record and the event
+            pruned += _fcn
             wt = float(self.config["weight_threshold"])
             wc = getattr(self.synapses, "weights_copy", None)
             if wc is not None:
@@ -7219,6 +7220,7 @@ class Graph:
                                   "orphans": t_e - td0},
                 "seconds": _time.perf_counter() - t0,
             }
+            record.update(_fck)
             self._emit("sleep_cycle", **record)
         logger.log(self._sleep_log_level(),   # [2026-10-07] observe: DEBUG on an observe shadow (sleep_observe), else INFO
                    "sleep_cycle(disuse, chunked): t=%s sleep=%d migrated=%s downscaled=%d clamped=%d eligible=%d "
@@ -7263,6 +7265,8 @@ class Graph:
             t_e = _time.perf_counter()
             self._total_pruned += pruned
             self.config["sleep_cycles_completed"] = sleep_index
+            _fcn, _fck = self._sleep_count_settle()   # [12-24 review 4] before the record and the event
+            pruned += _fcn
             wt = float(self.config["weight_threshold"])
             wc = getattr(self.synapses, "weights_copy", None)
             if wc is not None:
@@ -7297,6 +7301,7 @@ class Graph:
                                   "orphans": t_e - t_d},
                 "seconds": _time.perf_counter() - t0,
             }
+            record.update(_fck)
             self._emit("sleep_cycle", **record)
         logger.log(self._sleep_log_level(),   # [2026-10-07] observe: DEBUG on an observe shadow (sleep_observe), else INFO
                    "sleep_cycle(disuse): t=%s sleep=%d migrated=%s downscaled=%d clamped=%d eligible=%d shield_held=%d "
@@ -7895,15 +7900,17 @@ class Graph:
         # asleep: whether it stays is decided once, at the sleep's settling, from whether its pair still holds a
         # place (_first_contact_settle). The store alone reads the note. Counted.
         _prov_among = getattr(self.synapses, "provisional_among", None)
+        _prov_left: Set[str] = set()
         if to_prune and _prov_among is not None:
-            _held = set(_prov_among(list(to_prune)))
-            if _held:
-                to_prune = [sid for sid in to_prune if sid not in _held]
+            _prov_left = set(_prov_among(list(to_prune)))
+            if _prov_left:
+                to_prune = [sid for sid in to_prune if sid not in _prov_left]
                 _pst = self.__dict__.get("_sprout_tally_stats")
-                if _pst is not None:
-                    _pst["tie_prune_left"] = _pst.get("tie_prune_left", 0) + len(_held)
+                # [review 4 finding 7] a preview copy shares the live counters: it counts nothing
+                if _pst is not None and not getattr(self, "_sleep_observe_shadow", False):
+                    _pst["tie_prune_left"] = _pst.get("tie_prune_left", 0) + len(_prov_left)
                 if report is not None:
-                    report["provisional_left"] = len(_held)
+                    report["provisional_left"] = len(_prov_left)
         if sleep_units and report is not None:
             report["rule_chosen"] = len(to_prune)      # after the lifeline filter, before the shield / last-link grace
         if sleep_units and credit_shield_kappa > 0.0 and to_prune:
@@ -7927,9 +7934,10 @@ class Graph:
         if lifelines is not None:
             if sleep_units:
                 to_prune = self._last_link_grace(to_prune, protected_set, stamped, report, now=sleep_now,
-                                                 grace=last_link_grace_sleeps, stamp_key=_ll_key)
+                                                 grace=last_link_grace_sleeps, stamp_key=_ll_key,
+                                                 also_leaving=_prov_left)
             else:
-                to_prune = self._last_link_grace(to_prune, protected_set, stamped, report)
+                to_prune = self._last_link_grace(to_prune, protected_set, stamped, report, also_leaving=_prov_left)
 
         # want-hub (d): report / order / budget — each ONLY when its parameter is given (default path: none of these run).
         if report is not None:
@@ -8171,7 +8179,8 @@ class Graph:
 
     def _last_link_grace(self, to_prune: List[str], protected: Set[str], stamped: Dict[str, Any],
                          report: Optional[Dict[str, Any]], *, now: Optional[int] = None,
-                         grace: Optional[int] = None, stamp_key: str = "last_link_since") -> List[str]:
+                         grace: Optional[int] = None, stamp_key: str = "last_link_since",
+                         also_leaving: Optional[Set[str]] = None) -> List[str]:
         """2026-10-04 prune-lifeline turn 2 — the last-link fair chance (Josh ruling). Called ONLY by the default
         _prune_synapses path with prune_protected_faint_links on, after the three rules chose `to_prune`.
 
@@ -8190,6 +8199,14 @@ class Graph:
         [2026-10-07] sleep phase P2 (D4): keyword-only `now` / `grace` / `stamp_key`, all defaulting to the step clock
         above (timestep, last_link_grace_steps, "last_link_since"). The sleep-unit clearance passes its sleep index,
         the grace in SLEEPS and the stamp key "last_link_since_sleep", so step stamps and sleep stamps never mix.
+
+        [2026-12-24, outside review 4 finding 2] A provisional link (first contact) is not counted as a node's
+        surviving link and is never the link that is held or stamped: it may go at the next sleep's settling, so a
+        node whose only other links are provisional gets its fair chance on an ordinary one. `also_leaving` = the
+        provisional links the sweep chose and left; the provisional links it did NOT choose are asked of the store
+        here, once, over the other links of the nodes concerned (the test of this found the first form short: a
+        young provisional link the sweep had not yet chosen still counted as a survivor). It errs toward holding
+        (a provisional link whose pair still holds its place stays, and the ordinary link was held without need).
         """
         if grace is None:
             grace = self.config.get("last_link_grace_steps", 2000)
@@ -8198,6 +8215,8 @@ class Graph:
         if now is None:
             now = self.timestep
         removing = set(to_prune)
+        _leaving = set(also_leaving) if also_leaving else set()
+        removing |= _leaving
         out_i, in_i = self._outgoing, self._incoming
 
         def _inc(n):
@@ -8212,12 +8231,24 @@ class Graph:
             syn = self.synapses[sid]
             nodes.add(syn.pre_node_id)
             nodes.add(syn.post_node_id)
+        _pa = getattr(self.synapses, "provisional_among", None)
+        if _pa is not None:
+            _rest: Set[str] = set()
+            for n in nodes - protected:
+                _rest |= _inc(n) - removing
+            if _rest:
+                _more = set(_pa(list(_rest)))
+                _leaving |= _more
+                removing |= _more
         held = fresh = expired = 0
         for n in sorted(nodes - protected):
             inc = _inc(n)
             if not inc or not inc <= removing:
                 continue
-            last = min(inc, key=lambda s: (0 if s in stamped else 1, -gw(s), s))
+            _own = inc - _leaving
+            if not _own:
+                continue
+            last = min(_own, key=lambda s: (0 if s in stamped else 1, -gw(s), s))
             since = stamped.get(last)
             if since is None:
                 syn = self.synapses[last]
@@ -8918,6 +8949,39 @@ class Graph:
             return False
         return True
 
+    def _sleep_count_settle(self) -> Tuple[int, Dict[str, int]]:
+        """[2026-12-24, outside review 4 findings 3 and 8] The sleep's settling of the pending-pair count and of
+        first contact, called by every sleep under _step_lock BEFORE its record is built and its event sent, so the
+        event, the record and the ledger's sleep subtotal all say what the sleep left. Returns (links removed,
+        keys for the record: tally_retracted when the count is on, first_contact_removed when any went).
+        With the count switched off and provisional links standing, the count's places are still settled as at
+        any sleep (they age; a place nobody feeds must not keep its link for ever): by the keep factor when the
+        count's own parameters are there to age them with, else emptied (said once)."""
+        out: Dict[str, int] = {}
+        before = len(self.synapses)
+        if self.config.get("sprout_tally_enabled", False):   # [2026-10-08] #1050 (absent = unchanged)
+            out["tally_retracted"] = self._sprout_tally_sleep_retract()
+        elif (not getattr(self, "_sleep_observe_shadow", False)
+              and int(self.first_contact_status().get("provisional_links", 0) or 0) > 0):
+            keep = self.config.get("sprout_tally_sleep_keep")
+            aged = False
+            if keep is not None and all(self.config.get(k) is not None for k in self._SPROUT_TALLY_KEYS):
+                self._sprout_tally_sleep_retract()   # settles the places, then first contact
+                aged = True
+            if not aged:
+                _clear = getattr(self.synapses, "cofire_tally_clear", None)
+                if _clear is not None and _cofire_tally_native(self.synapses) is not None:
+                    _clear()
+                    self._stab_error_once(["first_contact_count_off_emptied"],
+                                          "the pending-pair count is off and has no keep factor or parameters to age "
+                                          "its places with: they were emptied at this sleep, and the provisional "
+                                          "links go with them")
+                self._first_contact_settle(self.__dict__.get("_sprout_tally_stats"))
+        removed = before - len(self.synapses)
+        if removed:
+            out["first_contact_removed"] = removed
+        return removed, out
+
     def _first_contact_settle(self, st: Optional[Dict[str, int]]) -> int:
         """[2026-12-24] Sleep settles it (act design 3.2 row 2). Called after the count's own settling or emptying:
         every link that carries the provisional note and whose pair holds no place in the count is removed. The
@@ -8940,11 +9004,17 @@ class Graph:
             try:
                 self._remove_synapse_internal(sid)
             except Exception as exc:  # noqa: BLE001 -- one link must not stop the rest; it is met again next sleep
-                st["tie_remove_failed"] = st.get("tie_remove_failed", 0) + 1
-                self._stab_error_once(["first_contact_remove:" + type(exc).__name__],
-                                      "a provisional link could not be removed; it is tried again at the next sleep (%r)"
-                                      % (exc,))
-                continue
+                # [review 4 finding 6] the removal can fail AFTER the link has left the store: it is gone, there is
+                # nothing to try again, and it is counted and told to the ledger as the removal it was
+                _gone = sid not in self.synapses
+                _fk = "tie_remove_partial" if _gone else "tie_remove_failed"
+                st[_fk] = st.get(_fk, 0) + 1
+                self._stab_error_once(["first_contact_remove:" + type(exc).__name__ + (":gone" if _gone else "")],
+                                      "a provisional link's removal raised (%r); %s"
+                                      % (exc, "the link had already left the store: counted as removed, its clean-up "
+                                              "did not finish" if _gone else "it is tried again at the next sleep"))
+                if not _gone:
+                    continue
             n += 1
             if w0 is not None:
                 if float(w) > float(w0) + 1e-9:
@@ -9023,12 +9093,13 @@ class Graph:
                 # [2026-12-24] FIRST, before the per-call limit: a pair at the bar whose link is provisional has
                 # earned it. The limit below bounds links MADE in a call; it must never cost an earned link its
                 # standing (a pair the limit stops has already given up its place in the count).
-                _np = int(_promote(pre, post))
-                if _np:
-                    _ps = self._find_synapse(pre, post)   # [12-24 review 3 finding 8] the note changed natively:
-                    if _ps is not None:                   # the incremental checkpoint must carry this link
-                        self._dirty_synapses.add(_ps.synapse_id)
-                    st["tie_promoted"] = st.get("tie_promoted", 0) + _np
+                _pids = [str(x) for x in _promote(pre, post)]
+                if _pids:
+                    # [12-24 review 3 finding 8, review 4 finding 1] the note changed natively: the incremental
+                    # checkpoint must carry EXACTLY the promoted links (the store names them; a lookup by pair
+                    # finds a parallel ordinary link first)
+                    self._dirty_synapses.update(_pids)
+                    st["tie_promoted"] = st.get("tie_promoted", 0) + len(_pids)
                     st["blocked_existing"] += 1
                     continue
             if per_call is not None and len(made) >= per_call:
