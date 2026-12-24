@@ -953,7 +953,7 @@ class _MarkD(_MarkS):
         return super().seed(nodes, ids, ts, source)
 
     def door_stats(self):
-        return ((0, 0, 0, 0), (0, 0, 0, 0), 0, 0)
+        return ((0, 3, 1, 2), (0, 5, 1, 2), 4, 7, 1)
 
 
 @pytest.fixture
@@ -1034,3 +1034,13 @@ def test_the_thread_says_its_door_only_while_the_observer_runs_and_replay_says_r
     assert seen == ["thread", None]
     org._cc_replay_drive(g, ["a"], 1.1, tonic_unified_drive, source="turn-1")
     assert seen[-1] == "relived" and "_evoked_door" not in g.__dict__ and "_evoked_source" not in g.__dict__
+
+
+def test_the_door_counts_are_in_the_cause_status(door_mark):
+    g, m = door_mark
+    g.__dict__["_cc_cause_state"] = g.__dict__.get("_cc_cause_state") or (None, m)
+    out = org.cc_cause_stats(g)
+    assert out["door_record"] is True
+    assert (out["door_seeds_unstated"], out["door_seeds_edge"], out["door_seeds_thread"], out["door_seeds_relived"]) == (0, 3, 1, 2)
+    assert (out["door_nodes_edge"], out["door_events_held"], out["door_events_aged_out"], out["door_asked_and_mixed"]) == (5, 4, 7, 1)
+    assert out["door_wheel_without_doors"] == 0 and out["door_unknown_door_name"] == 0

@@ -5311,10 +5311,11 @@ def cc_cause_stats(graph) -> dict:
         _ds = getattr(_mk, "door_stats", None)
         out["door_record"] = _ds is not None if _mk is not None else False
         if _ds is not None:
-            _c, _m, _held, _aged = _ds()
+            _c, _m, _held, _aged, _mixed = _ds()
             for _i, _nm in enumerate(("unstated", "edge", "thread", "relived")):
                 out["door_seeds_" + _nm], out["door_nodes_" + _nm] = int(_c[_i]), int(_m[_i])
             out["door_events_held"], out["door_events_aged_out"] = int(_held), int(_aged)
+            out["door_asked_and_mixed"] = int(_mixed)   # a mark whose cause came through more than one door
         for _k, _v in _CC_DOOR_COUNTS.items():
             out["door_" + _k] = int(_v)
         # [2026-12-23 12:48] sightings of a pending-pair name whose node had been made again since it was last seen.
