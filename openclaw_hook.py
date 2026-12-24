@@ -1663,6 +1663,16 @@ class NeuroGraphMemory:
                 _ledger = getattr(self, "_removal_ledger", None)
                 if _ledger is not None:
                     captured["counts"]["removals"] = _ledger.snapshot()
+                # [2026-12-24 01:46] DudeMan CC (SQ11; outside review 4 finding 5) -- first contact's counts OF THIS CAPTURE,
+                # read in the same lock hold as the counts above and kept beside the capture for the host's log
+                # line (a read made after the capture can describe a graph a sleep has since changed). Not part of
+                # the checkpoint; a failed read is kept as its error's name so the host says it, and never stops
+                # a capture.
+                try:
+                    _fcs = getattr(self.graph, "first_contact_status", None)
+                    self._first_contact_at_capture = dict(_fcs()) if _fcs is not None else None
+                except Exception as _fexc:  # noqa: BLE001
+                    self._first_contact_at_capture = {"read_error": type(_fexc).__name__}
             if _vdb_refs is not None:
                 stage = "vectors"
                 # the metadata was detached at the instant (capture_refs above), so no second copy
