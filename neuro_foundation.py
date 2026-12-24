@@ -1,3 +1,17 @@
+# [2026-12-23 23:16] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-12-23 "Yes, build section 3.2")
+#   What: the tie at first contact (docs superpowers/specs/2026-12-17-how-an-act-enters-the-mind-design.md 3.2 rows 1
+#     and 2, section 10). With config `sprout_first_contact_enabled` (absent = unchanged): when the pending-pair count
+#     gives a pair its place, _sprout_from_tally makes a link earlier -> later at once (today's birth weight, delay
+#     rule and rails; no random damper draw: chance does not pick a tie) and tells the native count WHICH LINK
+#     (cofire_tally_tie); the links of tied places the count gives up (a faded place taken while awake; a place the
+#     sleep's settling drops) are removed here and in _sprout_tally_sleep_retract (cofire_tally_take_lost). A tied
+#     pair reaching the bar makes no second link (decided in Rust). Counters in the tally's stats (first_*, tie_*).
+#   Why: the native transfer experiment (tests/small_circuit_transfer.py): lived once, A then B leaves no link, and A
+#     alone re-stirs nothing. The outside look's Addendum 5; law review 12-23: build with conditions (the place
+#     remembers the link, not the pair; ties only with growth-by-cause and the sleep's settling in force).
+#   How: call site only. The rule is in ng_tract (CofireTally); it has no Python copy. Needs the native feed, the
+#     native count with cofire_tally_tie, `sprout_tally_sleep_keep` set, and growth follows cause on at the store;
+#     any missing: ERROR once, and no tie is made.
 # [2026-12-12] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-12-12 "You can begin it")
 #   What: _sprout_from_tally: with config `sprout_keep_source` set (a cause source number; absent = unchanged) and the
 #     native feed reporting each crossing's cause (ng_tract cofire_tally_last_sources), the Tonic cycle's damper
@@ -8771,15 +8785,90 @@ class Graph:
             self.create_synapse(pre, post, weight=initial_w, delay=self._sprout_delay(pre, post))
         count = len(made)
         st["sprouted"] += count
+        if self._first_contact_on():   # [2026-12-23] the tie at first contact (act design 3.2 rows 1 and 2)
+            count += self._sprout_first_contact(st, initial_w)
         if count > 0:
             self._emit("sprouted", count=count, timestep=self.timestep)
         return count
 
-    def _sprout_tally_rails(self, crossings: List[Tuple[str, str]], st: Dict[str, int]) -> List[Tuple[str, str]]:
+    def _first_contact_on(self) -> bool:
+        """[2026-12-23] Whether a first meeting makes a link (config `sprout_first_contact_enabled`; absent = no).
+        It needs: the native feed and a native count that can remember a link (cofire_tally_tie); the sleep's settling
+        (`sprout_tally_sleep_keep`: with the emptying every tie would go at each sleep whether or not it recurred);
+        growth follows cause in force at the store (the boundary of an experience is its cause). Any missing: ERROR
+        once and off. Pure read."""
+        c = self.config
+        if not c.get("sprout_first_contact_enabled", False):
+            return False
+        need = []
+        if not (c.get("native_sprout_feed_enabled", False) and hasattr(self.synapses, "cofire_tally_tie")
+                and getattr(self._pb, "sprout_tally_feed", None) is not None):
+            need.append("the native feed and an ng_tract with cofire_tally_tie")
+        if c.get("sprout_tally_sleep_keep") is None:
+            need.append("sprout_tally_sleep_keep (the sleep's settling)")
+        if not getattr(self.synapses, "growth_cause", lambda: False)():
+            need.append("growth follows cause in force at the synapse store")
+        if need:
+            self._stab_error_once(["sprout_first_contact_enabled:" + "|".join(need)], "; ".join(need))
+            return False
+        return True
+
+    def _first_contact_remove(self, lost, st: Dict[str, int], when: str) -> int:
+        """[2026-12-23] Remove the links of tied places the count gave up (ng_tract names each LINK). Counted: removed
+        `when` (awake / sleep); already gone by another hand; removed with its weight risen above, or fallen below, the
+        birth weight (law review 12-23: if 'risen' is not near zero the count is discarding what learning built)."""
+        w0 = float(self.config["initial_sprouting_weight"])
+        n = 0
+        for sid, w in lost:
+            if w is None or sid not in self.synapses:
+                st["tie_link_already_gone"] = st.get("tie_link_already_gone", 0) + 1
+                continue
+            if float(w) > w0 + 1e-9:     # learning had strengthened it: the reading that matters
+                st["tie_removed_weight_risen"] = st.get("tie_removed_weight_risen", 0) + 1
+            elif float(w) < w0 - 1e-9:
+                st["tie_removed_weight_fallen"] = st.get("tie_removed_weight_fallen", 0) + 1
+            self._remove_synapse_internal(sid)
+            n += 1
+        if n:
+            st["tie_removed_" + when] = st.get("tie_removed_" + when, 0) + n
+        return n
+
+    def _sprout_first_contact(self, st: Dict[str, int], initial_w: float) -> int:
+        """[2026-12-23] One call's ties: first the links of places given up while awake are removed, then every pair
+        the count just placed is made a link through today's rails and the count is told which link. Returns the
+        links made."""
+        store = self.synapses
+        self._first_contact_remove(store.cofire_tally_take_lost(), st, "awake")
+        firsts = [tuple(x) for x in store.cofire_tally_last_firsts()]
+        if not firsts:
+            return 0
+        r = {"crossings": 0, "blocked_cap": 0, "blocked_missing": 0, "blocked_existing": 0, "blocked_degree": 0}
+        made = self._sprout_tally_rails(firsts, r, per_call=None)
+        for k_, name in (("crossings", "first_placed"), ("blocked_cap", "first_blocked_cap"),
+                         ("blocked_missing", "first_blocked_missing"), ("blocked_existing", "first_blocked_existing"),
+                         ("blocked_degree", "first_blocked_degree")):
+            if r[k_]:
+                st[name] = st.get(name, 0) + r[k_]
+        ties = []
+        for pre, post in made:
+            syn = self.create_synapse(pre, post, weight=initial_w, delay=self._sprout_delay(pre, post))
+            ties.append((pre, post, syn.synapse_id))
+        if ties:
+            taken = int(store.cofire_tally_tie(ties))
+            st["first_tied"] = st.get("first_tied", 0) + taken
+            if taken != len(ties):   # a link the count did not take is an ordinary link nobody will settle: say so
+                st["first_tie_not_taken"] = st.get("first_tie_not_taken", 0) + (len(ties) - taken)
+        return len(ties)
+
+    def _sprout_tally_rails(self, crossings: List[Tuple[str, str]], st: Dict[str, int],
+                            per_call: Optional[int] = 10) -> List[Tuple[str, str]]:
         """#1050: today's sprouting rails over the tally's crossings, in order: at most 10 per call, both nodes present,
         no synapse in either direction (also among the pairs accepted earlier in this call), sprout_degree_cap with
         identity-protected nodes exempt (degree counts the pairs accepted earlier in this call, as today's live count
-        did). Returns the accepted (pre, post) pairs; the caller creates them. Counts every stop in `st`."""
+        did). Returns the accepted (pre, post) pairs; the caller creates them. Counts every stop in `st`.
+        [2026-12-23] `per_call` None = no per-call limit: a first meeting's tie is bounded by its PLACE in the count
+        (the receiving node's places) and the degree limit; a limit taken over list order chose which cells learn
+        (tests/small_circuit_transfer.py: 20 of 50 tied, the rest by position)."""
         _deg_cap = self.config.get("sprout_degree_cap", 0)
         extra: Dict[str, int] = {}
 
@@ -8790,7 +8879,7 @@ class Graph:
         seen: Set[Tuple[str, str]] = set()
         for pre, post in crossings:
             st["crossings"] += 1
-            if len(made) >= 10:
+            if per_call is not None and len(made) >= per_call:
                 st["blocked_cap"] += 1
                 continue
             if pre not in self.nodes or post not in self.nodes or pre == post:
@@ -8915,12 +9004,20 @@ class Graph:
                 st["retracted_in_sleep"] += int(n)
                 if kept:
                     st["kept_in_sleep"] = st.get("kept_in_sleep", 0) + int(kept)
+            # [2026-12-23] sleep settles the ties (act design 3.2 row 2): a tied place the settling dropped loses its
+            # link. Taken whether or not the setting is still on (a tie made earlier must not be left behind).
+            _take = getattr(self.synapses, "cofire_tally_take_lost", None)
+            if _take is not None:
+                self._first_contact_remove(_take(), st if st is not None else {}, "sleep")
             logger.log(self._sleep_log_level(), "sprout tally: sleep kept %d held slots at %.3f, dropped %d",
                        int(kept), float(keep), int(n))
             return int(n)
         _native = getattr(self.synapses, "cofire_tally_clear", None)
         if _native is not None and _cofire_tally_native(self.synapses) is not None:
             n = int(_native())
+            _take = getattr(self.synapses, "cofire_tally_take_lost", None)   # [2026-12-23] as in the settling above
+            if _take is not None:
+                self._first_contact_remove(_take(), self.__dict__.get("_sprout_tally_stats") or {}, "sleep")
         else:
             tally = self.__dict__.get("_cofire_tally")
             n = 0
