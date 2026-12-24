@@ -12,6 +12,23 @@
 #   How: call site only. The rule is in ng_tract (CofireTally); it has no Python copy. Needs the native feed, the
 #     native count with cofire_tally_tie, `sprout_tally_sleep_keep` set, and growth follows cause on at the store;
 #     any missing: ERROR once, and no tie is made.
+# [2026-12-22 13:45] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; punch #1145; Josh 2026-12-22: "Why don't we
+#   just deal with the rate average now, instead of putting it on the punchlist?")
+#   What: with config `homeostat_every_step` on (absent / False = unchanged), step() runs the HomeostaticRule on
+#     EVERY step, also one on which nothing fired. The other rules (the timing rule) still run only when something
+#     fired: they have nothing to read on a silent step. Counters, read-only: Graph.homeostat_clock() ->
+#     {"every_step", "silent_steps_regulated", "silent_steps_skipped"} (since this process started).
+#   Why: #1145 (found 2026-10-19, open two months): the rule sat under `if fired_ids:`, so a node's rate averages
+#     (firing_rate_ema, the long rate, the driven long rate), the threshold step and the scaling-interval counter
+#     advanced only on steps where SOMETHING fired. A rate "per step" was a rate per ACTIVE step: on a small quiet
+#     mind 0.087 was read where the true rate was 0.0125 (2026-12-22, tests/small_circuit_outcome_signals.py), and
+#     everything that reads the average inherits it (the surfacing tuner's "usual", warmth, tie-breaks, the
+#     regulator itself). LAW 8: the regulator's clock was denominated in firing steps (pulsing is not advancing).
+#   How: one condition at step 7; the key is read with .get and is NOT in DEFAULT_CONFIG (a new default key would
+#     change every saved checkpoint's config, switch off included: tests/test_homeo_config_1146.py caught it).
+#     With lived time on (the laptop, 2026-12-05) the rule's moves are already sized by
+#     the time since they last ran, so on a silent step they move by that step's own time; with lived time off they
+#     move once per step, as the rule's own rates say ("0.001/step").
 # [2026-12-12] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-12-12 "You can begin it")
 #   What: _sprout_from_tally: with config `sprout_keep_source` set (a cause source number; absent = unchanged) and the
 #     native feed reporting each crossing's cause (ng_tract cofire_tally_last_sources), the Tonic cycle's damper
@@ -3384,10 +3401,13 @@ def _scale_strength_aware_python(store, outgoing, incoming, d0, h, protected, fl
 class StrengthBudgetRule(PlasticityRule):
     """Per-node strength budget — heterosynaptic competition (2026-10-04 spec, piece 1).
 
-    Every ``interval`` plasticity applications (the HomeostaticRule cadence: the rule runs
-    only on steps where something fired, like HomeostaticRule), each node whose OUTGOING
+    Every ``interval`` plasticity applications, each node whose OUTGOING
     weight sum exceeds ``strength_budget_out`` has those weights multiplied by
-    budget/sum; then the same for INCOMING with ``strength_budget_in``. No count cap and
+    budget/sum; then the same for INCOMING with ``strength_budget_in``.
+    [2026-12-22] #1145: this rule runs only on steps where something fired, and its interval counts those steps.
+    With ``homeostat_every_step`` the HomeostaticRule no longer shares that clock (it runs on every step). Left so
+    on purpose: on a silent step no pairing has changed a weight, so there is nothing new for the budget to weigh.
+    No count cap and
     no prune of its own: what falls under ``weight_threshold`` is left to the EXISTING
     prune rules. Protected nodes (constitutional included — Josh ruling (a)) get the
     strongest-link guarantee (see Graph.apply_strength_budget).
@@ -4930,11 +4950,23 @@ class Graph:
                 self._s10_rpe_broadcast(_s10)
 
             # 7. Apply plasticity rules
+            # [2026-12-22] #1145: the regulator's clock is the step, not the firing step (homeostat_every_step).
+            # A rule with nothing to read on a silent step (the timing rule) still waits for a firing.
             if fired_ids:
                 for rule in self._plasticity_rules:
                     rule.apply(self, fired_ids, self.timestep)
+            else:
+                _hc = self.__dict__.setdefault("_homeostat_clock", [0, 0])   # [regulated, skipped] silent steps
+                if self.config.get("homeostat_every_step", False):
+                    for rule in self._plasticity_rules:
+                        if isinstance(rule, HomeostaticRule):
+                            rule.apply(self, fired_ids, self.timestep)
+                    _hc[0] += 1
+                else:
+                    _hc[1] += 1
 
             # 7b. DiffPC: ternary prediction error + eligibility trace modulation
+            #     ([2026-12-22] #1145: left under the firing gate on purpose: it reads this step's firings)
             if fired_ids:
                 _dc_spikes, _dc_err = self._diffpc_step(fired_ids)
                 result.diffpc_ternary_spikes = _dc_spikes
@@ -9173,6 +9205,13 @@ class Graph:
     # -----------------------------------------------------------------------
     # Plasticity Configuration (PRD §8)
     # -----------------------------------------------------------------------
+
+    def homeostat_clock(self) -> Dict[str, Any]:
+        """[2026-12-22] #1145, read-only: is the regulator run on every step, and how many silent steps (nothing
+        fired) it was run on / passed over since this process started."""
+        _hc = self.__dict__.get("_homeostat_clock") or [0, 0]
+        return {"every_step": bool(self.config.get("homeostat_every_step", False)),
+                "silent_steps_regulated": int(_hc[0]), "silent_steps_skipped": int(_hc[1])}
 
     def set_plasticity_rules(self, rules: List[PlasticityRule]) -> None:
         """Configure active plasticity rules (PRD §8 set_plasticity_rules)."""
