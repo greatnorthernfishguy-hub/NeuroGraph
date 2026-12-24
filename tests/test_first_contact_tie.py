@@ -78,3 +78,140 @@ def test_an_old_tie_is_removed_at_the_sleep_and_its_cue_stirs_nothing():
     assert rows[0][1] == (25, 25) and rows[1][1] == (0, 25)
     assert st.get("tie_removed_sleep") == 25
     assert ab[1] < 0.05 and uv[1] > 0.5
+
+
+# ---- [2026-12-23 23:59] the first outside review of the tie (REJECT, eight): one test per finding it reproduced ----
+def _lived_ab(extra=None, uv=0):
+    """A then B once under one cause (and nothing else); returns the mind with its 25 ties held."""
+    import logging
+    logging.disable(logging.WARNING)
+    try:
+        rig.causes_on()
+        g = rig.bare1(dict(ON, **(extra or {})))
+        for _ in range(5):
+            g.step()
+        rig.give(g, ("A",), "cc:conv::ab")
+        g.step(); g.step()
+        rig.give(g, ("B",), "cc:conv::ab")
+        for _ in range(4):
+            g.step()
+    finally:
+        logging.disable(logging.NOTSET)
+    return g
+
+
+def _ab_ids(g):
+    return [g._find_synapse(a, b).synapse_id for a in rig.ids("A") for b in rig.ids("B")
+            if g._find_synapse(a, b) is not None]
+
+
+def test_a_tie_whose_link_another_hand_removed_crosses_like_any_pair():      # finding 1
+    g = _lived_ab({"sprout_tally_horizon_steps": 3000.0})
+    assert len(_ab_ids(g)) == 25
+    for sid in _ab_ids(g):
+        g._remove_synapse_internal(sid)
+    assert len(_ab_ids(g)) == 0
+    for k in range(6):                       # lived again and again: the pair reaches the bar
+        for _ in range(8):
+            g.step()
+        rig.give(g, ("A",), "cc:conv::ab%d" % k)
+        g.step(); g.step()
+        rig.give(g, ("B",), "cc:conv::ab%d" % k)
+        g.step(); g.step()
+    ts = dict(g.synapses.cofire_tally_tie_stats())
+    assert ts["tied_at_bar_link_gone"] == 25 and ts["tied_reached_bar"] == 0
+    assert len(_ab_ids(g)) == 25             # the links were made again, as for any pair at the bar
+
+
+def test_one_failed_removal_does_not_strand_the_rest(monkeypatch):           # finding 2
+    g = _lived_ab()
+    ids_ = _ab_ids(g)
+    real = g._remove_synapse_internal
+    state = {"n": 0}
+
+    def flaky(sid):
+        state["n"] += 1
+        if state["n"] == 1:
+            raise RuntimeError("injected")
+        return real(sid)
+    monkeypatch.setattr(g, "_remove_synapse_internal", flaky)
+    for _ in range(400):                     # the once-lived ties fade under the floor
+        g.step()
+    g._sprout_tally_sleep_retract()
+    st = g._sprout_tally_stats_dict()
+    assert st.get("tie_remove_failed") == 1 and st.get("tie_removed_sleep") == 24
+    assert len(_ab_ids(g)) == 1 and len(ids_) == 25
+    assert dict(g.synapses.cofire_tally_tie_stats())["lost_waiting"] == 0
+
+
+def test_a_failed_creation_leaves_no_untold_link(monkeypatch):               # finding 3
+    import logging
+    logging.disable(logging.WARNING)
+    try:
+        rig.causes_on()
+        g = rig.bare1(ON)
+        for _ in range(5):
+            g.step()
+        real = g.create_synapse
+        state = {"n": 0}
+
+        def flaky(*a, **k):
+            state["n"] += 1
+            if state["n"] == 2:
+                raise RuntimeError("injected")
+            return real(*a, **k)
+        monkeypatch.setattr(g, "create_synapse", flaky)
+        rig.give(g, ("A",), "cc:conv::ab")
+        g.step(); g.step()
+        rig.give(g, ("B",), "cc:conv::ab")
+        for _ in range(4):
+            g.step()
+    finally:
+        logging.disable(logging.NOTSET)
+    st = g._sprout_tally_stats_dict()
+    assert st.get("first_create_failed") == 1 and st.get("first_tied") == 24 and not st.get("first_tie_not_taken")
+    assert len(_ab_ids(g)) == 24
+    assert dict(g.synapses.cofire_tally_tie_stats())["tied_held"] == 24      # every link made is held by its place
+
+
+def test_the_count_takes_a_tie_only_for_a_pair_it_just_placed():             # finding 5
+    g = _lived_ab()
+    a, b = rig.ids("A")[0], rig.ids("B")[0]
+    sid = g._find_synapse(a, b).synapse_id
+    assert g.synapses.cofire_tally_last_firsts() == [] or (a, b) not in [tuple(x) for x in g.synapses.cofire_tally_last_firsts()]
+    assert g.synapses.cofire_tally_tie([(a, b, sid)]) == 0                   # already tied, and not a fresh placement
+    u, v = rig.ids("U")[0], rig.ids("V")[0]
+    other = g.create_synapse(u, v, weight=0.1, delay=1)
+    assert g.synapses.cofire_tally_tie([(u, v, other.synapse_id)]) == 0      # a pair the count never placed
+
+
+@pytest.mark.parametrize("keep", [0, 0.0, 1, 1.5, True, "half"])
+def test_a_settling_the_sleep_could_not_run_makes_no_tie(keep):              # finding 6
+    out, wiring, stats = rig.one_experience({"sprout_first_contact_enabled": True, "sprout_tally_sleep_keep": keep},
+                                            repeats=1, spacing=22, cause=True, show=False)
+    assert wiring == "none" and not stats.get("first_tied")
+
+
+def test_a_sleep_with_the_setting_off_reads_no_birth_weight_setting():       # finding 7
+    import logging
+    logging.disable(logging.WARNING)
+    try:
+        g = rig.bare1({})
+        for _ in range(3):
+            g.step()
+        g.config["initial_sprouting_weight"] = None
+        assert g._sprout_tally_sleep_retract() == 0
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+def test_a_removed_tie_is_judged_against_the_weight_it_was_tied_at():        # finding 7, second half
+    g = _lived_ab()
+    sid = _ab_ids(g)[0]
+    g.synapses[sid].weight = 0.15                                            # learning raised it
+    g.config["initial_sprouting_weight"] = 0.2                               # the setting changed since
+    for _ in range(400):
+        g.step()
+    g._sprout_tally_sleep_retract()
+    st = g._sprout_tally_stats_dict()
+    assert st.get("tie_removed_weight_risen", 0) >= 1 and not st.get("tie_removed_weight_fallen")

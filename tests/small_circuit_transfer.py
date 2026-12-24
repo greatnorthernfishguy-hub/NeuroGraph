@@ -110,7 +110,11 @@ COPY = {"learning_rate": 0.03, "tau_plus": 10.0, "tau_minus": 10.0, "A_plus": 1.
         "prediction_threshold": 3.0, "prediction_pre_charge_factor": 0.3, "prediction_window": 10,
         "prediction_chain_decay": 0.7, "prediction_max_chain_depth": 3, "prediction_confirm_bonus": 0.01,
         "prediction_error_penalty": 0.02, "three_factor_enabled": True, "prediction_receiver_enabled": True,
-        "reward_rpe_enabled": True, "reward_rpe_tau": 2000.0}
+        "reward_rpe_enabled": True, "reward_rpe_tau": 2000.0,
+        # [2026-12-23 23:59] the live reward switches I had not carried in (a setting not carried into a rig is OFF
+        # in it): per-source reward, the symmetric floor, the receiver's cap factor (the live daemon's environment)
+        "reward_rpe_per_source_enabled": True, "reward_rpe_source_tau": 20.0,
+        "reward_floor_symmetric_enabled": True, "prediction_receiver_cap_factor": 2.0}
 
 
 def bare(extra=None):
@@ -237,6 +241,7 @@ def give(g, pops, cause=None):
         for n in ids(p):
             nd = g.nodes.get(n)
             cur = (nd.threshold * 1.05 / g.config["decay_rate"] - nd.voltage) / max(nd.intrinsic_excitability, 1e-6)
+            cur = max(cur, 1e-6)   # a cell already charged past its firing point is still supplied (and still seeded)
             if cause is not None:
                 import cc_ng_organism as org
                 if org.cc_cause_seed(g, [n], [cur], source=cause) != 1:
@@ -379,11 +384,33 @@ def sleep_settles(extra=None, uv=3, wait=0, second_after=None, show=True):
 # ---- [2026-12-23 23:50] the transfer experiment with the tie at first contact on: the two experiences lived UNDER
 # THEIR OWN CAUSES (A then B; B with X then C), then the probes, each on a freshly lived mind. Reads the next hop:
 # does B FIRE from A alone, and C from A with X, B and C never supplied.
+HOLD = [False]   # [2026-12-23 23:55] the outside look: "Hold threshold adaptation fixed in the diagnostic rig"
+
+
+def hold_regulator(g):
+    """Every cell's firing point and excitability are put back after each step: the rig's own schedule (how often it
+    fires a cell by hand) then cannot move them, and two learning rules are compared at identical firing points."""
+    orig = g.step
+    cells = [n for p in POPS for n in ids(p)]
+    thr = float(g.config["default_threshold"])
+
+    def step():
+        r = orig()
+        for n in cells:
+            nd = g.nodes.get(n)
+            nd.threshold = thr
+            nd.intrinsic_excitability = 1.0
+        return r
+    g.step = step
+
+
 def lived_two(extra, repeats, rest=8, schedule="mixed", seed=7, lag=2):
     import random
     random.seed(seed)
     causes_on()
     g = bare(extra)
+    if HOLD[0]:
+        hold_regulator(g)
     for _ in range(5):
         g.step()
     e1, e2 = (("A",), ("B",), "e1"), (("B", "X"), ("C",), "e2")
@@ -429,7 +456,8 @@ def tied_report(repeats, rest=8, schedule="mixed", extra=None):
         ts = dict(g.synapses.cofire_tally_tie_stats())
         thr = {p: round(sum(g.nodes.get(x).threshold for x in ids(p)) / N, 3) for p in ("B", "C")}
         out = {}
-        for name, cue in (("A with X", ("A", "X")), ("A alone", ("A",)), ("X alone", ("X",)), ("B with X", ("B", "X"))):
+        for name, cue in (("A with X", ("A", "X")), ("A alone", ("A",)), ("X alone", ("X",)), ("B alone", ("B",)),
+                          ("B with X", ("B", "X"))):
             out[name] = probe_two(lived_two(ex, repeats, rest, schedule), cue)
     finally:
         logging.disable(logging.NOTSET)
@@ -458,6 +486,9 @@ if __name__ == "__main__":
         reps = [int(x) for x in (sys.argv[3].split(",") if len(sys.argv) > 3 else ["1", "4", "16"])]
         ex = {}
         for a in sys.argv[4:]:
+            if a == "hold":
+                HOLD[0] = True
+                continue
             k, v = a.split("=")
             ex[k] = {"True": True, "False": False}[v] if v in ("True", "False") else float(v)
         for n_ in reps:
