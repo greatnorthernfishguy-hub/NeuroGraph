@@ -26,6 +26,12 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
+# [2026-12-24 13:39] DudeMan CC (Claude Fable 5.2, laptop; SQ11; design 2026-12-24 "what arrived, and what the mind made" 3.1) -- the door
+# What: tonic_unified_drive(.., door=None) leaves the name of the door on the graph ("_evoked_door") beside the source
+#       it already leaves, for the length of the observer's call, under the same hold of the step lock; the thread's
+#       own two drives pass door="thread". None = nothing is set, so a caller that set its own (replay) keeps it.
+# Why:  the cause mark's seed now records which door a stimulation came through (cc_ng_organism.cc_cause_seed).
+# How:  one optional argument, saved and put back like the source; the drive itself is unchanged.
 # [2026-12-20] DudeMan CC (Claude Fable 5.2, laptop; SQ11, assembly G3 Part A) -- log only: the drive's step-lock waits are SUMMED (wait_ms_sum) and the Ouroboros's read of the mind is timed (scan_ms_sum, scans) in _unified_stats. What: three counters, nothing else. Why: design 2026-12-20-the-tick-off-the-lock s4 Part A: a tick's seconds were never split into waiting for the step lock, scanning in Python, and stepping. How: added beside the existing wait_ms_last / hold_ms_sum; read by status() and by the engine's over-budget line.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- review fix (Codex, stack landing): a fallback that was silent now logs a WARNING. What/Why/How: see the dated comment at the spot; Josh P370, no silent failures.
 # [2026-12-13 14:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- narrowed read: failures and gates made visible
@@ -252,7 +258,8 @@ def new_unified_stats() -> Dict[str, Any]:
 
 
 def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], steps: int,
-                        stats: Optional[Dict[str, Any]] = None, source: Optional[str] = None):
+                        stats: Optional[Dict[str, Any]] = None, source: Optional[str] = None,
+                        door: Optional[str] = None):
     """[2026-10-21] RD §2: one Tonic sweep as REAL physics — stimulate the seeds, then graph.step() `steps` times.
 
     The prime is graph.stimulate(nid, current) (voltage += current x intrinsic_excitability, the same prime the write
@@ -320,11 +327,23 @@ def tonic_unified_drive(graph: Any, node_ids: List[str], currents: List[float], 
                         _prev = graph.__dict__.get("_evoked_source")
                         if source is not None:
                             graph.__dict__["_evoked_source"] = source
+                        # [2026-12-24] `door` names which door this stimulation comes through (the thread's own
+                        # drives pass "thread"); left on the graph as "_evoked_door" beside the source, for the
+                        # same length, under the same hold. None = nothing is set (a caller that set its own stays).
+                        _hadd = "_evoked_door" in graph.__dict__
+                        _prevd = graph.__dict__.get("_evoked_door")
+                        if door is not None:
+                            graph.__dict__["_evoked_door"] = door
                         try:
                             _seed(list(node_ids), list(currents))
                         except Exception:  # noqa: BLE001 -- an observer never breaks the drive
                             logger.debug("tonic_unified_drive: the _evoked_seed observer raised", exc_info=True)
                         finally:
+                            if door is not None:
+                                if _hadd:
+                                    graph.__dict__["_evoked_door"] = _prevd
+                                else:
+                                    graph.__dict__.pop("_evoked_door", None)
                             if source is not None:
                                 if _had:
                                     graph.__dict__["_evoked_source"] = _prev
@@ -648,7 +667,8 @@ class TonicThread:
         # PROPAGATE: write-mode — exploration shapes topology
         if tonic_unified_on(self._graph):   # [2026-10-21] RD §2: the real step() (switch off = the sweep below)
             result = tonic_unified_drive(self._graph, inject_ids, inject_currents,
-                                         self._config.propagation_steps, self._unified_stats, source="tonic")
+                                         self._config.propagation_steps, self._unified_stats, source="tonic",
+                                         door="thread")
         else:
             result = self._graph.prime_and_propagate(
                 node_ids=inject_ids,
@@ -712,7 +732,8 @@ class TonicThread:
             return
         try:
             if tonic_unified_on(self._graph):   # [2026-10-21] RD §2: the whisper, then one real step()
-                tonic_unified_drive(self._graph, ids, currents, 1, self._unified_stats, source="tonic")
+                tonic_unified_drive(self._graph, ids, currents, 1, self._unified_stats, source="tonic",
+                                    door="thread")
             else:
                 self._graph.prime_and_propagate(
                     node_ids=ids, currents=currents,
