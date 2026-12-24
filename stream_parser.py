@@ -20,6 +20,11 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-24 13:39] DudeMan CC (Claude Fable 5.2, laptop; SQ11; design 2026-12-24 "what arrived, and what the mind made" 3.1) -- the door
+# What: while the cause observer is told of a nudge, "_evoked_door" = "edge" and "_evoked_hand" = "nudge" are on the
+#       graph beside the piece's source, and put back after.
+# Why:  a nudge is first contact at the edge; the cause mark's seed records door and hand (cc_cause_seed).
+# How:  saved and put back in the same finally as the source; the nudge itself is unchanged.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- second outside review (Codex gpt-6.3-astra), finding 4
 # What: feed_items returns True when the pieces were queued and False when they were not (stopped, bad or empty items,
 #       queue full). It returned None either way.
@@ -498,6 +503,11 @@ class StreamParser:
             _had, _prev = "_evoked_source" in _gd, _gd.get("_evoked_source")
             if _src is not None:
                 _gd["_evoked_source"] = _src
+            # [2026-12-24] and which door: a nudge is first contact at the edge, as the text arrives. Left on the
+            # graph beside the source for the length of the observer's call (under the step lock this method holds).
+            _hadd, _prevd = "_evoked_door" in _gd, _gd.get("_evoked_door")
+            _hadh, _prevh = "_evoked_hand" in _gd, _gd.get("_evoked_hand")
+            _gd["_evoked_door"], _gd["_evoked_hand"] = "edge", "nudge"
             try:
                 _marked = _seed([i for i, _ in _nudged], [c for _, c in _nudged])
                 self._cause_seed_calls = getattr(self, "_cause_seed_calls", 0) + 1
@@ -509,6 +519,11 @@ class StreamParser:
                     logger.warning("Stream parser: the cause observer raised (%s: %s); %d nudged nodes were NOT "
                                    "marked as a cause; failures so far: %d", type(exc).__name__, exc, len(_nudged), _n)
             finally:
+                for _k, _h, _p in (("_evoked_door", _hadd, _prevd), ("_evoked_hand", _hadh, _prevh)):
+                    if _h:
+                        _gd[_k] = _p
+                    else:
+                        _gd.pop(_k, None)
                 if _src is not None:
                     if _had:
                         _gd["_evoked_source"] = _prev

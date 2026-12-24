@@ -138,3 +138,15 @@ def test_the_loop_gives_each_piece_its_own_source_and_clears_it():
     StreamParser._process_loop(p)
     assert order == [("text", "plain", None), ("text", "with", "S1"), ("items", 1, None), ("items", 1, "S2")]
     assert p._cur_source is None
+
+
+# ---- [2026-12-24] a nudge says which door and which hand (design "what arrived, and what the mind made" 3.1) ----
+def test_a_nudge_is_first_contact_at_the_edge_while_the_observer_runs_and_not_after():
+    seen = []
+    p, g = _parser({"a": _N()}, None)
+    g.__dict__["_evoked_seed"] = lambda ids, currents=None: seen.append(
+        (g.__dict__.get("_evoked_door"), g.__dict__.get("_evoked_hand")))
+    g.__dict__["_evoked_door"] = "relived"                        # something an outer caller left
+    StreamParser._nudge_nodes(p, [("a", 0.8)])
+    assert seen == [("edge", "nudge")]
+    assert g.__dict__.get("_evoked_door") == "relived" and "_evoked_hand" not in g.__dict__
