@@ -206,7 +206,116 @@ def learned_report(repeats, rest, schedule, extra=None):
               % (name, tot["B"], first["B"], tot["C"], first["C"]))
 
 
+# ---- ONE experience (outside look Addendum 5; act design 3.2 row 1): after A-then-B lived ONCE, does A returning
+# alone re-stir B, and only B? Read as the most charge any cell of a population holds over the probe, as a share of
+# its firing point, and as firings. Controls: the order reversed (B alone must not re-stir A); an unrelated cue (U,
+# lived once with V) must not re-stir B; and Z, which fired the same two steps before B but in ANOTHER experience
+# across a boundary (`gap` quiet steps apart), must not re-stir B.
+POPS1 = ("A", "B", "U", "V", "Z")
+
+
+def bare1(extra=None):
+    cfg = dict(COPY)
+    cfg.update({"native_propagation_enabled": True, "grace_period": 10 ** 9, "scaling_interval": 10 ** 9,
+                "inactivity_threshold": 10 ** 9})
+    cfg.update(extra or {})
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    for p in POPS1:
+        for n in ids(p):
+            g.create_node(node_id=n)
+    g.create_node(node_id="anchor")
+    for p in POPS1:
+        for n in ids(p):
+            g.create_synapse("anchor", n, weight=0.05, delay=1)
+    return g
+
+
+def lived_once(extra=None, repeats=1, spacing=22, gap=0, seed=7, before=None):
+    """A then B (2 steps later), `repeats` times, `spacing` steps apart; U then V likewise in between. With gap > 0,
+    Z fires `gap` steps before each B instead of belonging to its experience (the across-a-boundary control)."""
+    import random
+    random.seed(seed)
+    g = bare1(extra)
+    if before:
+        before(g)
+    for _ in range(5):
+        g.step()
+    for _ in range(repeats):
+        if gap:
+            for n in ids("Z"):
+                fire(g, n)
+            for _ in range(gap):
+                g.step()
+        for n in ids("A"):
+            fire(g, n)
+        g.step(); g.step()
+        for n in ids("B"):
+            fire(g, n)
+        for _ in range(spacing // 2):
+            g.step()
+        for n in ids("U"):
+            fire(g, n)
+        g.step(); g.step()
+        for n in ids("V"):
+            fire(g, n)
+        for _ in range(spacing // 2):
+            g.step()
+    return g
+
+
+def stir(g, cue, read, steps=10, settle=30):
+    """Fire `cue` once after `settle` quiet steps; return (most charge / firing point reached by any `read` cell,
+    how many `read` firings)."""
+    for _ in range(settle):
+        g.step()
+    top, n_fired = 0.0, 0
+    for t in range(steps):
+        if t == 0:
+            for n in ids(cue):
+                fire(g, n)
+        res = g.step()
+        f = set(getattr(res, "fired_node_ids", None) or [])
+        n_fired += sum(1 for n in ids(read) if n in f)
+        top = max(top, max(g.nodes.get(n).voltage / g.nodes.get(n).threshold for n in ids(read)))
+    return round(top, 3), n_fired
+
+
+def one_experience(extra=None, repeats=1, spacing=22, before=None):
+    logging.disable(logging.WARNING)
+    try:
+        out = {}
+        for name, cue, read, gap in (("A alone -> B", "A", "B", 0), ("order reversed: B alone -> A", "B", "A", 0),
+                                     ("unrelated cue: U alone -> B", "U", "B", 0),
+                                     ("unrelated cue's own partner: U alone -> V", "U", "V", 0),
+                                     ("across a boundary: Z alone -> B (Z fired 8 steps before B)", "Z", "B", 8),
+                                     ("nothing cued -> B", None, "B", 0)):
+            g = lived_once(extra, repeats=repeats, spacing=spacing, gap=gap, before=before)
+            if name.startswith("A alone"):
+                wiring = ", ".join("%s>%s %d" % (a, b, len(links(g, a, b))) for a in POPS1 for b in POPS1
+                                   if a != b and links(g, a, b)) or "none"
+            if cue is None:
+                for _ in range(30):
+                    g.step()
+                out[name] = (round(max(g.nodes.get(n).voltage / g.nodes.get(n).threshold for n in ids(read)), 3), 0)
+            else:
+                out[name] = stir(g, cue, read)
+    finally:
+        logging.disable(logging.NOTSET)
+    print("lived %d time(s), %d steps apart | links: %s" % (repeats, spacing, wiring))
+    for k, (top, n) in out.items():
+        print("      %-62s charge reached %.3f of firing point, fired %d" % (k, top, n))
+    return out
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "once":
+        ex = {}
+        for a in sys.argv[2:]:
+            k, v = a.split("=")
+            ex[k] = {"True": True, "False": False}[v] if v in ("True", "False") else float(v)
+        for reps, sp in ((1, 22), (2, 22), (4, 22), (1, 200)):
+            one_experience(ex, repeats=reps, spacing=sp)
+        sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "learned":
         sched = sys.argv[2] if len(sys.argv) > 2 else "blocked"
         rests = [int(x) for x in (sys.argv[3].split(",") if len(sys.argv) > 3 else ["8"])]
