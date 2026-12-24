@@ -230,81 +230,99 @@ def bare1(extra=None):
     return g
 
 
-def lived_once(extra=None, repeats=1, spacing=22, gap=0, seed=7, before=None):
-    """A then B (2 steps later), `repeats` times, `spacing` steps apart; U then V likewise in between. With gap > 0,
-    Z fires `gap` steps before each B instead of belonging to its experience (the across-a-boundary control)."""
+def give(g, pops, cause=None):
+    """The world supplies these populations now. With `cause`, as ONE experience: each cell is seeded under that
+    cause (the organism's own cc_cause_seed, as a deposit's reactivation is), then stimulated."""
+    for p in pops:
+        for n in ids(p):
+            nd = g.nodes.get(n)
+            cur = (nd.threshold * 1.05 / g.config["decay_rate"] - nd.voltage) / max(nd.intrinsic_excitability, 1e-6)
+            if cause is not None:
+                import cc_ng_organism as org
+                if org.cc_cause_seed(g, [n], [cur], source=cause) != 1:
+                    sys.exit("the cause mark did not take a seed: the rig is not as it says")
+            g.stimulate(n, cur)
+
+
+def causes_on():
+    """Experiences are told apart by the mind's own cause mark, and growth follows cause (the built rule)."""
+    import os
+    os.environ.update({"CC_NG_HOMEO_CAUSE": "1", "CC_NG_GROWTH_CAUSE": "1"})
+
+
+def lived_once(extra=None, repeats=1, spacing=22, seed=7, cause=False, reverse=False):
+    """One experience, `repeats` times, `spacing` steps apart: A, then B two steps later (reverse: B, then A).
+    Z fires at the SAME step as A (so the same two steps before B) but as another experience: with cause=True under
+    another cause. U then V is an unrelated experience in between."""
     import random
     random.seed(seed)
+    if cause:
+        causes_on()
     g = bare1(extra)
-    if before:
-        before(g)
     for _ in range(5):
         g.step()
-    for _ in range(repeats):
-        if gap:
-            for n in ids("Z"):
-                fire(g, n)
-            for _ in range(gap):
-                g.step()
-        for n in ids("A"):
-            fire(g, n)
+    for k in range(repeats):
+        first, then = ("B", "A") if reverse else ("A", "B")
+        give(g, (first,), "cc:conv::ab%d" % k if cause else None)
+        give(g, ("Z",), "cc:conv::z%d" % k if cause else None)
         g.step(); g.step()
-        for n in ids("B"):
-            fire(g, n)
+        give(g, (then,), "cc:conv::ab%d" % k if cause else None)
         for _ in range(spacing // 2):
             g.step()
-        for n in ids("U"):
-            fire(g, n)
+        give(g, ("U",), "cc:conv::uv%d" % k if cause else None)
         g.step(); g.step()
-        for n in ids("V"):
-            fire(g, n)
+        give(g, ("V",), "cc:conv::uv%d" % k if cause else None)
         for _ in range(spacing // 2):
             g.step()
     return g
 
 
 def stir(g, cue, read, steps=10, settle=30):
-    """Fire `cue` once after `settle` quiet steps; return (most charge / firing point reached by any `read` cell,
-    how many `read` firings)."""
+    """Fire `cue` once after `settle` quiet steps. Returns (most charge any `read` cell reached, the mean over the
+    population of each cell's own most, both as a share of its firing point; how many `read` firings)."""
     for _ in range(settle):
         g.step()
-    top, n_fired = 0.0, 0
+    top = {n: 0.0 for n in ids(read)}
+    n_fired = 0
     for t in range(steps):
-        if t == 0:
-            for n in ids(cue):
-                fire(g, n)
+        if t == 0 and cue is not None:
+            give(g, (cue,))
         res = g.step()
         f = set(getattr(res, "fired_node_ids", None) or [])
         n_fired += sum(1 for n in ids(read) if n in f)
-        top = max(top, max(g.nodes.get(n).voltage / g.nodes.get(n).threshold for n in ids(read)))
-    return round(top, 3), n_fired
+        for n in ids(read):
+            top[n] = max(top[n], g.nodes.get(n).voltage / g.nodes.get(n).threshold)
+    return round(max(top.values()), 3), round(sum(top.values()) / len(top), 3), n_fired
 
 
-def one_experience(extra=None, repeats=1, spacing=22, before=None):
+CASES = (("A alone -> B", "A", "B", False), ("nothing cued -> B", None, "B", False),
+         ("order reversed at the probe: B alone -> A", "B", "A", False),
+         ("order reversed in the living (B then A): A alone -> B", "A", "B", True),
+         ("unrelated cue: U alone -> B", "U", "B", False),
+         ("the unrelated cue's own partner: U alone -> V", "U", "V", False),
+         ("another experience at A's own timing: Z alone -> B", "Z", "B", False))
+
+
+def one_experience(extra=None, repeats=1, spacing=22, cause=False, show=True):
     logging.disable(logging.WARNING)
     try:
-        out = {}
-        for name, cue, read, gap in (("A alone -> B", "A", "B", 0), ("order reversed: B alone -> A", "B", "A", 0),
-                                     ("unrelated cue: U alone -> B", "U", "B", 0),
-                                     ("unrelated cue's own partner: U alone -> V", "U", "V", 0),
-                                     ("across a boundary: Z alone -> B (Z fired 8 steps before B)", "Z", "B", 8),
-                                     ("nothing cued -> B", None, "B", 0)):
-            g = lived_once(extra, repeats=repeats, spacing=spacing, gap=gap, before=before)
+        out, wiring, stats = {}, "", {}
+        for name, cue, read, rev in CASES:
+            g = lived_once(extra, repeats=repeats, spacing=spacing, cause=cause, reverse=rev)
             if name.startswith("A alone"):
                 wiring = ", ".join("%s>%s %d" % (a, b, len(links(g, a, b))) for a in POPS1 for b in POPS1
                                    if a != b and links(g, a, b)) or "none"
-            if cue is None:
-                for _ in range(30):
-                    g.step()
-                out[name] = (round(max(g.nodes.get(n).voltage / g.nodes.get(n).threshold for n in ids(read)), 3), 0)
-            else:
-                out[name] = stir(g, cue, read)
+                stats = dict(g._sprout_tally_stats_dict())
+            out[name] = stir(g, cue, read)
     finally:
         logging.disable(logging.NOTSET)
-    print("lived %d time(s), %d steps apart | links: %s" % (repeats, spacing, wiring))
-    for k, (top, n) in out.items():
-        print("      %-62s charge reached %.3f of firing point, fired %d" % (k, top, n))
-    return out
+    if show:
+        print("lived %d time(s), %d steps apart, experiences told apart by cause: %s | links: %s"
+              % (repeats, spacing, "yes" if cause else "no", wiring))
+        print("      count: %s" % ", ".join("%s %s" % (k, v) for k, v in sorted(stats.items()) if v))
+        for k, (top, mean, n) in out.items():
+            print("      %-58s most %.3f, population mean %.3f of firing point; fired %d" % (k, top, mean, n))
+    return out, wiring, stats
 
 
 if __name__ == "__main__":
@@ -313,8 +331,9 @@ if __name__ == "__main__":
         for a in sys.argv[2:]:
             k, v = a.split("=")
             ex[k] = {"True": True, "False": False}[v] if v in ("True", "False") else float(v)
-        for reps, sp in ((1, 22), (2, 22), (4, 22), (1, 200)):
-            one_experience(ex, repeats=reps, spacing=sp)
+        for cz in (False, True):
+            for reps, sp in ((1, 22), (4, 22), (8, 12)):
+                one_experience(ex, repeats=reps, spacing=sp, cause=cz)
         sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "learned":
         sched = sys.argv[2] if len(sys.argv) > 2 else "blocked"
