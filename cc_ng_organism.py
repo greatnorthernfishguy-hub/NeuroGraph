@@ -3,6 +3,16 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 00:40] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a group's expectation answers to what arrived (CC_NG_HE_EXPECT_ARRIVED, off)
+# What: cc_expect_params() / _cc_expect_sync(graph, mark): 1 (any stimulation through the edge is an arrival) or 2
+#       (first contact only) sets HyperedgeStore.set_expect_arrived; synced wherever the follow rule is. It is
+#       REFUSED, said once and shown in the status, without a wheel that has the rule, the target-weight rule (C3,
+#       he_target_unlearn_enabled) and a cause mark that passes through groups and carries the door. Counts in
+#       cc_cause_stats (expect_*).
+# Why:  Josh 2026-12-24 "Yes, please do"; 2026-12-23 "Yes, build section 3.2". A learned expectation was never let go:
+#       the group's own push fires its target, and firing was the only evidence the rule read.
+#       Design: docs superpowers/specs/2026-12-24-what-arrived-and-what-the-mind-made-design.md 3.2.
+# How:  no rule here: the native store reads the mark's stimulation events and moves the weights.
 # [2026-12-24 22:59] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- an act composed and not returned is recorded as an event of its own kind
 # What: cc_act_said hands the native record every act, with `returned` as said by the host; slot
 #       `recorded_not_returned`; status act_events_*_held / act_said_as_*. A wheel whose act record keeps returned
@@ -5043,6 +5053,70 @@ def _cc_follow_sync(graph) -> bool:
         return False
 
 
+_CC_EXPECT = {"asked": 0, "in_force": 0, "refused": None, "warned": None}
+
+
+def cc_expect_params() -> dict:
+    """[2026-12-25] a group's expectation answers to what arrived (CC_NG_HE_EXPECT_ARRIVED). 0 = the target-weight
+    rule as it was; 1 = any stimulation through the edge is an arrival; 2 = first contact only (a nudge)."""
+    return {"mode": _cc_env_int("CC_NG_HE_EXPECT_ARRIVED", 0, 0, 2)}
+
+
+def _cc_expect_sync(graph, mark) -> bool:
+    """Bring the hyperedge store's expectation rule to what CC_NG_HE_EXPECT_ARRIVED says. The store is asked each
+    time (a restore may clear it). Never raises. A setting that cannot be honoured is REFUSED (the rule stays as it
+    was), said once per reason and kept for the status. Returns whether the rule is in force."""
+    try:
+        mode = int(cc_expect_params()["mode"])
+        _CC_EXPECT["asked"] = mode
+        hes = getattr(graph, "hyperedges", None)
+        setf, getf = getattr(hes, "set_expect_arrived", None), getattr(hes, "expect_arrived", None)
+        why = None
+        if mode:
+            cfg = getattr(graph, "config", None)
+            if setf is None or getf is None:
+                why = "the hyperedge store has no set_expect_arrived (an older ng_tract, or not the native store)"
+            elif not (isinstance(cfg, dict) and cfg.get("he_target_unlearn_enabled")):
+                why = "the target-weight rule is off (he_target_unlearn_enabled): there is no weight to move"
+            elif mark is None:
+                why = "regulation follows cause is off (CC_NG_HOMEO_CAUSE): nothing records what arrived"
+            elif not cc_cause_params().get("groups"):
+                why = "the mark does not pass through groups (CC_NG_CAUSE_GROUPS): a group's firing has no door"
+            elif not hasattr(mark, "act"):
+                why = "the installed ng_tract's mark does not carry the door"
+        want = mode if (mode and why is None) else None
+        _CC_EXPECT["refused"] = why
+        if why is not None and _CC_EXPECT["warned"] != why:
+            _CC_EXPECT["warned"] = why
+            logger.error("CC_NG_HE_EXPECT_ARRIVED=%d is REFUSED: %s. Target weights move by the rule as it was", mode, why)
+        if setf is not None and getf is not None:
+            cur = getf()
+            if cur != want:
+                if want is None:
+                    setf()
+                else:
+                    setf(want)
+                logger.info("a group's expectation: %s", "the rule as it was (every firing lowers, a firing target raises)"
+                            if want is None else "answers to what arrived (%s)" % (
+                                "any stimulation through the edge" if want == 1 else "first contact only"))
+        _CC_EXPECT["in_force"] = want or 0
+        return want is not None
+    except Exception as exc:  # noqa: BLE001
+        _CC_EXPECT["refused"] = "could not be set: %s" % type(exc).__name__
+        if _CC_EXPECT["warned"] != _CC_EXPECT["refused"]:
+            _CC_EXPECT["warned"] = _CC_EXPECT["refused"]
+            logger.error("CC_NG_HE_EXPECT_ARRIVED could not be set (%r): target weights move by the rule as it was", exc)
+        _CC_EXPECT["in_force"] = 0
+        return False
+
+
+_CC_EXPECT_KEYS = ("fired_from_the_edge", "fired_from_the_thread", "fired_relived", "fired_door_mixed",
+                   "fired_driven_by_a_later_cause", "fired_with_no_cause", "fired_no_door_known",
+                   "targets_raised_by_an_arrival", "targets_lowered_by_an_observed_absence",
+                   "occasions_the_experience_went_on", "occasions_nothing_more_arrived",
+                   "steps_arrivals_could_not_be_read")
+
+
 _CC_BONUS_BAD = [None]   # [2026-12-19] the last bad CC_NG_TONIC_HE_BONUS value said aloud (once per value)
 
 
@@ -5200,6 +5274,7 @@ def cc_cause_mark(graph, params=None):
                 hfn(mark)
         _cc_lived_time_sync(graph, mark is not None)   # [2026-12-05] a restore clears this switch too
         _cc_follow_sync(graph)                         # [2026-12-07]
+        _cc_expect_sync(graph, mark)                   # [2026-12-25]
         _cc_growth_sync(graph, mark)                   # [2026-12-07]
         return mark
     mark = None
@@ -5265,6 +5340,7 @@ def cc_cause_mark(graph, params=None):
     graph.__dict__["_cc_cause_state"] = (key, mark)
     _cc_lived_time_sync(graph, mark is not None)       # [2026-12-05] lived time rides on the cause mark
     _cc_follow_sync(graph)                             # [2026-12-07]
+    _cc_expect_sync(graph, mark)                       # [2026-12-25]
     _cc_growth_sync(graph, mark)                       # [2026-12-07]
     return mark
 
@@ -5408,6 +5484,16 @@ def cc_cause_stats(graph) -> dict:
         if hasattr(hes, "cause_read_lost"):
             out["group_reads_lost_mark_busy"] = int(hes.cause_read_lost())
         out["replay_revisit_failed"] = _CC_REVISIT_FAILED[0]
+        # [2026-12-25] a group's expectation answers to what arrived: asked, in force, why refused, and each case
+        out["expect_asked"] = int(_CC_EXPECT["asked"])
+        out["expect_in_force"] = int(_CC_EXPECT["in_force"])
+        out["expect_refused"] = _CC_EXPECT["refused"]
+        _es = getattr(hes, "expect_stats", None)
+        if _es is not None:
+            _n, _open = _es()
+            for _k, _v in zip(_CC_EXPECT_KEYS, _n):
+                out["expect_" + _k] = int(_v)
+            out["expect_occasions_open"] = int(_open)
         mon = getattr(graph, "__dict__", {}).get("_surfacing_cause")
         out["present_cause"] = mon if isinstance(mon, int) else None
     except Exception as exc:  # noqa: BLE001 -- a status read must not break the host; said in the answer itself
