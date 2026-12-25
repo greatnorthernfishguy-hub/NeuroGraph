@@ -98,6 +98,8 @@ Usage::
 #         re-marked as a cause and entered in the regulator's ledger as given the whole nudge. The arrival is true (the
 #         text did present the cell); the charge is not. The observer keeps the event for both and the mark and ledger
 #         for the change only. With no observer (Syl's line) the function does exactly what it did.
+#         [06:21, law check 13] the two reasons are counted apart (presented_at_the_charge_ceiling,
+#         presented_resting_after_firing): a reader of arrivals, the expectation rule among them, sees both alike.
 #   How:  the rise is read around the existing write. Seen and NOT changed here: the ceiling can LOWER a charge already
 #         above it (then nothing is reported as given); the ceiling goes with the parser's rework (one way in).
 # [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- a nudge is reported to the graph's cause observer
@@ -289,6 +291,9 @@ class StreamParser:
             # [2026-12-25 06:09] cells presented whose charge did not rise: told to the observer / not told (it takes no such list)
             "cause_seed_presented_charge_unmoved": getattr(self, "_cause_seed_presented", 0),
             "cause_seed_presented_untold": getattr(self, "_cause_seed_presented_untold", 0),
+            # [2026-12-25 06:21, law check 13] the two reasons apart (a reader of arrivals sees both alike)
+            "presented_at_the_charge_ceiling": getattr(self, "_presented_at_ceiling", 0),
+            "presented_resting_after_firing": getattr(self, "_presented_resting", 0),
             "queue_depth": self._queue.qsize(),
             "is_running": self.is_running,
             "embedder": "ng_embed" if self._fallback_embedder is not None else "none",
@@ -505,6 +510,7 @@ class StreamParser:
             node = self._graph.nodes.get(node_id)
             if node is not None and node.refractory_remaining != 0:
                 _unmoved.append(node_id)     # resting after firing: presented, nothing given
+                self._presented_resting = getattr(self, "_presented_resting", 0) + 1
             if node is not None and node.refractory_remaining == 0:
                 # [2026-12-01] nudge_threshold_fraction > 0: a share of the node's own threshold (handoff spec)
                 _frac = float(getattr(self._cfg, "nudge_threshold_fraction", 0.0) or 0.0)
@@ -523,6 +529,7 @@ class StreamParser:
                     _nudged.append((node_id, _change))
                 else:
                     _unmoved.append(node_id)
+                    self._presented_at_ceiling = getattr(self, "_presented_at_ceiling", 0) + 1
         # [2026-12-06] the optional observer the host may install on the graph ("_evoked_seed", the one the Tonic's
         # drive already calls): told which nodes were nudged and by how much, so a nudge counts as a cause.
         _seed = (self._graph.__dict__.get("_evoked_seed")
