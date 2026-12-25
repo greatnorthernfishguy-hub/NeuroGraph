@@ -20,6 +20,15 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-25 08:46] DudeMan CC (Claude Fable 5.2, laptop; SQ11; law check 16) -- join 1: a text is one arrival on the line
+#   What: when the graph offers the mind's arrival line (_arrive_hand_over), _process_text hands the whole text
+#     over once: chunks in text order, one piece each, all embedded first; a chunk nothing answers to is an empty
+#     piece that keeps its step. No charge is laid here, no observer called, no completion pass run, and a text
+#     the line does not take gets no nudge in its place (counted, said). With no line offered: as before.
+#   Why: experience arriving in order (design 2026-12-25, sections 6 and 16): a prompt reached the mind as one
+#     moment per chunk on whatever step the lock fell; order is learned only from pieces on successive steps.
+#   How: the current handed is this parser's own nudge value; the old nudge stays for hosts without the line and
+#     is removed at the line's go-live (law review 12 condition 5).
 # [2026-12-25 07:44] DudeMan CC (Claude Fable 5.2, laptop; SQ11; door set, fifth outside review findings 10 and 11)
 #   What: _nudge_nodes classes each cell once per batch (charged, or presented and unmoved; never both), and hands the
 #     observer the presented cells in the form its signature takes (keyword, or third positional).
@@ -300,6 +309,13 @@ class StreamParser:
             # [2026-12-25 06:21, law check 13] the two reasons apart (a reader of arrivals sees both alike)
             "presented_at_the_charge_ceiling": getattr(self, "_presented_at_ceiling", 0),
             "presented_resting_after_firing": getattr(self, "_presented_resting", 0),
+            # [2026-12-25, join 1] texts handed to the mind's arrival line (none of these lays a nudge here)
+            "arrive_texts_handed_over": getattr(self, "_arrive_texts_handed_over", 0),
+            "arrive_pieces_handed": getattr(self, "_arrive_pieces_handed", 0),
+            "arrive_texts_not_taken": getattr(self, "_arrive_texts_not_taken", 0),
+            "arrive_texts_nothing_recognised": getattr(self, "_arrive_texts_nothing_recognised", 0),
+            "arrive_chunks_held_as_silent_steps": getattr(self, "_arrive_chunks_silent", 0),
+            "arrive_chunks_not_embedded": getattr(self, "_arrive_chunks_not_embedded", 0),
             "queue_depth": self._queue.qsize(),
             "is_running": self.is_running,
             "embedder": "ng_embed" if self._fallback_embedder is not None else "none",
@@ -348,6 +364,13 @@ class StreamParser:
             chunks = self._chunk_clauses(text)
         else:
             chunks = self._chunk_text(text)
+        # [2026-12-25, join 1; law check 16] with the mind's arrival line offered on the graph, the whole text is
+        # handed to it as one arrival; with none offered (the line off, or a host without it) what follows is as before
+        _gd = getattr(self._graph, "__dict__", None)
+        _hand_over = _gd.get("_arrive_hand_over") if isinstance(_gd, dict) else None
+        if _hand_over is not None:
+            self._hand_text_over(chunks, _hand_over)
+            return
         for chunk in chunks:
             embedding = self._embed_chunk(chunk)
             if embedding is None:
@@ -358,6 +381,64 @@ class StreamParser:
                 self._apply(similar)
 
             self._chunks_processed += 1
+
+    def _hand_text_over(self, chunks: List[str], hand_over: Any) -> None:
+        """[2026-12-25, join 1] One text is ONE arrival on the mind's arrival line: its chunks in the order of the
+        text, one piece each, released by the mind one per step it takes. Every chunk is embedded and its neighbours
+        found BEFORE anything is handed over. A chunk with no neighbours (or that could not be embedded) is an empty
+        piece: it keeps its step and nothing is released on it. The current handed for a cell is the nudge this
+        parser would have laid; the store lays it (after the leak, by the cell's own excitability), makes the record
+        and the seed. Here no charge is laid, no observer is called and no completion pass is run. When the line
+        does not take the text nothing else is done with it: counted and said (law check 16, condition 3)."""
+        found: List[List[Tuple[str, float]]] = []
+        for chunk in chunks:
+            embedding = self._embed_chunk(chunk)
+            if embedding is None:
+                self._arrive_chunks_not_embedded = getattr(self, "_arrive_chunks_not_embedded", 0) + 1
+                found.append([])
+            else:
+                found.append(list(self._find_similar(embedding) or []))
+        self._chunks_processed += len(chunks)
+        _frac = float(getattr(self._cfg, "nudge_threshold_fraction", 0.0) or 0.0)
+        pieces: List[List[Tuple[str, float]]] = []
+        taken: Any = None
+        _step_lock = getattr(self._graph, "_step_lock", None)
+        if _step_lock is not None:
+            _step_lock.acquire()
+        try:
+            for similar in found:
+                piece: List[Tuple[str, float]] = []
+                for node_id, similarity in similar:
+                    node = self._graph.nodes.get(node_id)
+                    if node is None:
+                        continue
+                    piece.append((node_id, float(_frac * node.threshold if _frac > 0.0
+                                                 else similarity * self._cfg.nudge_strength)))
+                pieces.append(piece)
+            if any(pieces):
+                try:
+                    taken = hand_over(pieces, getattr(self, "_cur_source", None), getattr(self, "_cur_hand", None))
+                except Exception as exc:  # noqa: BLE001 -- counted below as not taken
+                    taken = 0
+                    logger.warning("Stream parser: the arrival line raised (%s: %s)", type(exc).__name__, exc)
+        finally:
+            if _step_lock is not None:
+                _step_lock.release()
+        if not any(pieces):
+            self._arrive_texts_nothing_recognised = getattr(self, "_arrive_texts_nothing_recognised", 0) + 1
+            return
+        if isinstance(taken, int) and not isinstance(taken, bool) and taken > 0:
+            self._arrive_texts_handed_over = getattr(self, "_arrive_texts_handed_over", 0) + 1
+            self._arrive_pieces_handed = getattr(self, "_arrive_pieces_handed", 0) + taken
+            _last = max(i for i, p in enumerate(pieces) if p)
+            self._arrive_chunks_silent = (getattr(self, "_arrive_chunks_silent", 0)
+                                          + sum(1 for p in pieces[:_last] if not p))
+            return
+        _n = self._arrive_texts_not_taken = getattr(self, "_arrive_texts_not_taken", 0) + 1
+        if _n == 1 or _n % 100 == 0:
+            logger.warning("Stream parser: the arrival line did not take a text of %d chunks; NOTHING of it reached "
+                           "the mind by this path (no nudge is laid in its place); texts not taken so far: %d",
+                           len(chunks), _n)
 
     def _process_items(self, pairs: List[Tuple[str, Any]], exclude: Any) -> None:
         """[2026-12-01] feed_items: one nudge pass per already-embedded piece."""
