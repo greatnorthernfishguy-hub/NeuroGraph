@@ -1,4 +1,9 @@
 # ---- Changelog ----
+# [2026-12-25 08:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the silent step (law check 16, condition 1)
+# What: a piece with nothing in it keeps its step: five cases (between two pieces; first; after the last; an arrival
+#       with no usable piece; saved and restored; beside another arrival). The two cases that pinned empty pieces as
+#       left out now pin them as silent steps.
+# Why:  design section 16 (docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md).
 # [2026-12-25 05:31] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- after the line's SECOND outside review (REJECT, eleven)
 # What: one case per finding repaired that a test can reach: a replaced mark never gives a waiting unnamed arrival's
 #       number to a new one (1); two arrivals of one unnamed cause are one cause after a restore (2); a line the host
@@ -379,14 +384,73 @@ def test_a_mind_with_nothing_waiting_writes_no_key_and_a_restore_of_it_empties_t
     assert _run(g, 3) == {}
 
 
-def test_items_with_no_current_and_empty_pieces_are_left_out_and_counted(monkeypatch):
+def test_a_piece_with_nothing_in_it_keeps_its_step(monkeypatch):
+    """Law check 16, condition 1: what came after a stretch the mind did not recognise stays as far behind what came
+    before it as it arrived. (Left out, the two neighbours landed on adjacent steps.)"""
+    g = _mind(monkeypatch)
+    t0 = int(g.timestep)
+    pieces = [[("a", _cur(g, "a"))], [], [], [("d", _cur(g, "d"))]]
+    assert org.cc_arrive(g, pieces, source="turn-1", door="edge", hand="nudge") == 2     # pieces with content
+    s = _st(g)
+    assert (s["silent_steps_handed_over"], s["silent_steps_released"], s["pieces_waiting"]) == (2, 0, 4)
+    assert _run(g, 2) == {"a": [t0 + 1]}
+    assert _st(g)["silent_steps_released"] == 1
+    assert _run(g, 3) == {"d": [t0 + 4]}
+    s = _st(g)
+    assert (s["silent_steps_released"], s["pieces_waiting"], s["items_landed"]) == (2, 0, 2)
+
+
+def test_a_silent_step_first_is_kept_and_silent_steps_after_the_last_piece_are_none(monkeypatch):
+    g = _mind(monkeypatch)
+    t0 = int(g.timestep)
+    assert org.cc_arrive(g, [[], [("a", _cur(g, "a"))], [], []], source="turn-1", door="edge", hand="nudge") == 1
+    s = _st(g)
+    assert (s["silent_steps_handed_over"], s["pieces_waiting"]) == (1, 2)
+    assert _run(g, 4) == {"a": [t0 + 2]}
+    assert _st(g)["pieces_waiting"] == 0
+
+
+def test_an_arrival_with_no_usable_piece_queues_nothing_and_is_counted(monkeypatch):
+    g = _mind(monkeypatch)
+    assert org.cc_arrive(g, [[], [("a", 0.0)], []], source="turn-1", door="edge", hand="nudge") == 0
+    s = _st(g)
+    assert (s["arrivals_with_no_usable_piece"], s["pieces_waiting"], s["silent_steps_handed_over"]) == (1, 0, 0)
+    assert _run(g, 3) == {}
+
+
+def test_a_silent_step_waiting_is_saved_and_comes_back_in_its_place(monkeypatch, tmp_path):
+    g = _mind(monkeypatch)
+    t0 = int(g.timestep)
+    pieces = [[("a", _cur(g, "a"))], [], [("c", _cur(g, "c"))]]
+    assert org.cc_arrive(g, pieces, source="turn-1", door="edge", hand="nudge") == 2
+    assert _run(g, 1) == {"a": [t0 + 1]}
+    path = str(tmp_path / "mind.msgpack")
+    g.checkpoint(path)
+    assert _run(g, 3) == {"c": [t0 + 3]}
+    g.restore(path)
+    assert int(g.timestep) == t0 + 1
+    org.cc_enable_cause(g)
+    assert _st(g)["pieces_waiting"] == 2
+    assert _run(g, 4) == {"c": [t0 + 3]}
+
+
+def test_two_arrivals_at_once_one_with_a_silent_step_keep_each_their_own_order(monkeypatch):
+    g = _mind(monkeypatch)
+    t0 = int(g.timestep)
+    assert org.cc_arrive(g, [[("a", _cur(g, "a"))], [], [("c", _cur(g, "c"))]], source="turn-1", door="edge",
+                         hand="nudge") == 2
+    assert org.cc_arrive(g, _pieces(g, "d", "e", "f"), source="turn-2", door="edge", hand="nudge") == 3
+    assert _run(g, 4) == {"a": [t0 + 1], "d": [t0 + 1], "e": [t0 + 2], "c": [t0 + 3], "f": [t0 + 3]}
+
+
+def test_items_with_no_current_are_left_out_and_a_piece_left_empty_is_a_silent_step(monkeypatch):
     g = _mind(monkeypatch)
     t0 = int(g.timestep)
     pieces = [[("a", _cur(g, "a")), ("b", 0.0)], [("c", -1.0)], [], [("d", _cur(g, "d"))]]
     assert org.cc_arrive(g, pieces, source="turn-1", door="edge", hand="nudge") == 2
-    assert _run(g, 4) == {"a": [t0 + 1], "d": [t0 + 2]}
+    assert _run(g, 5) == {"a": [t0 + 1], "d": [t0 + 4]}
     s = _st(g)
-    assert (s["items_without_current_left_out"], s["pieces_empty_left_out"]) == (2, 2)
+    assert (s["items_without_current_left_out"], s["silent_steps_released"]) == (2, 2)
 
 
 def test_a_current_that_is_not_a_finite_amount_is_left_out_and_counted(monkeypatch):
@@ -395,9 +459,9 @@ def test_a_current_that_is_not_a_finite_amount_is_left_out_and_counted(monkeypat
     t0 = int(g.timestep)
     pieces = [[("a", float("inf"))], [("b", float("nan"))], [("c", _cur(g, "c"))]]
     assert org.cc_arrive(g, pieces, source="turn-1", door="edge", hand="nudge") == 1
-    assert _run(g, 3) == {"c": [t0 + 1]}
+    assert _run(g, 4) == {"c": [t0 + 3]}
     s = _st(g)
-    assert (s["items_without_current_left_out"], s["pieces_empty_left_out"], s["items_landed"]) == (2, 2, 1)
+    assert (s["items_without_current_left_out"], s["silent_steps_released"], s["items_landed"]) == (2, 2, 1)
     # past the engine's own check, at the store itself
     assert g.synapses.arrive_hand([[("a", float("inf")), ("b", float("nan")), ("d", -2.0)]], 7, 1, 1, 0.0) == 0
     assert _st(g)["items_refused_no_usable_current"] == 3

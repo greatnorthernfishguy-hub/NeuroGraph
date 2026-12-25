@@ -3,6 +3,13 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 08:36] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the arrival line: a piece with nothing in it keeps its step
+#   What: cc_arrive hands an empty piece on as a SILENT step (it left it out, so what came after a stretch the mind
+#     did not recognise moved up against what came before it). The store keeps the step, releases nothing on it and
+#     counts it (silent_steps_handed_over, silent_steps_released); empty pieces at the END of an arrival are no step.
+#     pieces_empty_left_out is gone; an arrival with no usable piece at all is counted arrivals_with_no_usable_piece.
+#   Why: law check 16 condition 1 (the parser's join): order is time, and a gap in what was recognised is time too.
+#   How: needs the wheel whose arrive_stats answers 27 counts.
 # [2026-12-25 07:44] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- door set, FIFTH outside review findings 8 and 9; form B's status
 #   What: cc_act_said picks the mark UNDER the step lock (it picked it before the wait, so a mark replaced meanwhile took
 #     the event and was gone); an act the mark's ring did not keep (said for a step beyond what it holds) is counted
@@ -5997,8 +6004,9 @@ _CC_ARRIVE_KEYS = ("arrivals_handed_over", "pieces_handed_over", "items_handed_o
                    "arrivals_refused_mark_busy", "arrivals_refused_line_not_in_force", "steps_held_line_not_in_force",
                    "steps_held_mark_busy", "steps_held_cause_ledger_off", "items_refused_no_usable_current",
                    "holds_let_go_never_taken", "causes_given_a_fresh_number",
-                   "arrivals_whose_cause_was_set_aside_mark_replaced")
-_CC_ARRIVE_COUNTS = {"asked_while_off": 0, "asked_while_refused": 0, "failed": 0, "pieces_empty_left_out": 0,
+                   "arrivals_whose_cause_was_set_aside_mark_replaced",
+                   "silent_steps_handed_over", "silent_steps_released")
+_CC_ARRIVE_COUNTS = {"asked_while_off": 0, "asked_while_refused": 0, "failed": 0, "arrivals_with_no_usable_piece": 0,
                      "items_without_current_left_out": 0, "hold_failed": 0}
 _CC_ARRIVE_WARNED = [None, False]
 
@@ -6076,7 +6084,9 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None) -> int:
     order: nothing here sorts), each a sequence of (node id, current) stimulated together. One piece is released per
     step the mind's clock takes (the store's delivery pass lays the charge, the regulator's note and the seed with
     this cause, door and hand). `source` / `door` / `hand` as cc_cause_seed. An item with no id or a current of 0 or
-    less is no input and is left out (counted), as there; a piece left empty is left out (counted).
+    less is no input and is left out (counted), as there. A piece with nothing in it KEEPS ITS STEP: nothing is
+    released on it and what follows stays as far behind what came before as it arrived (the store counts it; empty
+    pieces after the last piece with content are no step). An arrival with no usable piece is counted and is 0.
     It hands over and does nothing else: no charge is laid and no seed made here. Returns how many pieces were
     queued; 0 when the line is off or refused (the caller then does what it did before), or on a failure (counted,
     said once). Takes the step lock itself (re-entrant), as a stimulation does."""
@@ -6099,11 +6109,9 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None) -> int:
                         kept.append((str(nid), cur))
                     else:
                         _CC_ARRIVE_COUNTS["items_without_current_left_out"] += 1
-                if kept:
-                    out.append(kept)
-                else:
-                    _CC_ARRIVE_COUNTS["pieces_empty_left_out"] += 1
-            if not out:
+                out.append(kept)                      # an empty piece is a silent step, in its place
+            if not any(out):
+                _CC_ARRIVE_COUNTS["arrivals_with_no_usable_piece"] += 1
                 return 0
             key = source if source is not None else graph.__dict__.get("_evoked_source")
             dn, hn = _cc_door_hand(graph, door, hand, "cc_arrive")
