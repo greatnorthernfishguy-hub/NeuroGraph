@@ -13,6 +13,9 @@
 #       after does not); a restore drops the open occasions; the kernel itself keeps the old lowering without group
 #       habituation; four tests now prove what their names say (the resting cell is really stimulated and really
 #       resting; "not an observation" is read from its own count; the two rules are each checked in force).
+# [2026-12-25 01:33] DudeMan CC -- the outside look's twelfth read: an echo is the same occasion (the window stays the
+#       first firing's; a new presentation opens the next); the stimulation that brought the firing about cannot
+#       confirm it; what a deposit alone raised or continued is counted apart.
 # -------------------
 import pytest
 
@@ -285,9 +288,10 @@ def test_brake_one_kick_a_self_refiring_group_stops_by_habituation_with_the_rule
     assert st[key] == sum(fired)
     if door == "edge":
         # the first firing is the seeds'; each later one is the group re-fired by what its own push stirred, with
-        # the edge's cause carried on and no new arrival: such a firing opens an occasion too, and is counted apart
+        # the edge's cause carried on and no new arrival: an ECHO. It is counted, and it is the same occasion.
+        assert sum(fired) >= 2, "the rig's group did not re-fire: no echo was tested"
         assert st["fired_from_the_edge_again_with_no_new_arrival"] == sum(fired) - 1
-        assert st["occasions_nothing_more_arrived"] == sum(fired) and st["occasions_the_experience_went_on"] == 0
+        assert st["occasions_nothing_more_arrived"] == 1 and st["occasions_the_experience_went_on"] == 0
 
 
 def test_brake_sustained_stimulation_from_the_thread_then_rest_stops_and_moves_no_weight(monkeypatch):
@@ -387,3 +391,82 @@ def test_the_kernel_itself_keeps_the_old_lowering_without_group_habituation(monk
     st = _st(g)
     assert st["steps_without_group_habituation"] >= 300 and st["fired_from_the_edge"] == 0
     assert sum(fired) <= 10 and sum(fired[40:]) == 0 and all(w < 1.0 for w in _ws(g))
+
+
+# ---- the outside look's twelfth read: an echo is the same occasion ----
+
+def _kick(g, cells, cause="turn-x", hand="deposit"):
+    for nid in cells:
+        cur = 2.0 * float(g.nodes[nid].threshold)
+        assert org.cc_cause_seed(g, [nid], [cur], source=cause, door="edge", hand=hand) == 1
+        g.stimulate(nid, cur)
+
+
+def test_an_echo_neither_restarts_nor_lengthens_the_window(monkeypatch):
+    g, cells = _self_refiring(monkeypatch, 1)
+    _kick(g, cells)
+    fired_at = []
+    for k in range(WIN + 1):                                       # iterations 0 .. WIN
+        if "h0" in list(g.step().fired_hyperedge_ids or []):
+            fired_at.append(k)
+    f = fired_at[0]
+    assert len(fired_at) >= 2 and fired_at[1] <= f + WIN - 1, "the group did not echo inside its first window"
+    for _ in range(f):                                             # reach the end of iteration f + WIN
+        g.step()
+    # the same cause arrives again (not on a target) one step AFTER the first firing's window, and inside the window
+    # an echo would have had if it had opened or restarted one: the first occasion saw nothing go on. Nothing moves.
+    _arrive(g, "anchor", "turn-x")
+    later = sum(1 for _ in range(3 * WIN) if "h0" in list(g.step().fired_hyperedge_ids or []))
+    for _ in range(3 * WIN):
+        g.step()
+    st = _st(g)
+    assert all(w == 1.0 for w in _ws(g))
+    assert st["targets_lowered_by_an_observed_absence"] == 0 and st["occasions_the_experience_went_on"] == 0
+    assert st["fired_from_the_edge_again_with_no_new_arrival"] >= 1
+    # [law review 9] the cause arrived OFF the group's members: the turn going on, not a new presentation to this
+    # group. An echo after it is still the first occasion: one occasion in all, settled late and counted so.
+    assert later >= 1, "no echo came after the arrival: the off-member case was not tested"
+    assert st["occasions_nothing_more_arrived"] == 1 and st["occasions_open"] == 0
+    assert st["occasions_settled_late_held_by_echoes"] == 1 and st["steps_occasions_were_held_past_their_window"] >= 1
+    assert st["occasions_opened_long_after_the_cause_last_arrived"] == 0
+
+
+def test_a_new_presentation_of_the_cause_closes_the_occasion_and_opens_the_next(monkeypatch):
+    g, cells = _self_refiring(monkeypatch, 1)
+    _kick(g, cells)
+    assert "h0" in list(g.step().fired_hyperedge_ids or [])
+    g.step()
+    _kick(g, cells)                                                # presented again inside the window: lands on the targets
+    again = [1 if "h0" in list(g.step().fired_hyperedge_ids or []) else 0 for _ in range(4 * WIN)]
+    assert sum(again) >= 1, "the second presentation did not fire the group"
+    st = _st(g)
+    assert st["occasions_the_experience_went_on"] >= 1             # the first occasion closed as an experience that went on
+    assert st["occasions_the_experience_went_on"] + st["occasions_nothing_more_arrived"] >= 2
+    assert st["targets_raised_by_an_arrival"] >= 1 and st["occasions_open"] == 0
+
+
+def test_the_stimulation_that_brought_the_firing_about_cannot_confirm_it(monkeypatch):
+    g = _mind(monkeypatch, 1)
+    w0 = _three_absences(g, "turn-a")
+    n0 = _st(g)
+    _arrive(g, "tgt", "turn-b")                                    # the target arrives WITH the cue, as one moment
+    _occasion(g, "turn-b")
+    assert _w(g) == w0                                             # being there together is no anticipation
+    n1 = _st(g)
+    assert n1["targets_raised_by_an_arrival"] == n0["targets_raised_by_an_arrival"]
+    assert n1["fired_from_the_edge"] == n0["fired_from_the_edge"] + 1
+
+
+def test_what_a_deposit_alone_raised_or_continued_is_counted_apart(monkeypatch):
+    g = _mind(monkeypatch, 1)
+    _three_absences(g, "turn-a")                                   # three occasions that went on by a deposit alone
+    st = _st(g)
+    assert st["occasions_the_experience_went_on_by_a_deposit_alone"] == 3
+    _occasion(g, "turn-b", then=[("tgt", "turn-b", {"hand": "deposit"})])
+    _occasion(g, "turn-c", then=[("tgt", "turn-c", {"hand": "nudge"})])
+    _occasion(g, "turn-d", then=[("tgt", "another-turn", {"hand": "deposit"})])
+    st = _st(g)
+    assert st["targets_raised_by_an_arrival"] == 3
+    assert st["targets_raised_by_the_same_causes_deposit_alone"] == 1
+    assert st["targets_raised_by_another_causes_arrival"] == 1
+    assert st["occasions_the_experience_went_on_by_a_deposit_alone"] == 4      # turn-b's; turn-c went on by first contact

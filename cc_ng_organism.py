@@ -3,6 +3,15 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 01:33] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the expectation rule after the outside look's twelfth read
+# What: (law review 9 added three more: 22 in all; a new presentation is the cause arriving on a MEMBER.)
+#       Two counts named (19 in all): targets_raised_by_the_same_causes_deposit_alone and
+#       occasions_the_experience_went_on_by_a_deposit_alone. The kernel (ng-tract-rs) now keeps an echo inside its
+#       first occasion: a group firing again under the same cause with no new arrival of it opens nothing.
+# Why:  the outside look, 12-25: "Reverberation maintains a representation. It does not independently establish that
+#       the represented event happened again"; first contact and deposit may be one presentation of the same
+#       information, so what each hand raised and continued is read apart before the lowering is trusted.
+# How:  names only; the counts come from HyperedgeStore.expect_stats in order.
 # [2026-12-25 01:00] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the expectation rule after law review 8
 # What: five more counters named (expect_steps_the_kernel_declined, expect_edge_arrival_cells_since_removed,
 #       expect_targets_raised_by_another_causes_arrival, expect_fired_from_the_edge_again_with_no_new_arrival,
@@ -5138,7 +5147,13 @@ _CC_EXPECT_KEYS = ("fired_from_the_edge", "fired_from_the_thread", "fired_relive
                    # [2026-12-25 law review 8]
                    "steps_the_kernel_declined", "edge_arrival_cells_since_removed",
                    "targets_raised_by_another_causes_arrival", "fired_from_the_edge_again_with_no_new_arrival",
-                   "steps_without_group_habituation")
+                   "steps_without_group_habituation",
+                   # [2026-12-25 01:33 the outside look's twelfth read]
+                   "targets_raised_by_the_same_causes_deposit_alone",
+                   "occasions_the_experience_went_on_by_a_deposit_alone",
+                   # [2026-12-25 01:41 law review 9]
+                   "occasions_settled_late_held_by_echoes", "steps_occasions_were_held_past_their_window",
+                   "occasions_opened_long_after_the_cause_last_arrived")
 
 
 _CC_BONUS_BAD = [None]   # [2026-12-19] the last bad CC_NG_TONIC_HE_BONUS value said aloud (once per value)
