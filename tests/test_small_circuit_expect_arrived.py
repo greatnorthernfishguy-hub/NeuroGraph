@@ -9,13 +9,17 @@
 # [2026-12-25 00:41] DudeMan CC -- design 3.3, the old brake: a group whose targets are its own members, kicked once or
 #       stimulated for a while from the thread's door, then left alone. With group habituation the group stops after 3
 #       firings under either rule; the rule is refused where habituation is off (there only the regulator would end it).
+# [2026-12-25 01:00] DudeMan CC -- law review 8: the window is judged by the arrival's own step (its last step counts, the step
+#       after does not); a restore drops the open occasions; the kernel itself keeps the old lowering without group
+#       habituation; four tests now prove what their names say (the resting cell is really stimulated and really
+#       resting; "not an observation" is read from its own count; the two rules are each checked in force).
 # -------------------
 import pytest
 
 import cc_ng_organism as org
 from neuro_foundation import Graph
 
-D, P = 0.02, 0.05
+D, P, WIN = 0.02, 0.05, 5           # WIN: he_output_learning_window, the engine's default
 
 
 def _mind(monkeypatch, mode, groups="1"):
@@ -56,16 +60,20 @@ def _w(g):
     return round(float(ws[0]), 4) if ws else 1.0
 
 
-def _arrive(g, nid, cause, door="edge", hand="deposit", stim=False):
-    cur = 0.2 * float(g.nodes[nid].threshold)
+def _arrive(g, nid, cause, door="edge", hand="deposit", stim=False, k=0.2):
+    cur = k * float(g.nodes[nid].threshold)
     assert org.cc_cause_seed(g, [nid], [cur], source=cause, door=door, hand=hand if door == "edge" else None) == 1
     if stim:
         g.stimulate(nid, cur)
 
 
-def _occasion(g, cause, door="edge", door2=None, then=(), after_one_step=(), settle=9):
+def _occasion(g, cause, door="edge", door2=None, then=(), after_one_step=(), settle=9, at=None, watch=None, kick=()):
     """The group's two members are stimulated as one experience (through `door`; m2 through `door2` if given); the
-    group fires on the next step. `then`: arrivals right after the firing; `after_one_step`: one step later."""
+    group fires on the next step. `then`: arrivals right after the firing; `after_one_step`: one step later; `at`:
+    {k: [arrivals]} made k steps after the firing's step (k = 0 is `then`). `watch`: a list that receives, per step
+    after the firing, the set of rig cells that fired. `kick`: cells stimulated to fire right after the firing with
+    NO seed (the mind's own activity: no arrival is recorded for it)."""
+    at = dict(at or {})
     for nid in ("m1", "m2"):
         cur = 2.0 * float(g.nodes[nid].threshold)
         d = door2 if (door2 and nid == "m2") else door
@@ -73,14 +81,22 @@ def _occasion(g, cause, door="edge", door2=None, then=(), after_one_step=(), set
         g.stimulate(nid, cur)
     r = g.step()
     assert "h0" in list(r.fired_hyperedge_ids or []), "the rig's group did not fire"
-    for a in then:
+    for a in list(then) + list(at.get(0, ())):
         _arrive(g, *a[:2], **(a[2] if len(a) > 2 else {}))
+    for nid in kick:
+        g.stimulate(nid, 2.0 * float(g.nodes[nid].threshold))
     r = g.step()
-    for a in after_one_step:
+    if watch is not None:
+        watch.append(set(r.fired_node_ids or []))
+    for a in list(after_one_step) + list(at.get(1, ())):
         _arrive(g, *a[:2], **(a[2] if len(a) > 2 else {}))
-    for _ in range(settle):
+    for k in range(settle):
         r = g.step()
+        if watch is not None:
+            watch.append(set(r.fired_node_ids or []))
         assert "h0" not in list(r.fired_hyperedge_ids or []), "the group fired again inside the settling steps"
+        for a in at.get(k + 2, ()):
+            _arrive(g, *a[:2], **(a[2] if len(a) > 2 else {}))
 
 
 def _st(g):
@@ -119,8 +135,12 @@ def test_an_arrival_is_read_from_the_stimulation_also_when_the_cell_is_resting(m
         _occasion(g, "turn-a%d" % i, then=[("other", "turn-a%d" % i)])
     w0 = _w(g)
     assert w0 == round(1.0 - 3 * D, 4)
-    # one step after the firing the group's own push has fired the target: it rests, and the arrival still counts
-    _occasion(g, "turn-b", after_one_step=[("tgt", "turn-b")])
+    # the target fires by the mind's own activity on the step after the group's firing (no arrival), and rests; the
+    # arrival then lands on it, with its current, and cannot fire it: it still counts
+    seen = []
+    _occasion(g, "turn-b", kick=("tgt",), after_one_step=[("tgt", "turn-b", {"stim": True, "k": 2.0})], watch=seen)
+    assert "tgt" in seen[0], "the target did not fire on the step after the group's firing"
+    assert "tgt" not in seen[1], "the target was not resting when the arrival landed on it"
     assert _w(g) == round(w0 + P, 4)
 
 
@@ -130,10 +150,17 @@ def test_an_unrelated_arrival_is_no_observation_and_any_arrival_on_the_target_co
         _occasion(g, "turn-a%d" % i, then=[("other", "turn-a%d" % i)])
     w0 = _w(g)
     assert w0 == round(1.0 - 3 * D, 4)
+    n0 = _st(g)
     _occasion(g, "turn-b", then=[("other", "another-turn")])       # another experience arrived: not an observation
     assert _w(g) == w0
+    n1 = _st(g)
+    assert n1["occasions_nothing_more_arrived"] == n0["occasions_nothing_more_arrived"] + 1   # read, and judged silence
+    assert n1["occasions_the_experience_went_on"] == n0["occasions_the_experience_went_on"]
     _occasion(g, "turn-c", then=[("tgt", "another-turn-2")])       # the target arrived from outside: confirmed
     assert _w(g) == round(w0 + P, 4)
+    n2 = _st(g)
+    assert n2["targets_raised_by_an_arrival"] == 1 and n2["targets_raised_by_another_causes_arrival"] == 1
+    assert n2["occasions_nothing_more_arrived"] == n1["occasions_nothing_more_arrived"] + 1   # its own cause did not go on
 
 
 @pytest.mark.parametrize("door,key", [("thread", "fired_from_the_thread"), ("relived", "fired_relived")])
@@ -253,6 +280,14 @@ def test_brake_one_kick_a_self_refiring_group_stops_by_habituation_with_the_rule
     fired = _drive(g, cells, 300, {0}, door=door)
     assert 1 <= sum(fired) <= 5 and sum(fired[20:]) == 0          # measured 3; the old lowering alone gave 7
     assert all(w == 1.0 for w in _ws(g))                          # nothing arrived: no expectation moved
+    st = _st(g)
+    key = "fired_from_the_edge" if door == "edge" else "fired_from_the_thread"
+    assert st[key] == sum(fired)
+    if door == "edge":
+        # the first firing is the seeds'; each later one is the group re-fired by what its own push stirred, with
+        # the edge's cause carried on and no new arrival: such a firing opens an occasion too, and is counted apart
+        assert st["fired_from_the_edge_again_with_no_new_arrival"] == sum(fired) - 1
+        assert st["occasions_nothing_more_arrived"] == sum(fired) and st["occasions_the_experience_went_on"] == 0
 
 
 def test_brake_sustained_stimulation_from_the_thread_then_rest_stops_and_moves_no_weight(monkeypatch):
@@ -269,6 +304,7 @@ def test_brake_the_rule_is_as_fast_to_stop_as_the_rule_as_it_was(monkeypatch):
     counts = {}
     for mode in (0, 1):
         g, cells = _self_refiring(monkeypatch, mode)
+        assert _st(g)["in_force"] == mode                         # each arm really runs the rule it names
         counts[mode] = sum(_drive(g, cells, 300, {0}))
     assert counts[1] <= counts[0] and counts[0] >= 1
 
@@ -283,3 +319,71 @@ def test_brake_without_group_habituation_the_rule_is_refused_and_the_old_lowerin
     fired = _drive(g, cells, 300, {0})
     assert sum(fired) <= 10 and sum(fired[40:]) == 0              # measured 7: the old lowering holds it
     assert all(w < 1.0 for w in _ws(g))
+
+
+# ---- law review 8: the window by the arrival's own step, a restore, and the kernel's own guard ----
+
+def _three_absences(g, tag):
+    for i in range(3):
+        _occasion(g, "%s-%d" % (tag, i), then=[("other", "%s-%d" % (tag, i))])
+    assert _w(g) == round(1.0 - 3 * D, 4)
+    return _w(g)
+
+
+def test_an_arrival_made_on_the_windows_last_step_counts_and_one_made_a_step_later_does_not(monkeypatch):
+    g = _mind(monkeypatch, 1)
+    w0 = _three_absences(g, "turn-a")
+    # the same cause went on arriving early in the window; the target arrives WIN - 1 steps after the firing's step:
+    # it lands on the window's last step, and is read on the step that closes the window. It arrived: raised.
+    _occasion(g, "turn-b", then=[("other", "turn-b")], at={WIN - 1: [("tgt", "turn-b")]})
+    assert _w(g) == round(w0 + P, 4)
+    # one step later it lands after the window: not this occasion's, and the observed absence stands
+    w1 = _w(g)
+    _occasion(g, "turn-c", then=[("other", "turn-c")], at={WIN: [("tgt", "turn-c")]})
+    assert _w(g) == round(w1 - D, 4)
+
+
+def test_the_experience_going_on_is_judged_by_step_too(monkeypatch):
+    g = _mind(monkeypatch, 1)
+    w0 = _three_absences(g, "turn-a")
+    n0 = _st(g)
+    _occasion(g, "turn-b", at={WIN: [("other", "turn-b")]})        # the same cause, after the window: silence
+    assert _w(g) == w0
+    assert _st(g)["occasions_nothing_more_arrived"] == n0["occasions_nothing_more_arrived"] + 1
+    _occasion(g, "turn-c", at={WIN - 1: [("other", "turn-c")]})    # on the window's last step: an observed absence
+    assert _w(g) == round(w0 - D, 4)
+
+
+def test_a_restore_of_the_pass_state_drops_the_open_occasions_and_the_place(monkeypatch):
+    g = _mind(monkeypatch, 1)
+    w0 = _three_absences(g, "turn-a")
+    for nid in ("m1", "m2"):
+        cur = 2.0 * float(g.nodes[nid].threshold)
+        assert org.cc_cause_seed(g, [nid], [cur], source="turn-b", door="edge", hand="deposit") == 1
+        g.stimulate(nid, cur)
+    assert "h0" in list(g.step().fired_hyperedge_ids or [])
+    _arrive(g, "other", "turn-b")                                  # the experience goes on: an absence in the making
+    assert _st(g)["occasions_open"] == 1
+    assert g.hyperedges.pass_state_load({}, {}) is True            # what a restore does to the pass state
+    assert _st(g)["occasions_open"] == 0
+    n0 = _st(g)
+    for _ in range(9):
+        g.step()
+    assert _w(g) == w0                                             # the dropped occasion settled nothing
+    n1 = _st(g)
+    assert n1["targets_lowered_by_an_observed_absence"] == n0["targets_lowered_by_an_observed_absence"]
+    # and the rule goes on working afterwards (its first read after the restore only takes its place)
+    _occasion(g, "turn-c", then=[("other", "turn-c")])
+    assert _w(g) == round(w0 - D, 4)
+
+
+def test_the_kernel_itself_keeps_the_old_lowering_without_group_habituation(monkeypatch):
+    g, cells = _self_refiring(monkeypatch, 1, hab=False)           # the engine refuses; the store is then told directly
+    assert _st(g)["in_force"] == 0
+    g.hyperedges.set_expect_arrived(1)
+    # the next sync would take it back: hold it for this test, which is about the kernel
+    monkeypatch.setattr(org, "_cc_expect_sync", lambda graph, mark: False)
+    fired = _drive(g, cells, 300, {0}, door="edge")
+    st = _st(g)
+    assert st["steps_without_group_habituation"] >= 300 and st["fired_from_the_edge"] == 0
+    assert sum(fired) <= 10 and sum(fired[40:]) == 0 and all(w < 1.0 for w in _ws(g))

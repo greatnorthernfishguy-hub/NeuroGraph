@@ -3,6 +3,14 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 01:00] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the expectation rule after law review 8
+# What: five more counters named (expect_steps_the_kernel_declined, expect_edge_arrival_cells_since_removed,
+#       expect_targets_raised_by_another_causes_arrival, expect_fired_from_the_edge_again_with_no_new_arrival,
+#       expect_steps_without_group_habituation); "the mark carries the door" is asked by the door's own read
+#       (door_stats), not by the act record's.
+# Why:  law review 8 of the 3.2 build (docs superpowers/specs/2026-12-24-what-arrived-and-what-the-mind-made-design.md
+#       section 19): its conditions before a copy run.
+# How:  needs ng-tract-rs 17 counts (wheel_expect3); an older wheel's 12 are named as before (zip).
 # [2026-12-25 00:41] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CC_NG_HE_EXPECT_ARRIVED is refused without group habituation
 # What: _cc_expect_sync refuses the rule (logged ERROR, status reason) where he_habituation_enabled is off.
 # Why:  design 3.3 of docs superpowers/specs/2026-12-24-what-arrived-and-what-the-mind-made-design.md: the old "every
@@ -5070,7 +5078,7 @@ def cc_expect_params() -> dict:
 
 def _cc_expect_sync(graph, mark) -> bool:
     """Bring the hyperedge store's expectation rule to what CC_NG_HE_EXPECT_ARRIVED says. The store is asked each
-    time (a restore may clear it). Never raises. A setting that cannot be honoured is REFUSED (the rule stays as it
+    time (a restore keeps the setting and drops the rule's open occasions and its place in the record). Never raises. A setting that cannot be honoured is REFUSED (the rule stays as it
     was), said once per reason and kept for the status. Returns whether the rule is in force."""
     try:
         mode = int(cc_expect_params()["mode"])
@@ -5088,7 +5096,7 @@ def _cc_expect_sync(graph, mark) -> bool:
                 why = "regulation follows cause is off (CC_NG_HOMEO_CAUSE): nothing records what arrived"
             elif not cc_cause_params().get("groups"):
                 why = "the mark does not pass through groups (CC_NG_CAUSE_GROUPS): a group's firing has no door"
-            elif not hasattr(mark, "act"):
+            elif not hasattr(mark, "door_stats"):
                 why = "the installed ng_tract's mark does not carry the door"
             elif not cfg.get("he_habituation_enabled"):
                 # [2026-12-25 00:41] design 3.3, measured (tests/test_small_circuit_expect_arrived.py): a group that
@@ -5126,7 +5134,11 @@ _CC_EXPECT_KEYS = ("fired_from_the_edge", "fired_from_the_thread", "fired_relive
                    "fired_driven_by_a_later_cause", "fired_with_no_cause", "fired_no_door_known",
                    "targets_raised_by_an_arrival", "targets_lowered_by_an_observed_absence",
                    "occasions_the_experience_went_on", "occasions_nothing_more_arrived",
-                   "steps_arrivals_could_not_be_read")
+                   "steps_arrivals_could_not_be_read",
+                   # [2026-12-25 law review 8]
+                   "steps_the_kernel_declined", "edge_arrival_cells_since_removed",
+                   "targets_raised_by_another_causes_arrival", "fired_from_the_edge_again_with_no_new_arrival",
+                   "steps_without_group_habituation")
 
 
 _CC_BONUS_BAD = [None]   # [2026-12-19] the last bad CC_NG_TONIC_HE_BONUS value said aloud (once per value)
