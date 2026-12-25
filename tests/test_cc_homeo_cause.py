@@ -1286,3 +1286,128 @@ def test_on_the_real_wheel_a_mark_passed_through_a_group_reads_the_door_of_its_c
     assert depths == [0, 1]
     assert doors == [1, 3, -3]                                # each member its own door; the target: mixed
     assert stats[4] == 1                                      # counted once, where the group passed it on
+
+
+# ---- [2026-12-24 19:48] second outside review of the door record (design section 15) ----
+def test_an_act_is_recorded_for_the_moment_its_answer_was_written(door_mark, monkeypatch):
+    """Finding 2: the host reads the step and the present cause when it writes the answer (cc_act_moment) and
+    hands them on; the record is made with THOSE, whatever the mind has moved on to by then."""
+    g, m = door_mark
+    monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
+    g.__dict__["_surfacing_cause"] = 5
+    step, present = org.cc_act_moment(g)
+    assert (step, present) == (int(g.timestep), 5)
+    g.timestep = int(g.timestep) + 3                    # the mind steps on, and another turn becomes present
+    g.__dict__["_surfacing_cause"] = 9
+    assert org.cc_act_said(g, ["a"], cue_cause=77, returned=True, at_step=step, present_cause=present) == 1
+    assert m.acts_said[-1] == (["a"], step, 77, 5)
+    assert org.cc_act_said(g, ["a"], cue_cause=77, returned=True, at_step=step, present_cause=None) == 1
+    assert m.acts_said[-1] == (["a"], step, 77, None)   # "no present cause then" is an answer, not "read it now"
+    assert org.cc_act_moment(object()) == (None, None)  # not readable: said so, never raised
+
+
+def test_a_native_panic_in_the_seed_or_the_act_is_counted_and_an_interrupt_is_not_swallowed(door_mark, monkeypatch):
+    """Finding 8: PyO3's PanicException is a BaseException, not an Exception."""
+    g, m = door_mark
+    monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
+    monkeypatch.setattr(org, "_CC_CAUSE_WARNED", [False] * len(org._CC_CAUSE_WARNED))
+    PanicException = type("PanicException", (BaseException,), {})
+
+    def boom(*a, **k):
+        raise PanicException("the native code panicked")
+    monkeypatch.setattr(m, "seed", boom, raising=False)
+    monkeypatch.setattr(m, "act", boom, raising=False)
+    assert org.cc_cause_seed(g, ["a"], door="edge", hand="nudge") == 0
+    assert org._CC_DOOR_COUNTS["seed_failed"] == 1
+    assert org.cc_act_said(g, ["a"], returned=True) == 0 and org._CC_ACTS["failed"] == 1
+
+    def stop(*a, **k):
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(m, "seed", stop, raising=False)
+    monkeypatch.setattr(m, "act", stop, raising=False)
+    with pytest.raises(KeyboardInterrupt):
+        org.cc_cause_seed(g, ["a"], door="edge", hand="nudge")
+    with pytest.raises(KeyboardInterrupt):
+        org.cc_act_said(g, ["a"], returned=True)
+    assert org._CC_DOOR_COUNTS["seed_failed"] == 1 and org._CC_ACTS["failed"] == 1
+
+
+class _MarkInfers(_MarkS):
+    """The first door wheel: it has door_stats and no act record; its last two numbers counted other things."""
+    def seed(self, nodes, ids, ts, source=None, door=0, hand=0):
+        return super().seed(nodes, ids, ts, source)
+
+    def door_stats(self):
+        return ((0, 3, 1, 2), (0, 5, 1, 2), 4, 7, 11, 13)
+
+
+def test_an_inferring_wheels_numbers_are_never_given_under_the_carried_doors_names(fake_mark, monkeypatch):
+    """Finding 6."""
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkInfers))
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _G(_Store()); org.cc_cause_mark(g)
+    out = org.cc_cause_stats(g)
+    assert out["door_record"] is True and out["door_wheel_infers_the_door"] is True
+    assert "door_groups_passed_mixed" not in out and "door_seeds_landed_on_nothing" not in out
+    assert "door_seeds_made_a_mark_mixed" not in out
+
+
+def test_on_the_real_wheel_a_node_seeded_again_through_another_door_never_passes_on_a_definite_wrong_door(monkeypatch):
+    """Finding 1: A is stimulated at the edge and fires; before its spike lands on B, A is seeded again by the SAME
+    cause through another door. B was brought up by the edge arrival. The wheel before this said "relived" for B
+    (the reseed overwrote the door A's earlier spike is read with). Now A's mark says it was stimulated through both
+    doors (mixed, counted), and B never reads as a definite door it did not come through."""
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "act"):
+        pytest.skip("this ng_tract wheel infers a mark's door instead of carrying it")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    g.step()
+    cur = 2.0 * float(g.nodes["seed"].threshold)
+    org.cc_cause_seed(g, ["seed"], [cur], source="turn-1", door="edge", hand="nudge")
+    g.stimulate("seed", cur)
+    g.step()                                                  # seed fires; its spike is on its way to t1
+    org.cc_cause_seed(g, ["seed"], [1.0], source="turn-1", door="relived")     # the same cause, the same node, re-lived
+    g.stimulate("t1", 2.0 * float(g.nodes["t1"].threshold))
+    g.step(); g.step()
+    t = int(g.timestep)
+    assert m.depths(g.nodes, ["seed", "t1"], t) == [0, 1]
+    doors = m.doors(g.nodes, ["seed", "t1"], t)
+    assert doors[1] != 3, "t1 was brought up by the edge arrival and reads as re-lived"
+    assert doors == [-3, -3]
+    assert m.ring_stats()[0] == 1 and org.cc_cause_stats(g)["door_seeds_made_a_mark_mixed"] == 1
+    # the stimulations themselves are still told apart, each with its own door
+    assert [(a[2]) for a in m.arrivals(g.nodes, ["seed"], t, 5)[0]] == [1, 3]
+
+
+def test_on_the_real_wheel_an_act_said_late_is_kept_at_the_step_it_happened_and_old_news_is_not_kept(monkeypatch):
+    """Findings 2 and 5: an act recorded a few steps after its answer was written is read back at the step of the
+    answer; an event said for a step already beyond the keep is not kept, and brings nothing back."""
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "ring_stats"):
+        pytest.skip("this ng_tract wheel does not age its events against the newest step")
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    g.step()
+    org.cc_surfacing_present(g, "turn-7")
+    step, present = org.cc_act_moment(g)
+    g.step(); g.step()
+    org.cc_surfacing_present(g, "turn-8")
+    assert org.cc_act_said(g, ["t1"], cue_cause=4, returned=True, at_step=step, present_cause=present) == 1
+    assert m.acts(g.nodes, ["t1"], step) == [[(step, 4, org._cc_source_id("turn-7"))]]
+    assert m.acts(g.nodes, ["t1"], int(g.timestep)) == [[]]
+    assert org.cc_act_said(g, ["t2"], cue_cause=4, returned=True) == 1         # a later act, in order after it
+    assert [a[0] for a in m.acts(g.nodes, ["t1", "t2"], int(g.timestep), 5)[0]] == [step]
+    held = m.act_stats()[3]
+    aged = m.act_stats()[4]
+    m.act(g.nodes, ["t1"], int(g.timestep) + 500, 4, None)                     # the mind is far on
+    assert m.act(g.nodes, ["t1"], step, 4, None) == (1, 0)                     # old news said now
+    assert m.acts(g.nodes, ["t1"], step) == [[]]                               # is not kept, and brings nothing back
+    assert m.act_stats()[3] == 1 and m.act_stats()[4] == aged + held + 1

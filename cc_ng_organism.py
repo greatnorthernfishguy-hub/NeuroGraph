@@ -3,6 +3,12 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-24 19:48] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- second outside review of the door record
+# What: cc_act_moment (the step and present cause read when the answer is written) and cc_act_said's at_step /
+#       present_cause; a native panic in the seed or the act is counted like any failure; the two door counts of
+#       19:08 are given only by a wheel that carries the door; three new counts from the mark's ring_stats.
+# Why:  review 2 findings 2, 6, 8 (design "what arrived, and what the mind made" section 15).
+# How:  exact edits in cc_cause_stats, cc_cause_seed, cc_act_said; tests in tests/test_cc_homeo_cause.py.
 # [2026-12-24 19:08] DudeMan CC (Claude Fable 5.2, laptop; SQ11; outside review of the door record, REJECT, nine;
 #   law review 4 of the act record) -- the door travels with the cause; the act the mind performed is recorded
 # What: (1) cc_cause_seed records a HAND only when the door is the edge (a thread's or a replay's seed made inside an
@@ -5339,8 +5345,20 @@ def cc_cause_stats(graph) -> dict:
                 out["door_seeds_" + _nm], out["door_nodes_" + _nm] = int(_c[_i]), int(_m[_i])
             out["door_events_held"], out["door_events_aged_out"] = int(_held), int(_aged)
             # [19:08] a mark carries its door now; nothing is inferred, so nothing is "asked and not found".
-            out["door_groups_passed_mixed"] = int(_mixed)       # nodes a group drove with one cause through two doors
-            out["door_seeds_landed_on_nothing"] = int(_nothing)  # seed calls none of whose ids is a node
+            # [19:48, second outside review 6] only a wheel that carries the door (it has the act record, by name)
+            # gives these two; the wheel before it INFERRED the door and its last two numbers counted other things.
+            if hasattr(_mk, "act"):
+                out["door_groups_passed_mixed"] = int(_mixed)       # nodes a group drove with one cause through two doors
+                out["door_seeds_landed_on_nothing"] = int(_nothing)  # seed calls none of whose ids is a node
+            else:
+                out["door_wheel_infers_the_door"] = True
+        # [19:48, second outside review 1, 4] seeds that made a mark "mixed" (a live mark of the same cause through
+        # another door was already on the node); events let go because a ring was full (should stay 0)
+        _rs = getattr(_mk, "ring_stats", None)
+        if _rs is not None:
+            _sm, _da, _dc, _cap = _rs()
+            out["door_seeds_made_a_mark_mixed"] = int(_sm)
+            out["door_events_let_go_ring_full"], out["act_events_let_go_ring_full"] = int(_da), int(_dc)
         for _k, _v in _CC_DOOR_COUNTS.items():
             out["door_" + _k] = int(_v)
         # [19:08, review finding 2] the Tonic's drives pass the seed (and so reach the record) only as real steps
@@ -5573,7 +5591,12 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
                 k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
         graph.nodes.cause_note(ids, cur)     # a node stimulated on purpose has received caused input
         return k
-    except Exception as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
+    except BaseException as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
+        # [19:48, second outside review 8] a panic inside the native seed arrives as PyO3's PanicException, which is
+        # NOT an Exception: it is counted and said like any other failure. Anything else that is not an Exception
+        # (a stop request, an interrupt) is not ours to swallow.
+        if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
+            raise
         # [19:08, review finding 8] counted every time (the line is said once); status: door_seed_failed
         _CC_DOOR_COUNTS["seed_failed"] += 1
         if not _CC_CAUSE_WARNED[0]:
@@ -5589,16 +5612,34 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
 _CC_ACT_SLOTS = ("recorded", "composed_not_returned", "mark_off", "no_function", "lock_busy", "failed", "empty")
 _CC_ACTS = {k: 0 for k in _CC_ACT_SLOTS}
 _CC_ACT_NO_CUE = [0]    # acts recorded with no cue stated (law review 4: counted; should stay 0 on a running mind)
+_CC_ACT_AS_NOW = object()   # cc_act_said's present_cause: "read it now" (None is a real answer: no present cause)
+_CC_ACT_WHY = [""]          # the last failure of cc_act_said, for its warning line
 
 
-def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=None) -> int:
+def cc_act_moment(graph):
+    """[2026-12-24 19:48, second outside review 2] The moment of an act, read by the host AT the point it writes the
+    answer back: (the mind's step, the present cause or None). Handed to cc_act_said, which may record the act a
+    little later (it waits for the step lock), so the event says when the act happened and what was present THEN.
+    Two plain reads, no lock. Never raises: (None, None) = not readable, and cc_act_said then reads both itself."""
+    try:
+        p = graph.__dict__.get("_surfacing_cause")
+        return int(graph.timestep), (int(p) if isinstance(p, int) else None)
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=None, at_step=None,
+                present_cause=_CC_ACT_AS_NOW) -> int:
     """[2026-12-24] The mind put these nodes' content out as one composed context. `returned` = the text really went
     back to the harness (the host says so at the point it returns it; nothing here infers it). Returned: ONE event
     in the mark's act record (EvokedMark.act: this step, the cue's cause, the present cause, the nodes), under the
     step lock, waited for at most `lock_wait_s` seconds when given. Not returned: counted, no event (a record
     nothing can have a consequence of is a log; law review 4). `cue_cause` = cc_cue_cause of the cue's text, None =
     not stated. No charge, no mark, nothing fires: saying an act stimulates nothing. Never raises. Returns how many
-    nodes the event holds (0 = no event; cc_cause_stats act_said_* says why)."""
+    nodes the event holds (0 = no event; cc_cause_stats act_said_* says why).
+    [19:48] `at_step` / `present_cause` = the step and the present cause at the moment the answer was written
+    (cc_act_moment); not given = read here, when the record is made. The NODES are named as they stand when the
+    record is made: a node removed and made again in between is the node of that name (the same memory)."""
     slot, k = "failed", 0
     try:
         ids = [i for i in (node_ids or ()) if i]
@@ -5619,8 +5660,9 @@ def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=Non
                 slot = "lock_busy"
             else:
                 try:
-                    present = graph.__dict__.get("_surfacing_cause")
-                    k, _unknown = fn(graph.nodes, ids, int(graph.timestep),
+                    present = (graph.__dict__.get("_surfacing_cause") if present_cause is _CC_ACT_AS_NOW
+                               else present_cause)
+                    k, _unknown = fn(graph.nodes, ids, int(graph.timestep) if at_step is None else int(at_step),
                                      int(cue_cause) if cue_cause is not None else None,
                                      int(present) if isinstance(present, int) else None)
                     k, slot = int(k), "recorded"
@@ -5629,15 +5671,18 @@ def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=Non
                 finally:
                     if lock is not None:
                         lock.release()
-    except Exception as exc:  # noqa: BLE001 -- saying an act must never break the answer to a hook
+    except BaseException as exc:  # noqa: BLE001 -- saying an act must never break the answer to a hook
+        if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
+            raise                       # a stop request or an interrupt is not ours to swallow (a native panic is)
         slot, k = "failed", 0
-        logger.debug("cc_act_said failed: %r", exc)
+        _CC_ACT_WHY[0] = repr(exc)      # [law review 5] the warning below says what failed
     with _CC_COUNT_LOCK:
         _n = _CC_ACTS[slot] = _CC_ACTS[slot] + 1
     if slot in ("mark_off", "no_function", "lock_busy", "failed") and (_n == 1 or _n % 100 == 0):
         logger.warning("An act of the mind (a context returned to the harness) was NOT recorded (%s). %d such so far.",
                        {"mark_off": "no cause mark is installed", "no_function": "this ng_tract wheel has no act record",
-                        "lock_busy": "the step lock was busy", "failed": "the call failed"}[slot], _n)
+                        "lock_busy": "the step lock was busy",
+                        "failed": "the call failed: " + _CC_ACT_WHY[0]}[slot], _n)
     return k
 
 
