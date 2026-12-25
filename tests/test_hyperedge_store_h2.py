@@ -1,4 +1,7 @@
 # ---- Changelog ----
+# [2026-12-25 13:55] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the incremental compare leaves out the keys the frozen
+#   base predates ("arrival_line" since 12-25 04:14, "cause_record" since today), after asserting they hold nothing.
+#   Why: the branch's incremental save always says them; the byte compare with the base failed on the key set alone.
 # [2026-10-18] Claude (lane hyperedge-store-h2, #1136) — H2: native hyperedge passes == the frozen Python oracle, bitwise
 # What: ORACLE = the trial tip's whole neuro_foundation.py (BASE_REV, from git; dict path) with every hyperedge's
 #       member_nodes replaced by an insertion-ordered set (OSet) built from the NATIVE store's member order
@@ -450,6 +453,9 @@ def test_incremental_and_subgraph(seed):
     def caps(g):
         M = BASE if g.__class__ is BASE.Graph else NF
         inc = g.capture_checkpoint(M.CheckpointMode.INCREMENTAL, detach=True)
+        # [2026-12-25 13:55] keys the frozen base predates (the arrival line, the cause record): on the branch only,
+        # and holding nothing in this rig. Taken out so the two saves are compared on what both write.
+        assert inc.pop("arrival_line", []) == [] and not NF.Graph._cause_record_holds(inc.pop("cause_record", {}))
         sub = g.extract_subgraph(pick)
         sub["extraction_metadata"]["missing_nodes"].sort()
         for d in (inc, sub):

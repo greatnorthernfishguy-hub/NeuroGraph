@@ -1,4 +1,7 @@
 # ---- Changelog ----
+# [2026-12-25 13:55] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the incremental compare leaves out the keys the frozen
+#   base predates ("arrival_line" since 12-25 04:14, "cause_record" since today), after asserting they hold nothing.
+#   Why: the branch's incremental save always says them; the byte compare with the base failed on the key set alone.
 # [2026-10-18] Claude (lane hyperedge-store-h2, #1136) — keep this file on the H1 path
 # What: with both native stores on, new_graph turns the graph's H2 native passes off (the Python passes over the store).
 # Why:  the H2 passes sum in the store's member order, so voltages match an oracle only when the order is handed to it;
@@ -420,6 +423,9 @@ def test_incremental_and_subgraph(mode, seed):
             g.step()
         inc = g.capture_checkpoint(mod_of("base" if g.__class__ is BASE.Graph else "off").CheckpointMode.INCREMENTAL,
                                    detach=True)
+        # [2026-12-25 13:55] keys the frozen base predates (the arrival line, the cause record): on the branch only,
+        # and holding nothing in this rig. Taken out so the two saves are compared on what both write.
+        assert inc.pop("arrival_line", []) == [] and not NF.Graph._cause_record_holds(inc.pop("cause_record", {}))
         sub = g.extract_subgraph(set(rng.sample(list(g.nodes), 40)) | {"ghost"})
         sub["extraction_metadata"]["missing_nodes"].sort()
         for d in (inc, sub):

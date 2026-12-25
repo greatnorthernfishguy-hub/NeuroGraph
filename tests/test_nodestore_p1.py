@@ -1,3 +1,6 @@
+# [2026-12-25 13:55] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the incremental compare leaves out the keys the frozen
+#   base predates ("arrival_line" since 12-25 04:14, "cause_record" since today), after asserting they hold nothing.
+#   Why: the branch's incremental save always says them; the byte compare with the base failed on the key set alone.
 # [2026-11-13] DudeMan CC (Claude Fable 5.2, laptop) -- native tick piece 1 (punch #1221 / #1223)
 # What: the base engine resolves a twin-synapse pair to the lowest row, like the branch (autouse fixture).
 # Why:  seed 4 builds a twin pair; the base picked one by str hash order, so the whole-run compare differed.
@@ -309,6 +312,9 @@ def test_incremental_subgraph_telemetry(seed, mode):
             g.step()
         inc = g.capture_checkpoint(NF.CheckpointMode.INCREMENTAL if g.__class__ is NF.Graph
                                    else BASE.CheckpointMode.INCREMENTAL, detach=True)
+        # [2026-12-25 13:55] keys the frozen base predates (the arrival line, the cause record): on the branch only,
+        # and holding nothing in this rig. Taken out so the two saves are compared on what both write.
+        assert inc.pop("arrival_line", []) == [] and not NF.Graph._cause_record_holds(inc.pop("cause_record", {}))
         sub = g.extract_subgraph(set(rng.sample(list(g.nodes), 30)) | {"ghost"})
         sub["extraction_metadata"]["missing_nodes"].sort()
         import msgpack
