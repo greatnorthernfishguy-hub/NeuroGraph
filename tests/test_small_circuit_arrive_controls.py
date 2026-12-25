@@ -1,4 +1,10 @@
 # ---- Changelog ----
+# [2026-12-25 04:14] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the count's places among partners of one step are DRAWN
+# What: the KNOWN_FAULT case (the population made first took the places, 25 to 15) is rewritten as the repair's test:
+#       whichever of two populations arriving together was made first, each gets half the places within the draw's
+#       spread (law ruling 12b, condition 5). One more control (the law reviewer's): after a long quiet, the lone cue
+#       of an UNRELATED population does not fire a tie's target, where the tie's own source does.
+# Why:  design section 13.
 # [2026-12-25 03:45] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE: the controls of the arrival line's exchange
 # What: the controls asked for after the controlled exchange passed (the outside look's fourteenth read; law review 12
 #       condition 7): does the direction survive the mind's regulators running, incomplete and overlapping pieces, and
@@ -33,7 +39,7 @@ def _settings(monkeypatch):
     logging.disable(logging.NOTSET)
 
 
-def _mind(order=POPS, regulators=False, seed=7):
+def _mind(order=POPS, regulators=False, seed=7, draw=None):
     """`regulators`: leave scaling, the grace period and removal for inactivity at the engine's own values (the
     exchange file holds all three out of reach)."""
     random.seed(seed)
@@ -42,6 +48,8 @@ def _mind(order=POPS, regulators=False, seed=7):
     if not regulators:
         cfg.update({"grace_period": 10 ** 9, "scaling_interval": 10 ** 9, "inactivity_threshold": 10 ** 9})
     cfg.update(ex.ON)
+    if draw is not None:
+        cfg["spont_seed"] = int(draw)               # the mind's own seed: the count's draws derive from it
     g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
     for p in order:
         for n in rig.ids(p):
@@ -122,12 +130,22 @@ def test_incomplete_pieces_tie_in_proportion_and_keep_the_direction():
 
 def test_overlapping_pieces_keep_the_direction():
     # the second piece holds two cells of the first again; and both pieces hold a third population entire
-    for pieces in (lambda g, a, b: [_piece(g, a), _piece(g, b) + _piece(g, a, cells=2)],
-                   lambda g, a, b: [_piece(g, a) + _piece(g, "X"), _piece(g, b) + _piece(g, "X")]):
-        rows = _both_orders(pieces)
-        for lf, lb, fwd, back in rows:
-            assert (lf, lb) == (25, 0) and fwd > 0.5 and back < 0.05
-        assert abs(rows[0][2] - rows[1][2]) < 0.02
+    rows = _both_orders(lambda g, a, b: [_piece(g, a), _piece(g, b) + _piece(g, a, cells=2)])
+    for lf, lb, fwd, back in rows:
+        assert (lf, lb) == (25, 0) and fwd > 0.5 and back < 0.05
+    assert abs(rows[0][2] - rows[1][2]) < 0.02
+    # [2026-12-25 04:19] the first piece is two populations: ten partners of ONE step for a cell's eight places. Before
+    # the draw the population made first took five places a cell (25 links, pinned here); now the places are drawn
+    # between the two, so the tie from either is partial and still one way only.
+    for a, b in (("A", "B"), ("B", "A")):
+        def make(a=a, b=b):
+            g = _mind()
+            _live(g, [_piece(g, a) + _piece(g, "X"), _piece(g, b) + _piece(g, "X")])
+            return g
+        g = make()
+        lf, lx = ex._links(g, a, b), ex._links(g, "X", b)
+        assert lf + lx == 40 and 10 <= lf <= 30 and ex._links(g, b, a) == 0
+        assert _lift(make, a, b)[b][0] > 0.2 and _lift(make, b, a)[a][0] < 0.05
 
 
 @pytest.mark.parametrize("k", [0.25, 0.60])
@@ -146,16 +164,46 @@ def test_the_same_weak_input_arriving_again_and_again_fires_and_then_ties_in_ord
         assert (lf, lb) == (25, 0) and fwd > 0.5 and back < 0.05
 
 
-@pytest.mark.parametrize("order,piece", [(("A", "B", "X", "C"), "BX"), (("A", "B", "X", "C"), "XB"),
-                                         (("A", "X", "B", "C"), "BX"), (("A", "X", "B", "C"), "XB")])
-def test_KNOWN_FAULT_of_two_that_arrive_together_the_one_made_first_takes_the_places(order, piece):
-    """B and X fire in the same step; neither comes first. Each C cell has 8 places for 10 partners, and they go to
-    whichever population was MADE first (25 links against 15), whatever the order inside the piece. An order of
-    creation standing in for competition: pinned so it is seen when repaired (this test must then be rewritten)."""
-    g = _mind(order + ("D", "F", "G"))
-    _live(g, [piece, "C"])
-    first, second = (p for p in order if p in "BX")
-    assert (ex._links(g, first, "C"), ex._links(g, second, "C")) == (25, 15)
+MINDS = 12
+
+
+@pytest.mark.parametrize("piece", ["BX", "XB"])
+def test_of_two_that_arrive_together_neither_takes_the_places_by_being_made_first(piece):
+    """B and X fire in the same step; neither comes first. Each C cell has 8 places for 10 partners. Before: they went
+    in the store's order, so the population MADE first took 25 links and the other 15, whatever the order inside the
+    piece. Now each cell's places are drawn: over 12 minds (the mind's own seed varied) either population holds 20
+    of the 40 on average, made first or second."""
+    means = {}
+    for order in (("A", "B", "X", "C"), ("A", "X", "B", "C")):
+        got = []
+        for d in range(MINDS):
+            g = _mind(order + ("D", "F", "G"), draw=d)
+            _live(g, [piece, "C"])
+            b, x = ex._links(g, "B", "C"), ex._links(g, "X", "C")
+            assert b + x == 40 and 10 <= b <= 30, (order, d, b, x)
+            got.append(b)
+            st = g.synapses.provisional_stats()
+            assert st["feeds_without_steps"] == 0 and st["same_step_draws"] > 0
+            assert st["same_step_places_ran_out"] == 5 and st["same_step_partners_not_reached"] > 0
+        assert len(set(got)) > 1, "every mind drew alike: %r" % (got,)
+        means[order[1]] = sum(got) / float(MINDS)
+    assert 18.0 <= means["B"] <= 22.0 and 18.0 <= means["X"] <= 22.0, means       # 25 and 15 before
+
+
+def test_after_a_long_quiet_an_unrelated_lone_cue_does_not_fire_a_ties_target():
+    """Law ruling 12b's control. After 900 quiet steps the regulator has lowered these idle cells' firing point and
+    A alone fires B through its tie (the case above). G was made beside them and never tied to anything: its lone
+    cue fires no B cell and leaves B's charge flat."""
+    def make():
+        g = _mind(regulators=True)
+        _live(g, ["A", "B"])
+        return g
+    assert ex._links(make(), "G", "B") == 0
+    # 900, not 1,200: a cell with no tie but its anchor's is collected once that link dies of disuse (1,000 steps)
+    own = _lift(make, "A", "B", settle=900)["B"]
+    other = _lift(make, "G", "B", settle=900)["B"]
+    assert own[1] > 0
+    assert other[1] == 0 and other[0] < 0.05, other
 
 
 def _three_apart(g, pairs=(("A", "B"), ("B", "C"), ("C", "D"))):

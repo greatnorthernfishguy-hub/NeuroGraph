@@ -1,4 +1,11 @@
 # ---- Changelog ----
+# [2026-12-25 04:14] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- after the line's outside review and law review 12
+# What: one case per finding repaired: an anonymous arrival restored beside a new anonymous one (two causes, no shared
+#       number); the switch going off with pieces queued; the replay's hold seen DURING a replay that runs, and two
+#       sleepers overlapping; an in-place restore before the cause ledger is back; an incremental save; a current
+#       that is not finite; the two-cause count; a second save; a store without the line. Count names as renamed.
+# Why:  design section 13 (docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md).
+# How:  the earlier replay case passed with the hold code removed (replay was off in it): replaced.
 # [2026-12-25 03:22] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE: the section 5 rig of the arrival line
 # What: on the real native stores and the normal step, a handful of cells with no links between them: an arrival's
 #       pieces handed to cc_arrive land one step apart in the order given, under one cause, door and hand; a released
@@ -78,7 +85,7 @@ def test_the_line_is_in_force_and_says_so(monkeypatch):
     g = _mind(monkeypatch)
     s = _st(g)
     assert s["asked"] == 1 and s["in_force"] is True and s["refused"] is None
-    assert s["pieces_waiting"] == 0 and s["held"] is False
+    assert s["pieces_waiting"] == 0 and s["held"] is False and s["store_in_force"] is True
 
 
 def test_three_pieces_land_one_step_apart_in_the_order_given_under_one_cause(monkeypatch):
@@ -203,13 +210,48 @@ def test_pieces_handed_over_while_the_mind_sleeps_are_held_and_land_in_order_on_
     assert _run(g, 3) == {"a": [t1 + 1], "b": [t1 + 2]}
 
 
-def test_the_replay_half_of_a_sleep_puts_the_hold_back_as_it_found_it(monkeypatch):
+def _replay_seeing(monkeypatch, g, during):
+    """Run the replay half of a sleep with replay ON (nothing to replay is enough: the hold is taken before the
+    night's turns are chosen). `during(g)` is called inside it; returns what it returned."""
+    seen = []
+    monkeypatch.setattr(org, "cc_replay_tag_settle", lambda graph: seen.append(during(graph)))
+    res = org.cc_sleep_replay(g, 0, params=dict(org.cc_replay_params(), on=True, episodes=1, tag=True))
+    assert res["stopped"] != "off" and len(seen) == 1, res
+    return seen[0]
+
+
+def test_a_replay_that_runs_holds_the_line_for_its_length_and_lets_its_own_hold_go(monkeypatch):
     g = _mind(monkeypatch)
-    org.cc_sleep_replay(g, 0)
-    assert _st(g)["held"] is False
-    org.cc_arrive_hold(g, True)
-    org.cc_sleep_replay(g, 0)
+    assert org.cc_arrive(g, _pieces(g, "a", "b"), source="turn-1", door="edge", hand="nudge") == 2
+    assert _replay_seeing(monkeypatch, g, lambda gr: (bool(gr.synapses.arrive_holding()), _run(gr, 2))) == (True, {})
+    s = _st(g)
+    assert s["held"] is False and s["steps_held_asleep"] == 2 and s["holds_let_go_never_taken"] == 0
+    t1 = int(g.timestep)
+    assert _run(g, 3) == {"a": [t1 + 1], "b": [t1 + 2]}
+
+
+def test_a_sleeper_already_holding_keeps_the_line_held_after_a_replay_ends(monkeypatch):
+    g = _mind(monkeypatch)
+    assert org.cc_arrive_hold(g, True) is False
+    assert _replay_seeing(monkeypatch, g, lambda gr: bool(gr.synapses.arrive_holding())) is True
     assert _st(g)["held"] is True
+    assert org.cc_arrive_hold(g, False) is True and _st(g)["held"] is False
+
+
+def test_two_sleepers_overlapping_do_not_release_each_other(monkeypatch):
+    """Outside review, finding 4: the first replay put the hold back to what it had found (not held) while a second
+    sleeper was still stepping the mind, and pieces landed inside that sleep."""
+    g = _mind(monkeypatch)
+    assert org.cc_arrive(g, _pieces(g, "a", "b"), source="turn-1", door="edge", hand="nudge") == 2
+    _replay_seeing(monkeypatch, g, lambda gr: org.cc_arrive_hold(gr, True))     # a second sleeper begins inside it
+    assert _st(g)["held"] is True                   # the first has ended; the second still holds
+    assert _run(g, 3) == {} and _st(g)["pieces_waiting"] == 2
+    assert org.cc_arrive_hold(g, False) is True     # the second ends
+    t1 = int(g.timestep)
+    assert _run(g, 3) == {"a": [t1 + 1], "b": [t1 + 2]}
+    assert org.cc_arrive_hold(g, False) is False    # a hold never taken: counted, the line stays running
+    s = _st(g)
+    assert s["held"] is False and s["holds_let_go_never_taken"] == 1
 
 
 def test_waiting_pieces_are_saved_with_the_mind_and_come_back_in_order(monkeypatch, tmp_path):
@@ -219,7 +261,9 @@ def test_waiting_pieces_are_saved_with_the_mind_and_come_back_in_order(monkeypat
     assert _run(g, 1) == {"a": [t0 + 1]}
     path = str(tmp_path / "mind.msgpack")
     g.checkpoint(path)
-    assert _st(g)["pieces_saved"] == 2
+    assert _st(g)["pieces_in_the_last_save"] == 2
+    g.checkpoint(path)                                           # law review 12, 2: a second save does not add
+    assert _st(g)["pieces_in_the_last_save"] == 2
     assert _run(g, 3) == {"b": [t0 + 2], "c": [t0 + 3]}          # the save left the line as it was
     assert org.cc_arrive(g, _pieces(g, "e"), source="turn-9", door="edge", hand="nudge") == 1
     g.restore(path)                                              # back to: a landed, b and c waiting, e never came
@@ -231,6 +275,88 @@ def test_waiting_pieces_are_saved_with_the_mind_and_come_back_in_order(monkeypat
     assert fired == {"b": [t0 + 2], "c": [t0 + 3]}
     src = org._cc_source_id("turn-1")
     assert [e[-1] for e in _events(g, "bc")] == [(t0 + 1, src, 1, 1), (t0 + 2, src, 1, 1)]
+    assert _st(g)["arrivals_given_a_fresh_cause_after_a_restore"] == 0     # a named cause keeps its name
+
+
+def test_an_anonymous_arrival_restored_never_shares_its_cause_with_a_new_anonymous_one(monkeypatch, tmp_path):
+    """Outside review, finding 1: an arrival with no stated cause carries a number of the saving process's own range;
+    the restoring mind gave the same number to its next anonymous arrival, and the two were tied as one experience."""
+    g = _mind(monkeypatch)
+    assert org.cc_arrive(g, _pieces(g, "a", "b"), door="edge", hand="nudge") == 2
+    _run(g, 1)
+    path = str(tmp_path / "mind.msgpack")
+    g.checkpoint(path)
+    h = _mind(monkeypatch)                          # another mind object: its own-range numbers start over
+    h.restore(path)
+    org.cc_enable_cause(h)
+    assert org.cc_arrive(h, _pieces(h, "e"), door="edge", hand="nudge") == 1
+    assert sorted(_run(h, 3)) == ["b", "e"]
+    (eb,), (ee,) = _events(h, "be")
+    assert eb[1] >= 2 ** 31 and ee[1] >= 2 ** 31 and eb[1] != ee[1]
+    s = _st(h)
+    assert s["arrivals_given_a_fresh_cause_after_a_restore"] == 1 and s["longest_line_in_pieces"] >= 1
+
+
+def test_restored_in_place_nothing_is_released_until_the_cause_ledger_is_back(monkeypatch, tmp_path):
+    """Outside review, finding 5."""
+    g = _mind(monkeypatch)
+    assert org.cc_arrive(g, _pieces(g, "a", "b", "c"), source="turn-1", door="edge", hand="nudge") == 3
+    _run(g, 1)
+    path = str(tmp_path / "mind.msgpack")
+    g.checkpoint(path)
+    g.restore(path)
+    was = g.synapses.arrive_stats(0.0)[0]
+    assert _run(g, 3) == {}                         # no cc_enable_cause yet
+    n = g.synapses.arrive_stats(0.0)
+    held = sum(n[0][i] - was[i] for i in (13, 18, 19, 20))      # no mark / not in force / mark busy / ledger off
+    assert n[3] == 2 and n[0][3] == was[3] and held == 3
+    org.cc_enable_cause(g)
+    t1 = int(g.timestep)
+    assert _run(g, 3) == {"b": [t1 + 1], "c": [t1 + 2]}
+    src = org._cc_source_id("turn-1")
+    assert [e[-1] for e in _events(g, "bc")] == [(t1, src, 1, 1), (t1 + 1, src, 1, 1)]
+
+
+def test_an_incremental_save_carries_the_waiting_pieces_and_says_when_none_wait(monkeypatch, tmp_path):
+    """Outside review, finding 6."""
+    from neuro_foundation import CheckpointMode
+    g = _mind(monkeypatch)
+    assert g._serialize_incremental()["arrival_line"] == []
+    assert org.cc_arrive(g, _pieces(g, "a", "b", "c"), source="turn-1", door="edge", hand="nudge") == 3
+    _run(g, 1)
+    rows = g._serialize_incremental()["arrival_line"]
+    assert [[n for n, _c in piece] for piece in rows[0][4]] == [["b"], ["c"]]
+    path = str(tmp_path / "inc.msgpack")
+    g.checkpoint(path, CheckpointMode.INCREMENTAL)
+    h = _mind(monkeypatch)
+    h.restore(path)
+    org.cc_enable_cause(h)
+    s = _st(h)
+    assert (s["pieces_waiting"], s["pieces_restored"]) == (2, 2)
+
+
+def test_a_checkpoint_with_waiting_pieces_restored_on_a_store_without_the_line_says_so(monkeypatch, caplog):
+    """Law review 12, condition 4: before, the pieces went in silence."""
+    import logging
+    g = _mind(monkeypatch)
+    assert org.cc_arrive(g, _pieces(g, "a", "b", "c"), source="turn-1", door="edge", hand="nudge") == 3
+    data = g._serialize_full()
+    real = g.synapses
+
+    class NoLine:
+        def __getattr__(self, name):
+            if name.startswith("arrive_"):
+                raise AttributeError(name)
+            return getattr(real, name)
+    g.synapses = NoLine()
+    try:
+        with caplog.at_level(logging.ERROR):
+            g._deserialize(data)
+    finally:
+        g.synapses = real
+    assert g.__dict__["_arrival_line_dropped_at_restore"] == 3
+    assert sum("no arrival line: they are LOST" in r.getMessage() for r in caplog.records) == 1
+    assert org.cc_cause_stats(g)["arrive_restored_on_a_wheel_without_the_line"] == 3
 
 
 def test_a_mind_with_nothing_waiting_writes_no_key_and_a_restore_of_it_empties_the_line(monkeypatch, tmp_path):
@@ -256,6 +382,32 @@ def test_items_with_no_current_and_empty_pieces_are_left_out_and_counted(monkeyp
     assert (s["items_without_current_left_out"], s["pieces_empty_left_out"]) == (2, 2)
 
 
+def test_a_current_that_is_not_a_finite_amount_is_left_out_and_counted(monkeypatch):
+    """Outside review, finding 7: an infinite current was seeded and counted as landed, and never delivered."""
+    g = _mind(monkeypatch)
+    t0 = int(g.timestep)
+    pieces = [[("a", float("inf"))], [("b", float("nan"))], [("c", _cur(g, "c"))]]
+    assert org.cc_arrive(g, pieces, source="turn-1", door="edge", hand="nudge") == 1
+    assert _run(g, 3) == {"c": [t0 + 1]}
+    s = _st(g)
+    assert (s["items_without_current_left_out"], s["pieces_empty_left_out"], s["items_landed"]) == (2, 2, 1)
+    # past the engine's own check, at the store itself
+    assert g.synapses.arrive_hand([[("a", float("inf")), ("b", float("nan")), ("d", -2.0)]], 7, 1, 1, 0.0) == 0
+    assert _st(g)["items_refused_no_usable_current"] == 3
+
+
+def test_two_causes_on_one_step_are_counted_only_when_each_landed_something(monkeypatch):
+    """Outside review, finding 8."""
+    g = _mind(monkeypatch)
+    assert org.cc_arrive(g, _pieces(g, "a"), source="turn-1", door="edge", hand="nudge") == 1
+    assert org.cc_arrive(g, _pieces(g, "d"), source="turn-2", door="edge", hand="nudge") == 1
+    g.remove_node("a")
+    t0 = int(g.timestep)
+    assert _run(g, 2) == {"d": [t0 + 1]}
+    s = _st(g)
+    assert s["steps_with_two_causes_released"] == 0 and s["items_whose_node_was_gone"] == 1
+
+
 def test_a_hand_stated_at_another_door_is_not_recorded_as_with_a_seed(monkeypatch):
     g = _mind(monkeypatch)
     t0 = int(g.timestep)
@@ -272,6 +424,25 @@ def test_off_nothing_is_queued_and_the_caller_is_told(monkeypatch):
     s = _st(g)
     assert (s["asked"], s["in_force"], s["refused"], s["asked_while_off"], s["pieces_waiting"]) == (0, False, None, 1, 0)
     assert _run(g, 3) == {}
+
+
+def test_switched_off_with_pieces_queued_nothing_more_lands_until_it_is_on_again(monkeypatch):
+    """Outside review, finding 3: the status said off while queued pieces went on landing."""
+    g = _mind(monkeypatch)
+    t0 = int(g.timestep)
+    assert org.cc_arrive(g, _pieces(g, "a", "b", "c"), source="turn-1", door="edge", hand="nudge") == 3
+    assert _run(g, 1) == {"a": [t0 + 1]}
+    monkeypatch.setenv("CC_NG_ARRIVE_IN_ORDER", "0")
+    org.cc_cause_mark(g)                            # the settings are put on the stores (a single thread here)
+    assert _run(g, 3) == {}
+    assert org.cc_arrive(g, _pieces(g, "e"), source="turn-2", door="edge", hand="nudge") == 0
+    s = _st(g)
+    assert (s["in_force"], s["store_in_force"], s["pieces_waiting"], s["steps_held_line_not_in_force"]) == \
+        (False, False, 2, 3)
+    monkeypatch.setenv("CC_NG_ARRIVE_IN_ORDER", "1")
+    org.cc_cause_mark(g)
+    t1 = int(g.timestep)
+    assert _run(g, 3) == {"b": [t1 + 1], "c": [t1 + 2]}
 
 
 def test_without_the_native_delivery_pass_it_is_refused_and_said(monkeypatch, caplog):
@@ -292,12 +463,15 @@ def test_a_value_that_is_not_0_or_1_is_refused_and_said(monkeypatch, caplog):
     assert s["asked"] == -1 and s["in_force"] is False and "not 0 or 1" in s["refused"]
 
 
-def test_the_store_refuses_an_arrival_when_it_holds_no_cause_mark(monkeypatch):
+def test_the_store_says_apart_why_it_refused_an_arrival(monkeypatch):
     import ng_tract
     st = ng_tract.SynapseStore()
-    assert st.arrive_hand([[("a", 1.0)]], None, 1, 1, 0.0) == 0
+    assert st.arrive_is_on() is False
+    assert st.arrive_hand([[("a", 1.0)]], 7, 1, 1, 0.0) == 0            # not in force
+    st.arrive_set_on(True)
+    assert st.arrive_hand([[("a", 1.0)]], None, 1, 1, 0.0) == 0         # no cause mark held
     assert st.arrive_hand([[("a", 1.0)]], 7, 1, 1, 0.0) == 0
     n = st.arrive_stats(0.0)
-    assert n[0][7] == 2 and n[3] == 0
+    assert (n[0][17], n[0][7], n[0][16], n[3]) == (1, 2, 0, 0)
     with pytest.raises(ValueError):
         st.arrive_hand([[("a", 1.0)]], 7, 9, 1, 0.0)

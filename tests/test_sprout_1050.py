@@ -1,4 +1,9 @@
 # ---- Changelog ----
+# [2026-12-25 04:41] DudeMan CC -- the native count now DRAWS a cell's places among partners of one step (arrival
+#   design s13). Bit-identity with the Python tally is a statement about the given-order rule: the whole-run parity
+#   test withholds the steps from the native count (NF._cofire_tally_offer_native). The deterministic whole run goes
+#   to 60 rounds: with drawn places seed 0 sprouts nothing in 30 (measured 12-25, drawn against given order, seeds
+#   0 to 3: 0/1, 2/2, 6/5, 5/4 links at 30 rounds; 3/9, 5/9, 10/8, 15/15 at 60).
 # [2026-11-13] DudeMan CC -- native tick piece 1 (#1221): a miss is driven through Graph._cleanup_predictions
 #   (tests/native_tick_helpers.miss); the Python methods these tests called are ng_tract.PredictionBook's now.
 # [2026-11-05] DudeMan CC (#1212 review M1) — the window test expects no window while a prediction_error handler is registered.
@@ -202,12 +207,17 @@ def test_decay_lets_far_apart_coincidences_fade(impl):
 def test_partner_table_is_bounded_and_only_retracted_slots_are_replaced(impl):
     g = graph(sprout_tally_slots=2, sprout_tally_theta=3.0, sprout_tally_horizon_steps=50)
     cofire(g, ["n01", "n02", "n03"], ["n00"], t=100)
-    st = dict(g.cofire_tally_state())
-    assert [x[0] for x in st["n00"]] == ["n01", "n02"]          # first come (equal recency: dict order)
-    cofire(g, ["n03"], ["n00"], t=110)                        # nothing retracted yet: n03 finds no slot
-    assert [x[0] for x in dict(g.cofire_tally_state())["n00"]] == ["n01", "n02"]
-    cofire(g, ["n03"], ["n00"], t=200)                        # both retracted (e^-2 < e^-1): lowest index first
-    assert [x[0] for x in dict(g.cofire_tally_state())["n00"]] == ["n03", "n02"]
+    held = [x[0] for x in dict(g.cofire_tally_state())["n00"]]
+    # three partners of ONE step for two places. The Python tally: first come (dict order). The native count
+    # [2026-12-25]: two of the three, drawn (before, the same dict order: the store's order decided who was kept).
+    if impl == "fallback" or not hasattr(g.synapses, "cofire_tally_offer"):
+        assert held == ["n01", "n02"]
+    assert len(held) == 2 and set(held) < {"n01", "n02", "n03"}
+    (out,) = {"n01", "n02", "n03"} - set(held)
+    cofire(g, [out], ["n00"], t=110)                          # nothing retracted yet: the third finds no slot
+    assert [x[0] for x in dict(g.cofire_tally_state())["n00"]] == held
+    cofire(g, [out], ["n00"], t=200)                          # both retracted (e^-2 < e^-1): lowest index first
+    assert [x[0] for x in dict(g.cofire_tally_state())["n00"]] == [out, held[1]]
 
 
 def test_most_recent_candidates_come_first(impl):
@@ -420,7 +430,9 @@ def test_whole_run_native_equals_fallback(mode, seed, monkeypatch):
     start = P1.built_bytes(seed)
     cfg = dict(TALLY, **DISUSE)
     act = tally_workload(30)
+    monkeypatch.setattr(NF, "_cofire_tally_offer_native", lambda store: None)      # the given-order rule on both
     a, (la, _), ga = run(mode, start, act, seed, _prep(cfg))
+    assert ga.synapses.provisional_stats()["same_step_draws"] == 0
     monkeypatch.setattr(NF, "_cofire_tally_native", lambda store: None)
     b, (lb, _), gb = run(mode, start, act, seed, _prep(cfg))
     assert "_cofire_tally" not in ga.__dict__ and "_cofire_tally" in gb.__dict__   # the two paths really ran
@@ -432,10 +444,12 @@ def test_whole_run_native_equals_fallback(mode, seed, monkeypatch):
 def test_whole_run_tally_on_is_deterministic_and_sprouts_less(seed):
     start = P1.built_bytes(seed)
     cfg = dict(TALLY, **DISUSE)
-    act = tally_workload(30)
+    act = tally_workload(60)
     a, (la, _), ga = run("off", start, act, seed, _prep(cfg))
     b, (lb, _), _ = run("off", start, act, seed, _prep(cfg))
     P1.compare(la, lb, [], [], a, b)
+    if hasattr(ga.synapses, "cofire_tally_offer"):
+        assert ga.synapses.provisional_stats()["same_step_draws"] > 0               # the drawn run is the same twice
     c, (lc, _), gc = run("off", start, act, seed, _prep(DISUSE))
     sprouted_tally = sum(x[2] for x in la if isinstance(x, tuple) and len(x) == 3 and isinstance(x[0], list))
     sprouted_today = sum(x[2] for x in lc if isinstance(x, tuple) and len(x) == 3 and isinstance(x[0], list))

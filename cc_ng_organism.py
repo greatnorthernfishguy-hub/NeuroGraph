@@ -3,6 +3,18 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 03:59] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the arrival line after its first outside review (REJECT, nine)
+#       and law review 12
+# What: (1) _cc_arrive_sync tells the STORE whether the line is in force (arrive_set_on): switched off or refused,
+#       nothing more is released (before: pieces already waiting went on landing while the status said off). (2) the
+#       hold is a depth: cc_arrive_hold(graph, True) takes one, (graph, False) lets one go; cc_sleep_replay lets go
+#       its OWN (before it put back what it had found, so two sleepers could release each other). (3) an item whose
+#       current is not finite is no input (counted with the items without a current). (4) 24 store counts, the old
+#       names corrected (pieces_in_the_last_save; a mark absent and a mark busy apart); arrive_store_in_force and
+#       arrive_restored_on_a_wheel_without_the_line in the status. (5) _cc_tally_seed_sync: the pending-pair count's
+#       own draws (places among partners of one step) are seeded from the mind's own seed (config spont_seed).
+# Why:  docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md section 13.
+# How:  needs ng-tract-rs at or after 0cf7e84 (arrive_set_on): an older wheel is refused and said.
 # [2026-12-25 03:17] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- THE ARRIVAL LINE: experience arriving in order
 # What: cc_arrive(graph, pieces, source, door, hand) hands an arrival's pieces, in the order given, to the synapse
 #       store's arrival line (ng-tract-rs SynapseStore.arrive_hand): one piece is released per step the delivery pass
@@ -5364,6 +5376,7 @@ def cc_cause_mark(graph, params=None):
         _cc_follow_sync(graph)                         # [2026-12-07]
         _cc_expect_sync(graph, mark)                   # [2026-12-25]
         _cc_arrive_sync(graph, mark)                   # [2026-12-25]
+        _cc_tally_seed_sync(graph)
         _cc_growth_sync(graph, mark)                   # [2026-12-07]
         return mark
     mark = None
@@ -5431,6 +5444,7 @@ def cc_cause_mark(graph, params=None):
     _cc_follow_sync(graph)                             # [2026-12-07]
     _cc_expect_sync(graph, mark)                       # [2026-12-25]
     _cc_arrive_sync(graph, mark)                       # [2026-12-25]
+    _cc_tally_seed_sync(graph)
     _cc_growth_sync(graph, mark)                       # [2026-12-07]
     return mark
 
@@ -5607,6 +5621,10 @@ def cc_cause_stats(graph) -> dict:
             out["arrive_oldest_waiting_seconds"] = round(float(_age), 2)
             out["arrive_oldest_waiting_seconds_when_another_came"] = round(float(_agemax), 2)
             out["arrive_held"] = bool(graph.synapses.arrive_holding())
+            _ison = getattr(graph.synapses, "arrive_is_on", None)
+            out["arrive_store_in_force"] = bool(_ison()) if _ison is not None else None
+        out["arrive_restored_on_a_wheel_without_the_line"] = int(
+            getattr(graph, "__dict__", {}).get("_arrival_line_dropped_at_restore", 0))
         mon = getattr(graph, "__dict__", {}).get("_surfacing_cause")
         out["present_cause"] = mon if isinstance(mon, int) else None
     except Exception as exc:  # noqa: BLE001 -- a status read must not break the host; said in the answer itself
@@ -5867,9 +5885,12 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
 # lives in the synapse store (it holds only the order); this is its one caller.
 _CC_ARRIVE_KEYS = ("arrivals_handed_over", "pieces_handed_over", "items_handed_over", "pieces_released",
                    "items_landed", "items_whose_node_was_gone", "steps_held_by_a_declined_step",
-                   "arrivals_refused_by_the_store", "steps_with_two_causes_released", "steps_held_asleep",
+                   "arrivals_refused_no_cause_mark", "steps_with_two_causes_released", "steps_held_asleep",
                    "arrivals_handed_over_while_pieces_waited", "pieces_waiting_at_those_moments",
-                   "longest_line_in_pieces", "steps_held_mark_absent_or_busy", "pieces_saved", "pieces_restored")
+                   "longest_line_in_pieces", "steps_held_no_cause_mark", "pieces_in_the_last_save", "pieces_restored",
+                   "arrivals_refused_mark_busy", "arrivals_refused_line_not_in_force", "steps_held_line_not_in_force",
+                   "steps_held_mark_busy", "steps_held_cause_ledger_off", "items_refused_no_usable_current",
+                   "holds_let_go_never_taken", "arrivals_given_a_fresh_cause_after_a_restore")
 _CC_ARRIVE_COUNTS = {"asked_while_off": 0, "asked_while_refused": 0, "failed": 0, "pieces_empty_left_out": 0,
                      "items_without_current_left_out": 0, "hold_failed": 0}
 _CC_ARRIVE_WARNED = [None, False]
@@ -5894,7 +5915,7 @@ def _cc_arrive_sync(graph, mark) -> bool:
             store = getattr(graph, "synapses", None)
             if on == -1:
                 why = "the value %r is not 0 or 1" % (_ap["raw"],)
-            elif not hasattr(store, "arrive_hand"):
+            elif not (hasattr(store, "arrive_hand") and hasattr(store, "arrive_set_on")):
                 why = "the synapse store has no arrival line (an older ng_tract, or not the native store)"
             elif not (isinstance(cfg, dict) and cfg.get("native_propagation_enabled")
                       and getattr(graph, "_native_nodes", False)):
@@ -5904,6 +5925,11 @@ def _cc_arrive_sync(graph, mark) -> bool:
             elif not hasattr(mark, "door_stats"):
                 why = "the installed ng_tract's mark does not carry the door"
         ok = on == 1 and why is None
+        # [review 3] the store is told: off or refused, it takes nothing and releases nothing (waiting pieces stay,
+        # counted each step, until it is in force again)
+        _set = getattr(getattr(graph, "synapses", None), "arrive_set_on", None)
+        if _set is not None:
+            _set(bool(ok))
         graph.__dict__["_cc_arrive_state"] = {"asked": on, "refused": why, "in_force": ok}
         if why is not None and _CC_ARRIVE_WARNED[0] != why:
             _CC_ARRIVE_WARNED[0] = why
@@ -5913,9 +5939,26 @@ def _cc_arrive_sync(graph, mark) -> bool:
         try:
             graph.__dict__["_cc_arrive_state"] = {"asked": None, "refused": "could not be set: %s" % type(exc).__name__,
                                                   "in_force": False}
+            getattr(graph.synapses, "arrive_set_on")(False)
         except Exception:  # noqa: BLE001
             pass
         return False
+
+
+def _cc_tally_seed_sync(graph) -> None:
+    """[2026-12-25] The pending-pair count draws the order of a cell's places among partners of ONE step (ng-tract-rs
+    CofireTally). Its draws are its own stream, derived once per graph from the mind's own seed (config spont_seed)
+    and moving no other generator. Never raises; a store without it is left alone."""
+    try:
+        if graph.__dict__.get("_cc_tally_seed_done") is getattr(graph, "synapses", None):
+            return
+        fn = getattr(graph.synapses, "cofire_tally_draw_seed", None)
+        if fn is not None:
+            seed = int((getattr(graph, "config", None) or {}).get("spont_seed", 0) or 0)
+            fn(((seed + 1) * 0x9E3779B97F4A7C15 + 0x5EED) & 0xFFFFFFFFFFFFFFFF)
+        graph.__dict__["_cc_tally_seed_done"] = graph.synapses
+    except Exception as exc:  # noqa: BLE001
+        logger.error("_cc_tally_seed_sync failed (%r): the count's draws keep their default seed", exc)
 
 
 def cc_arrive(graph, pieces, source=None, door=None, hand=None) -> int:
@@ -5942,7 +5985,7 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None) -> int:
                 kept = []
                 for it in piece:
                     nid, cur = it[0], float(it[1])
-                    if nid and cur > 0.0:
+                    if nid and cur > 0.0 and cur != float("inf"):      # [review 7] NaN fails the comparison
                         kept.append((str(nid), cur))
                     else:
                         _CC_ARRIVE_COUNTS["items_without_current_left_out"] += 1
@@ -5971,8 +6014,9 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None) -> int:
 
 def cc_arrive_hold(graph, on):
     """[2026-12-25] Hold the arrival line (the mind is asleep: ordinary pieces wait and are released on waking, in
-    their order) or let it run. Returns what the hold was before (None = this store has no line, or the call
-    failed, counted). A caller that holds puts back what it found, in a `finally`."""
+    their order). The hold is a DEPTH: True takes one hold, False lets one go, and the line runs when none is held
+    (two sleepers do not release each other). Returns whether the line was held before the call (None = this store
+    has no line, or the call failed, counted). A caller that takes a hold lets its own go, in a `finally`."""
     try:
         store = getattr(graph, "synapses", None)
         if not hasattr(store, "arrive_hold"):
@@ -6480,7 +6524,7 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
         return res
     t0 = time.monotonic()
     # [2026-12-25] the replay steps the mind itself: ordinary pieces on the arrival line wait through it and are
-    # released on waking, in their order (the hold is put back as it was found, in the finally below)
+    # released on waking, in their order (its own hold is let go in the finally below)
     _held_before = cc_arrive_hold(graph, True)
     try:
         if cc_cause_mark(graph) is None:
@@ -6575,7 +6619,7 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
     finally:
         graph.__dict__.pop("_cc_replay_floor", None)
         if _held_before is not None:
-            cc_arrive_hold(graph, _held_before)
+            cc_arrive_hold(graph, False)       # [review 4] its own hold, whatever others hold
         res["seconds"] = round(time.monotonic() - t0, 2)
     return res
 

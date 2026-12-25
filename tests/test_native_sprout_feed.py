@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-25 04:27] DudeMan CC -- the wrapper is given the candidates' steps, as the engine's caller gives them: the
+#   native count draws a cell's places among partners of one step, and both feeds state the steps (arrival design s13).
 # [2026-11-21] DudeMan CC (Claude Fable 5.2, laptop) -- _sprout_from_tally with the candidates kept in Rust
 #   (config native_sprout_feed_enabled; PredictionBook.sprout_tally_feed; SQ10).
 # What: (1) on one graph at one moment, the crossings the Python wrapper gets by passing ids out and back, and the
@@ -78,7 +80,7 @@ def test_one_call_gives_the_wrappers_crossings_in_order(seed):
     recent = [tuple(x) for x in a._pb.spikes_recent_within(a.timestep, window, list(set(fired)))]
     assert recent
     recent.sort(key=lambda x: x[0])
-    py = a._sprout_tally_feed(list(fired), [n for _, n in recent], prm)
+    py = a._sprout_tally_feed(list(fired), [n for _, n in recent], prm, steps=[d for d, _ in recent])
     rs = b._pb.sprout_tally_feed(b.synapses, list(fired), b.timestep, window, prm["k"], prm["theta"], prm["lam"],
                                  prm["floor"], prm["gap"])
     assert [tuple(x) for x in rs] == py
@@ -133,7 +135,7 @@ def test_duplicates_and_ids_that_are_not_nodes_match_the_wrapper(seed):
     recent = [tuple(x) for x in a._pb.spikes_recent_within(a.timestep, window, list(set(fired)))]
     recent.sort(key=lambda x: x[0])
     assert len({dt for dt, _ in recent}) < len(recent)        # ties in dt: the stable order is exercised
-    py = a._sprout_tally_feed(list(fired), [n for _, n in recent], prm)
+    py = a._sprout_tally_feed(list(fired), [n for _, n in recent], prm, steps=[d for d, _ in recent])
     rs = b._pb.sprout_tally_feed(b.synapses, list(fired), b.timestep, window, prm["k"], prm["theta"], prm["lam"],
                                  prm["floor"], prm["gap"])
     assert [tuple(x) for x in rs] == py

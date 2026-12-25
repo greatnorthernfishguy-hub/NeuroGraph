@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-25 04:27] DudeMan CC -- the status dict gains the four counts of the places among partners of one step.
 # [2026-12-23 23:40] DudeMan CC (Claude Fable 5.2, laptop; SQ11; Josh 2026-12-23 "Yes, build section 3.2") -- CREATE
 # What: the tie at first contact as behaviour, on real native stores and the normal step: after ONE experience
 #   (A, then B two steps later, one cause) A alone lifts the whole B population far above its uncued level; B alone
@@ -145,7 +146,10 @@ def test_a_first_meeting_link_is_born_with_its_own_note():
         assert m.get("creation_mode") == "first_contact" and m.get("provisional") is True
         assert abs(m.get("born_weight") - syn.weight) < 1e-9
     assert g.first_contact_status() == {"placed": 25, "provisional_links": 25, "provisional_with_place": 25,
-                                        "promoted_at_bar": 0, "provisional_unreadable": 0}
+                                        "promoted_at_bar": 0, "provisional_unreadable": 0,
+                                        # [2026-12-25] the count's places among partners of one step
+                                        "same_step_places_ran_out": 0, "same_step_partners_not_reached": 0,
+                                        "feeds_without_steps": 0, "same_step_draws": 0}
 
 
 def test_a_link_another_hand_removed_is_simply_made_at_the_bar_like_any_pair():      # review 1, finding 1
