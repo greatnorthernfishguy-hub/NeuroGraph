@@ -177,6 +177,7 @@ def test_the_observer_is_told_the_rise_that_happened_and_the_cells_presented_wit
     assert got == [(["a", "part"], [0.4, 0.25], ["top", "rest"])]      # asked 0.5 of each; "part" could take 0.25
     assert nodes["top"].voltage == 2.0 and nodes["part"].voltage == 2.0 and nodes["rest"].voltage == 0.0
     assert (p._cause_seed_presented, p._cause_seed_marked, getattr(p, "_cause_seed_presented_untold", 0)) == (2, 2, 0)
+    assert (p._presented_at_ceiling, p._presented_resting) == (1, 1)                 # [law check 13] the reasons apart
     # only cells with no rise: the observer is still told (the arrival is true), with nothing given
     got.clear()
     StreamParser._nudge_nodes(p, [("top", 1.0), ("rest", 0.9)])

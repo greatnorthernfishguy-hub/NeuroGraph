@@ -3,6 +3,8 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 06:25] DudeMan CC -- law check 13: the wheel is asked whether its seed takes presented cells by the read that came
+#   with it (presented_stats), as every other capability is asked; not by the native function's text signature.
 # [2026-12-25 06:09] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- law review 11 condition 6: the seed's three duties are separate.
 #   cc_cause_seed(.., presented=): cells presented whose charge did not move are named in the stimulation event and
 #   neither marked nor entered in the regulator's ledger; the graph's observer passes them on; counts
@@ -5603,16 +5605,10 @@ def _cc_ring_watch(mark) -> None:
 
 
 def _cc_seed_takes_presented(mark) -> bool:
-    """Does this wheel's seed take the cells presented with their charge unmoved (law review 11 condition 6)? Read
-    once per mark type from the native function's own signature."""
-    t = type(mark)
-    got = _CC_SEED_TAKES.get(t)
-    if got is None:
-        got = _CC_SEED_TAKES[t] = "presented" in (getattr(getattr(t, "seed", None), "__text_signature__", "") or "")
-    return got
-
-
-_CC_SEED_TAKES = {}
+    """Does this wheel's seed take the cells presented with their charge unmoved (law review 11 condition 6)? Asked
+    as every other capability of a wheel is asked here, by the read that came with it (presented_stats; law check 13:
+    a function's text signature is a by-product of the binding, not a promise)."""
+    return hasattr(mark, "presented_stats")
 
 
 def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None, presented=None) -> int:
