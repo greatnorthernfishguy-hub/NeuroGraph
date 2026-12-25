@@ -193,3 +193,34 @@ def test_an_observer_that_takes_no_presented_list_is_told_of_the_changed_cells_o
     assert got == [(["a"], [0.4])] and p._cause_seed_presented_untold == 1
     StreamParser._nudge_nodes(p, [("top", 1.0)])                          # nothing changed: this observer is not called
     assert len(got) == 1 and p._cause_seed_presented_untold == 2
+
+
+# ---- [2026-12-25 07:44] door set, fifth outside review findings 10 and 11 ----
+def test_an_observer_with_a_positional_only_presented_is_called_in_the_form_it_takes():
+    """Finding 10: it was called by keyword, raised, and the charged cell lost its mark with only a failure counted."""
+    got = []
+
+    def observer(ids, currents=None, presented=None, /):
+        got.append((list(ids), list(currents), presented))
+        return len(ids)
+    nodes = {"a": _N(), "top": _N()}
+    nodes["top"].voltage = 2.0
+    p, g = _parser(nodes, observer)
+    StreamParser._nudge_nodes(p, [("a", 0.8), ("top", 1.0)])
+    assert got == [(["a"], [0.4], ["top"])]
+    assert (getattr(p, "_cause_seed_failed", 0), p._cause_seed_marked, p._cause_seed_presented) == (0, 1, 1)
+
+
+def test_a_cell_named_twice_in_one_batch_is_classed_once():
+    """Finding 11: charged at its first presentation and stopped at the ceiling at its second, it reached the observer
+    as charged AND as presented with no change."""
+    got = []
+    nodes = {"a": _N(), "top": _N()}
+    nodes["a"].voltage, nodes["top"].voltage = 1.75, 2.0
+    p, g = _parser(nodes, lambda ids, currents=None, presented=None: got.append((list(ids), list(currents), presented)) or len(ids))
+    StreamParser._nudge_nodes(p, [("a", 1.0), ("top", 1.0), ("a", 1.0), ("top", 1.0)])
+    assert got == [(["a"], [0.25], ["top"])]
+    got.clear()
+    nodes["a"].voltage = 0.0
+    StreamParser._nudge_nodes(p, [("a", 0.8), ("a", 0.8)])            # charged twice: one cell, the changes added up
+    assert got == [(["a"], [0.8], None)]

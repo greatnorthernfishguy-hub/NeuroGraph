@@ -3,6 +3,15 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 07:44] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- door set, FIFTH outside review findings 8 and 9; form B's status
+#   What: cc_act_said picks the mark UNDER the step lock (it picked it before the wait, so a mark replaced meanwhile took
+#     the event and was gone); an act the mark's ring did not keep (said for a step beyond what it holds) is counted
+#     act_said_not_held_too_old and is no longer called recorded; cc_act_moment answers (None, None) when the step and
+#     the present cause never stood still together (it gave the last pair); cc_cause_mark counts the events a mark held
+#     when it is replaced or taken out (they were lost unsaid); the cause status carries the mark's link_stats
+#     (cause_links_*: what landed with a cause, late readings, caused currents dropped undelivered).
+#   Why: "the engine can say recorded with no event in the active ring" (three ways). Josh P370: no silent loss.
+#   How: the wheel is asked by attribute (EvokedMark.act_says_kept, link_stats). No learning path reads any of it.
 # [2026-12-25 06:25] DudeMan CC -- law check 13: the wheel is asked whether its seed takes presented cells by the read that came
 #   with it (presented_stats), as every other capability is asked; not by the native function's text signature.
 # [2026-12-25 06:09] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- law review 11 condition 6: the seed's three duties are separate.
@@ -5336,6 +5345,27 @@ def _cc_lived_time_sync(graph, cause_on: bool) -> bool:
         return False
 
 
+def _cc_ring_note_replaced(graph, old) -> None:
+    """[2026-12-25, fifth outside review 8] The graph's mark is about to be replaced or taken out (its settings or
+    its stores changed): the stimulation events and acts it still holds go with it. Counted on the GRAPH (the mark's
+    own ring_emptied count goes with the mark too): [stimulation events, acts, times]. Never raises."""
+    try:
+        if old is None:
+            return
+        ds, as_ = getattr(old, "door_stats", None), getattr(old, "act_stats", None)
+        ev = int(ds()[2]) if ds is not None else 0
+        ac = int(as_()[3]) if as_ is not None else 0
+        if ev or ac:
+            c = graph.__dict__.setdefault("_cc_ring_replaced", [0, 0, 0])
+            c[0] += ev
+            c[1] += ac
+            c[2] += 1
+            logger.warning("The cause mark was replaced while it held %d stimulation events and %d acts: that record "
+                           "is gone (a setting or a store changed under it). Times so far: %d", ev, ac, c[2])
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def cc_cause_mark(graph, params=None):
     """The cause mark in force for this graph, or None (off, or the store cannot use one). Idempotent: the store is
     called only when the setting or the store itself changed. Also installs or removes the graph's seed hook
@@ -5371,6 +5401,7 @@ def cc_cause_mark(graph, params=None):
         _cc_growth_sync(graph, mark)                   # [2026-12-07]
         return mark
     mark = None
+    _cc_ring_note_replaced(graph, st[1] if st is not None else None)   # [2026-12-25] what the outgoing mark still held
     if p["on"]:
         if fn is None or lfn is None:
             if not _CC_CAUSE_WARNED[0]:
@@ -5553,6 +5584,19 @@ def cc_cause_stats(graph) -> dict:
         if _re is not None:
             (out["door_events_lost_when_the_marks_were_let_go"], out["act_events_lost_when_the_marks_were_let_go"],
              out["times_the_marks_were_let_go_with_events_held"]) = (int(_x) for _x in _re())
+        # [2026-12-25, fifth outside review 8] and what a mark held when it was itself replaced or taken out (kept on
+        # the graph: the mark's own count went with it)
+        _rr = graph.__dict__.get("_cc_ring_replaced")
+        if _rr:
+            (out["door_events_lost_when_the_mark_was_replaced"], out["act_events_lost_when_the_mark_was_replaced"],
+             out["times_the_mark_was_replaced_with_events_held"]) = (int(_x) for _x in _rr)
+        # [2026-12-25 form B, law check 14] the cause travels with the spike: what the store delivered to the mark.
+        # The last three should stay 0 on a mind whose every step is sent and delivered natively.
+        _ls = getattr(_mk, "link_stats", None)
+        out["cause_travels_with_the_spike"] = _ls is not None if _mk is not None else False
+        if _ls is not None:
+            (out["cause_links_landed"], out["cause_links_held"], out["cause_readings_over_several_steps"],
+             out["cause_steps_read_late"], out["cause_currents_dropped_undelivered"]) = (int(_x) for _x in _ls())
         for _k, _v in _CC_DOOR_COUNTS.items():
             out["door_" + _k] = int(_v)
         # [19:08, review finding 2] the Tonic's drives pass the seed (and so reach the record) only as real steps
@@ -5876,7 +5920,8 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None, 
 # mind made" section 12; 3.1 item 6). What became of each saying, counted: recorded as an event / composed and not
 # written back to the harness (a count only, law review 4) / no mark installed / this wheel has no act record / the step
 # lock was busy / the call failed / nothing was put out.
-_CC_ACT_SLOTS = ("recorded", "recorded_not_written_back", "composed_not_written_back", "mark_off", "no_function", "lock_busy", "failed", "empty")
+_CC_ACT_SLOTS = ("recorded", "recorded_not_written_back", "composed_not_written_back", "mark_off", "no_function", "lock_busy", "failed", "empty",
+                 "not_held_too_old")    # [2026-12-25] said for a step the mark's record no longer keeps: no event
 _CC_ACTS = {k: 0 for k in _CC_ACT_SLOTS}
 _CC_ACT_MOMENT_MOVING = [0]     # cc_act_moment reads that never found the step and the present cause standing still
 _CC_ACT_NO_CUE = [0]    # acts recorded with no cue stated (law review 4: counted; should stay 0 on a running mind)
@@ -5890,8 +5935,9 @@ def cc_act_moment(graph):
     little later (it waits for the step lock), so the event says when the act happened and what was present THEN.
     Plain reads, no lock. Never raises: (None, None) = not readable, and cc_act_said then reads both itself.
     [22:20, third outside review 2] The two are read until two reads in a row agree, so the pair is one that stood
-    together at some instant; a mind that moved through four tries is counted (act_moment_read_while_moving) and
-    the last pair is given."""
+    together at some instant; a mind that moved through four tries is counted (act_moment_read_while_moving).
+    [2026-12-25, fifth outside review 9] Such a moment is NOT readable: (None, None), where the last pair was given
+    as if it had stood together."""
     try:
         d = graph.__dict__
         for _ in range(4):
@@ -5901,6 +5947,7 @@ def cc_act_moment(graph):
                 break
         else:
             _CC_ACT_MOMENT_MOVING[0] += 1
+            return None, None
         return s, (int(p) if isinstance(p, int) else None)
     except Exception:  # noqa: BLE001
         return None, None
@@ -5927,33 +5974,54 @@ def cc_act_said(graph, node_ids, cue_cause=None, written_back=False, lock_wait_s
     slot, k = "failed", 0
     try:
         ids = [i for i in (node_ids or ()) if i]
-        st = graph.__dict__.get("_cc_cause_state")      # the kept mark; cc_cause_mark is never called from a read path
-        mark = st[1] if isinstance(st, (tuple, list)) and len(st) > 1 else None
-        fn = getattr(mark, "act", None)
+
+        def _kept_mark():
+            st = graph.__dict__.get("_cc_cause_state")  # the kept mark; cc_cause_mark is never called from a read path
+            return st[1] if isinstance(st, (tuple, list)) and len(st) > 1 else None
+
+        def _no_event(mark):
+            """Why this mark takes no event of this act (a slot), or None: it takes it."""
+            if mark is None:
+                return "mark_off" if written_back else "composed_not_written_back"     # no record at all: a count
+            if getattr(mark, "act", None) is None:
+                return "no_function" if written_back else "composed_not_written_back"
+            if not written_back and getattr(mark, "act_kinds", None) is None:
+                return "composed_not_written_back"  # this wheel's record keeps written-back acts only: counted, no event
+            return None
+
         if not ids:
             slot = "empty"
-        elif mark is None:
-            slot = "mark_off" if written_back else "composed_not_written_back"     # no record at all: a count, as before
-        elif fn is None:
-            slot = "no_function" if written_back else "composed_not_written_back"
-        elif not written_back and getattr(mark, "act_kinds", None) is None:
-            slot = "composed_not_written_back"      # this wheel's record keeps written-back acts only: counted, no event
         else:
+            slot = _no_event(_kept_mark())
+        if ids and slot is None:
+            slot = "failed"
             lock = getattr(graph, "_step_lock", None)
             if lock is not None and not (lock.acquire() if lock_wait_s is None else lock.acquire(timeout=float(lock_wait_s))):
                 slot = "lock_busy"
             else:
                 try:
-                    present = (graph.__dict__.get("_surfacing_cause") if present_cause is _CC_ACT_AS_NOW
-                               else present_cause)
-                    _kind = (bool(written_back),) if getattr(mark, "act_kinds", None) is not None else ()
-                    k, _unknown = fn(graph.nodes, ids, int(graph.timestep) if at_step is None else int(at_step),
-                                     int(cue_cause) if cue_cause is not None else None,
-                                     int(present) if isinstance(present, int) else None, *_kind)
-                    k, slot = int(k), ("recorded" if written_back else "recorded_not_written_back")
-                    _cc_ring_watch(mark)
-                    if cue_cause is None:
-                        _CC_ACT_NO_CUE[0] += 1
+                    # [2026-12-25, fifth outside review 8] the mark in force NOW, under the lock: the one read before
+                    # the wait may have been replaced meanwhile, and an event given to it went with it
+                    mark = _kept_mark()
+                    _why = _no_event(mark)
+                    if _why is not None:
+                        slot = _why
+                    else:
+                        present = (graph.__dict__.get("_surfacing_cause") if present_cause is _CC_ACT_AS_NOW
+                                   else present_cause)
+                        _kind = (bool(written_back),) if getattr(mark, "act_kinds", None) is not None else ()
+                        _res = mark.act(graph.nodes, ids, int(graph.timestep) if at_step is None else int(at_step),
+                                        int(cue_cause) if cue_cause is not None else None,
+                                        int(present) if isinstance(present, int) else None, *_kind)
+                        # the wheel is asked by attribute whether its answer says the event is HELD (third value)
+                        _held = bool(_res[2]) if getattr(mark, "act_says_kept", False) else True
+                        if _held:
+                            k, slot = int(_res[0]), ("recorded" if written_back else "recorded_not_written_back")
+                            if cue_cause is None:
+                                _CC_ACT_NO_CUE[0] += 1
+                        else:
+                            k, slot = 0, "not_held_too_old"     # the ring counted it as aged out: there is no event
+                        _cc_ring_watch(mark)
                 finally:
                     if lock is not None:
                         lock.release()
@@ -5964,10 +6032,11 @@ def cc_act_said(graph, node_ids, cue_cause=None, written_back=False, lock_wait_s
         _CC_ACT_WHY[0] = repr(exc)      # [law review 5] the warning below says what failed
     with _CC_COUNT_LOCK:
         _n = _CC_ACTS[slot] = _CC_ACTS[slot] + 1
-    if slot in ("mark_off", "no_function", "lock_busy", "failed") and (_n == 1 or _n % 100 == 0):
+    if slot in ("mark_off", "no_function", "lock_busy", "failed", "not_held_too_old") and (_n == 1 or _n % 100 == 0):
         logger.warning("An act of the mind (a context written back to the harness) was NOT recorded (%s). %d such so far.",
                        {"mark_off": "no cause mark is installed", "no_function": "this ng_tract wheel has no act record",
                         "lock_busy": "the step lock was busy",
+                        "not_held_too_old": "it was said for a step the mark's record no longer keeps",
                         "failed": "the call failed: " + _CC_ACT_WHY[0]}[slot], _n)
     if outcome is not None:
         outcome.append(slot)

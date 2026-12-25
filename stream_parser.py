@@ -20,6 +20,12 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-25 07:44] DudeMan CC (Claude Fable 5.2, laptop; SQ11; door set, fifth outside review findings 10 and 11)
+#   What: _nudge_nodes classes each cell once per batch (charged, or presented and unmoved; never both), and hands the
+#     observer the presented cells in the form its signature takes (keyword, or third positional).
+#   Why: a positional-only `presented` got a keyword call: the observer raised and the CHARGED cells lost their mark,
+#     counted only as an observer failure. A repeated id reached the observer in both lists.
+#   How: the signature's parameter kind decides the call; the lists are folded by id before the observer is told.
 # [2026-12-24 13:39] DudeMan CC (Claude Fable 5.2, laptop; SQ11; design 2026-12-24 "what arrived, and what the mind made" 3.1) -- the door
 # What: while the cause observer is told of a nudge, "_evoked_door" = "edge" and "_evoked_hand" are on the graph
 #       beside the piece's source, and put back after. The hand is the kind of piece: fed text = "nudge" (first
@@ -530,17 +536,35 @@ class StreamParser:
                 else:
                     _unmoved.append(node_id)
                     self._presented_at_ceiling = getattr(self, "_presented_at_ceiling", 0) + 1
+        # [2026-12-25 07:44, fifth outside review 11] each cell is classed ONCE for the batch: a cell given charge at
+        # any of its presentations is a charged cell (its changes added up), and only a cell whose charge never
+        # moved is "presented, unmoved". A repeated id reached the observer in both lists.
+        if len(similar_nodes) > 1:
+            _sum: Dict[str, float] = {}
+            for _i, _c in _nudged:
+                _sum[_i] = _sum.get(_i, 0.0) + _c
+            _nudged = list(_sum.items())
+            _unmoved = [_i for _i in dict.fromkeys(_unmoved) if _i not in _sum]
         # [2026-12-06] the optional observer the host may install on the graph ("_evoked_seed", the one the Tonic's
         # drive already calls): told which nodes were nudged and by how much, so a nudge counts as a cause.
         _seed = (self._graph.__dict__.get("_evoked_seed")
                  if (_nudged or _unmoved) and hasattr(self._graph, "__dict__") else None)
         # [2026-12-25 06:09] cells presented whose charge did not rise go to an observer that takes them by name
         # (`presented`); an observer that does not is told of the changed cells only, and the rest are counted
+        # [2026-12-25 07:44, fifth outside review 10] and HOW it takes them: by keyword, or as its third positional
+        # argument (an observer with a positional-only `presented` was called by keyword, raised, and its charged
+        # cells were then not marked either)
         _takes = False
+        _by_position = False
         if _seed is not None and _unmoved:
             try:
                 import inspect
-                _takes = "presented" in inspect.signature(_seed).parameters
+                _ps = list(inspect.signature(_seed).parameters.values())
+                _pp = next((_x for _x in _ps if _x.name == "presented"), None)
+                if _pp is not None and _pp.kind in (_pp.KEYWORD_ONLY, _pp.POSITIONAL_OR_KEYWORD):
+                    _takes = True
+                elif _pp is not None and _pp.kind == _pp.POSITIONAL_ONLY and _ps.index(_pp) == 2:
+                    _takes = _by_position = True
             except (TypeError, ValueError):
                 _takes = False
             if not _takes:
@@ -562,7 +586,10 @@ class StreamParser:
             _hadh, _prevh = "_evoked_hand" in _gd, _gd.get("_evoked_hand")
             _gd["_evoked_door"], _gd["_evoked_hand"] = "edge", getattr(self, "_cur_hand", None)
             try:
-                if _takes:
+                if _by_position:
+                    _marked = _seed([i for i, _ in _nudged], [c for _, c in _nudged], list(_unmoved))
+                    self._cause_seed_presented = getattr(self, "_cause_seed_presented", 0) + len(_unmoved)
+                elif _takes:
                     _marked = _seed([i for i, _ in _nudged], [c for _, c in _nudged], presented=list(_unmoved))
                     self._cause_seed_presented = getattr(self, "_cause_seed_presented", 0) + len(_unmoved)
                 else:
