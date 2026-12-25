@@ -1411,3 +1411,23 @@ def test_on_the_real_wheel_an_act_said_late_is_kept_at_the_step_it_happened_and_
     assert m.act(g.nodes, ["t1"], step, 4, None) == (1, 0)                     # old news said now
     assert m.acts(g.nodes, ["t1"], step) == [[]]                               # is not kept, and brings nothing back
     assert m.act_stats()[3] == 1 and m.act_stats()[4] == aged + held + 1
+
+
+def test_a_full_event_ring_is_said_in_the_log_not_only_in_a_status(door_mark, monkeypatch, caplog):
+    """[2026-12-24 20:12, law review 6] the first event a full ring lets go, and each further hundred, is a WARNING."""
+    import logging
+    g, m = door_mark
+    monkeypatch.setattr(org, "_CC_RING_FULL_SEEN", [0])
+    dropped = {"n": 0}
+    monkeypatch.setattr(m, "ring_stats", lambda: (0, dropped["n"], 0, 65536), raising=False)
+    with caplog.at_level(logging.WARNING):
+        org.cc_cause_seed(g, ["a"], door="edge", hand="nudge")
+        assert "event record is FULL" not in caplog.text            # nothing let go: nothing said
+        dropped["n"] = 1
+        org.cc_cause_seed(g, ["a"], door="edge", hand="nudge")
+        dropped["n"] = 50
+        org.cc_cause_seed(g, ["a"], door="edge", hand="nudge")
+        assert caplog.text.count("event record is FULL") == 1
+        dropped["n"] = 130
+        org.cc_act_said(g, ["a"], returned=True)
+        assert caplog.text.count("event record is FULL") == 2

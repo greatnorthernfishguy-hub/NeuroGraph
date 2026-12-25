@@ -5525,6 +5525,28 @@ _CC_DOOR_COUNTS = {"unknown_door_name": 0, "unknown_hand_name": 0, "wheel_withou
 _CC_DOOR_WARNED = [False, False, False, False]
 
 
+_CC_RING_FULL_SEEN = [0]    # events a full ring had let go, as last seen (for the warning below)
+
+
+def _cc_ring_watch(mark) -> None:
+    """[2026-12-24 20:12, law review 6] Say it when one of the mark's event rings is full and lets events go: the
+    step stood still while events kept coming (a LAW 8 symptom), and it must not sit unread in a status. A WARNING
+    the first time and each further hundred events. One small native read after a seed or an act. Never raises."""
+    try:
+        rs = getattr(mark, "ring_stats", None)
+        if rs is None:
+            return
+        _sm, da, dc, cap = rs()
+        n = int(da) + int(dc)
+        if n > _CC_RING_FULL_SEEN[0] and (_CC_RING_FULL_SEEN[0] == 0 or n // 100 > _CC_RING_FULL_SEEN[0] // 100):
+            logger.warning("The cause mark's event record is FULL (%d events a ring holds) and has let %d go "
+                           "(%d stimulations, %d acts): the mind's step is standing still while events keep "
+                           "coming.", int(cap), n, int(da), int(dc))
+        _CC_RING_FULL_SEEN[0] = max(_CC_RING_FULL_SEEN[0], n)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) -> int:
     """The mind stimulates these nodes on purpose at this step: mark them as a cause and note the stimulation in the
     regulator's ledger. `currents` (one per id) = what each is about to be given; an id with a current of 0 or less
@@ -5578,6 +5600,7 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
         if hasattr(mark, "door_stats"):
             k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
                               _cc_source_id(key) if key is not None else None, dn, hn))
+            _cc_ring_watch(mark)
         else:
             # a wheel from before 12-24: the mark is laid as before and no door is recorded anywhere (said, counted)
             _CC_DOOR_COUNTS["wheel_without_doors"] += 1
@@ -5666,6 +5689,7 @@ def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=Non
                                      int(cue_cause) if cue_cause is not None else None,
                                      int(present) if isinstance(present, int) else None)
                     k, slot = int(k), "recorded"
+                    _cc_ring_watch(mark)
                     if cue_cause is None:
                         _CC_ACT_NO_CUE[0] += 1
                 finally:
