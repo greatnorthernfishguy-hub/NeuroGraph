@@ -3,6 +3,10 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 02:58] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a 24th count of the expectation rule
+# What: expect_occasions_opened_for_a_group_with_no_target (the store's expect_n[23]) in the cause status.
+# Why:  the diagnostic copy run EXPA_1225 moved no weight and nothing said whether a fired group had a target.
+# How:  one more name in _CC_EXPECT_KEYS, in the store's order.
 # [2026-12-25 02:04] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the expectation rule after its outside code review (REJECT, eight)
 # What: a value that is not 0, 1 or 2 is refused (3 was read as 2); refused on a graph that does not run the native
 #       hyperedge passes; the status gives THIS graph's asked / refused and reads the store for what is in force (a
@@ -5184,7 +5188,9 @@ _CC_EXPECT_KEYS = ("fired_from_the_edge", "fired_from_the_thread", "fired_relive
                    "occasions_settled_late_held_by_echoes", "steps_occasions_were_held_past_their_window",
                    "occasions_opened_long_after_the_cause_last_arrived",
                    # [2026-12-25 02:04 the outside code review]
-                   "occasions_dropped_unread_or_group_replaced")
+                   "occasions_dropped_unread_or_group_replaced",
+                   # [2026-12-25 02:58 after EXPA_1225] an occasion opened for a group that has no target
+                   "occasions_opened_for_a_group_with_no_target")
 
 
 _CC_BONUS_BAD = [None]   # [2026-12-19] the last bad CC_NG_TONIC_HE_BONUS value said aloud (once per value)

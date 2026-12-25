@@ -18,6 +18,8 @@
 #       confirm it; what a deposit alone raised or continued is counted apart.
 # [2026-12-25 02:04] DudeMan CC -- the outside code review: a value of 3 is refused; each graph reports its own state;
 #       a confirmation at the ceiling is counted as a confirmation (three counts renamed).
+# [2026-12-25 02:58] DudeMan CC -- after the diagnostic copy run EXPA_1225: an occasion opened for a group with no target
+#       is counted (the run moved no weight and nothing said whether its four groups had a target).
 # -------------------
 import pytest
 
@@ -27,7 +29,7 @@ from neuro_foundation import Graph
 D, P, WIN = 0.02, 0.05, 5           # WIN: he_output_learning_window, the engine's default
 
 
-def _mind(monkeypatch, mode, groups="1"):
+def _mind(monkeypatch, mode, groups="1", targets=("tgt",)):
     import ng_tract
     if not hasattr(ng_tract.EvokedMark, "through_groups"):
         pytest.skip("ng_tract without through_groups")
@@ -47,7 +49,7 @@ def _mind(monkeypatch, mode, groups="1"):
     g.create_node(node_id="anchor")                 # never fires: it only keeps the unlinked cells from being collected
     for nid in ("m1", "m2", "tgt", "other"):
         g.create_synapse("anchor", nid, weight=0.05, delay=1)
-    he = g.create_hyperedge({"m1", "m2"}, output_targets=["tgt"], hyperedge_id="h0")
+    he = g.create_hyperedge({"m1", "m2"}, output_targets=list(targets), hyperedge_id="h0")
     he.activation_count = 100
     if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()
             and hasattr(g.hyperedges, "set_cause_mark")):
@@ -538,3 +540,15 @@ def test_a_group_made_again_under_its_id_inherits_no_open_occasion(monkeypatch):
     assert _w(g) == 1.0                                            # (before the repair: the new group's target lowered)
     st = _st(g)
     assert st["targets_lowered_by_an_observed_absence"] == 0 and st["occasions_dropped_unread_or_group_replaced"] == 1
+
+
+def test_an_occasion_opened_for_a_group_with_no_target_is_counted(monkeypatch):
+    g = _mind(monkeypatch, 1)
+    _occasion(g, "turn-a", then=[("other", "turn-a")])
+    assert _st(g)["occasions_opened_for_a_group_with_no_target"] == 0      # this group has one
+    g2 = _mind(monkeypatch, 1, targets=())
+    _occasion(g2, "turn-b", then=[("other", "turn-b")])
+    _occasion(g2, "turn-c")
+    st = _st(g2)
+    assert st["fired_from_the_edge"] == 2 and st["occasions_opened_for_a_group_with_no_target"] == 2
+    assert st["targets_lowered_by_an_observed_absence"] == 0 and st["targets_confirmed_by_an_arrival"] == 0
