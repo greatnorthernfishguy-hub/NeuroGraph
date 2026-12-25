@@ -3,6 +3,23 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 06:25] DudeMan CC -- law check 13: the wheel is asked whether its seed takes presented cells by the read that came
+#   with it (presented_stats), as every other capability is asked; not by the native function's text signature.
+# [2026-12-25 06:09] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- law review 11 condition 6: the seed's three duties are separate.
+#   cc_cause_seed(.., presented=): cells presented whose charge did not move are named in the stimulation event and
+#   neither marked nor entered in the regulator's ledger; the graph's observer passes them on; counts
+#   door_cells_presented_charge_unmoved, door_seeds_that_gave_no_charge_and_were_presented, door_presented_not_recorded_this_wheel.
+# [2026-12-25 06:05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- law review 11 condition 5: the cause status says what each record
+#   lost when every mark was let go with events held (door_events_lost_when_the_marks_were_let_go, act_events_lost_...,
+#   times_the_marks_were_let_go_with_events_held), from the mark's ring_emptied(); absent on a wheel without the read.
+# [2026-12-25 05:48] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the door set after its fourth outside review (law review 11)
+# What: cc_act_said's `returned` is `written_back` (the host wrote it; the hook may not have read it), slots and
+#       status keys with it (recorded_not_written_back, composed_not_written_back, act_events_*written_back_held,
+#       act_said_as_*written_back); `outcome=` hands the caller what became of the saying (condition 3: the host
+#       counts "said" only when a record was made, and a busy lock as busy); each event ring is watched by itself
+#       (condition 4: the second ring's first overflow gave no warning).
+# Why:  docs superpowers/specs/2026-12-24-what-arrived-and-what-the-mind-made-design.md section 23.
+# How:  cc_act_said, _cc_ring_watch, cc_cause_stats. No learning path reads any of it.
 # [2026-12-25 05:31] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the arrival line after its second outside review (REJECT, eleven)
 # What: (6) _cc_tally_seed_sync follows the mind's seed as well as its store (a restore in place with another
 #       spont_seed kept the old draws). Count names as the store now counts: pieces_captured_for_the_last_save (was
@@ -5432,7 +5449,8 @@ def cc_cause_mark(graph, params=None):
         if hfn is not None:
             hfn()
     if mark is not None:
-        graph.__dict__["_evoked_seed"] = lambda ids, currents=None, _g=graph: cc_cause_seed(_g, ids, currents)
+        graph.__dict__["_evoked_seed"] = (lambda ids, currents=None, presented=None, _g=graph:
+                                          cc_cause_seed(_g, ids, currents, presented=presented))
         # [2026-12-24 19:08, review finding 2] the Tonic's drives pass this seed only as real steps
         # (tonic_unified_step). Without it they stimulate with no cause and no door: said once, and in the status.
         if not _CC_DOOR_WARNED[3] and not (getattr(graph, "config", None) or {}).get("tonic_unified_step"):
@@ -5560,6 +5578,17 @@ def cc_cause_stats(graph) -> dict:
             _sm, _da, _dc, _cap = _rs()
             out["door_seeds_made_a_mark_mixed"] = int(_sm)
             out["door_events_let_go_ring_full"], out["act_events_let_go_ring_full"] = int(_da), int(_dc)
+        # [2026-12-25, law review 11 condition 5] what each record lost when every mark was let go with events still
+        # held (the mind emptied or loaded again): said, never silent. Absent on a wheel without the read.
+        _ps = getattr(_mk, "presented_stats", None)
+        if _ps is not None:
+            # [condition 6] cells a stimulation was presented to whose charge did not move: in the event, not marked
+            (out["door_cells_presented_charge_unmoved"],
+             out["door_seeds_that_gave_no_charge_and_were_presented"]) = (int(_x) for _x in _ps())
+        _re = getattr(_mk, "ring_emptied", None)
+        if _re is not None:
+            (out["door_events_lost_when_the_marks_were_let_go"], out["act_events_lost_when_the_marks_were_let_go"],
+             out["times_the_marks_were_let_go_with_events_held"]) = (int(_x) for _x in _re())
         for _k, _v in _CC_DOOR_COUNTS.items():
             out["door_" + _k] = int(_v)
         # [19:08, review finding 2] the Tonic's drives pass the seed (and so reach the record) only as real steps
@@ -5579,8 +5608,8 @@ def cc_cause_stats(graph) -> dict:
         _ak = getattr(_mk, "act_kinds", None)
         out["act_record_keeps_undelivered"] = _ak is not None if _mk is not None else False
         if _ak is not None:
-            (out["act_events_returned_held"], out["act_events_not_returned_held"], out["act_said_as_returned"],
-             out["act_said_as_not_returned"]) = (int(x) for x in _ak())
+            (out["act_events_written_back_held"], out["act_events_not_written_back_held"],
+             out["act_said_as_written_back"], out["act_said_as_not_written_back"]) = (int(x) for x in _ak())
         # [2026-12-23 12:48] sightings of a pending-pair name whose node had been made again since it was last seen.
         # Nothing is forgotten for it (Josh 12-23: a removed and re-made node is the same memory); this says how often
         _tr = getattr(getattr(graph, "synapses", None), "cofire_tally_nodes_replaced", None)
@@ -5763,7 +5792,7 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
 # graph as "_evoked_door" / "_evoked_hand" beside "_evoked_source", under the same hold of the step lock.
 _CC_DOORS = {"edge": 1, "thread": 2, "relived": 3}
 _CC_HANDS = {"nudge": 1, "deposit": 2}
-_CC_DOOR_COUNTS = {"unknown_door_name": 0, "unknown_hand_name": 0, "wheel_without_doors": 0,
+_CC_DOOR_COUNTS = {"presented_not_recorded_this_wheel": 0, "unknown_door_name": 0, "unknown_hand_name": 0, "wheel_without_doors": 0,
                    "hand_not_at_the_edge": 0, "seed_failed": 0}
 # [a name this code does not know, a wheel that cannot record doors, a stated hand at a door that is not the edge,
 #  a mark installed on a mind whose Tonic drives do not pass the seed]
@@ -5784,17 +5813,18 @@ def _cc_ring_watch(mark) -> None:
         if rs is None:
             return
         _sm, da, dc, cap = rs()
-        n = int(da) + int(dc)
         seen = _CC_RING_FULL_SEEN.get(id(mark))
         if seen is None or seen[0] is not mark:
             if len(_CC_RING_FULL_SEEN) >= 4:
                 _CC_RING_FULL_SEEN.clear()      # a forgotten mark is warned of again at its next event: never less
-            seen = _CC_RING_FULL_SEEN[id(mark)] = [mark, 0]
-        if n > seen[1] and (seen[1] == 0 or n // 100 > seen[1] // 100):
-            logger.warning("The cause mark's event record is FULL (%d events a ring holds) and has let %d go "
-                           "(%d stimulations, %d acts): the mind's step is standing still while events keep "
-                           "coming.", int(cap), n, int(da), int(dc))
-        seen[1] = max(seen[1], n)
+            seen = _CC_RING_FULL_SEEN[id(mark)] = [mark, 0, 0]
+        # [law review 11, condition 4] each ring is watched by itself: the acts' first overflow was silent when the
+        # stimulations' ring had already overflowed (one count for both)
+        for _i, _what, _n in ((1, "stimulations", int(da)), (2, "acts", int(dc))):
+            if _n > seen[_i] and (seen[_i] == 0 or _n // 100 > seen[_i] // 100):
+                logger.warning("The cause mark's record of %s is FULL (%d events a ring holds) and has let %d go: "
+                               "the mind's step is standing still while events keep coming.", _what, int(cap), _n)
+            seen[_i] = max(seen[_i], _n)
     except Exception:  # noqa: BLE001
         pass
 
@@ -5833,7 +5863,14 @@ def _cc_door_hand(graph, door, hand, who):
     return dn, hn
 
 
-def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) -> int:
+def _cc_seed_takes_presented(mark) -> bool:
+    """Does this wheel's seed take the cells presented with their charge unmoved (law review 11 condition 6)? Asked
+    as every other capability of a wheel is asked here, by the read that came with it (presented_stats; law check 13:
+    a function's text signature is a by-product of the binding, not a promise)."""
+    return hasattr(mark, "presented_stats")
+
+
+def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None, presented=None) -> int:
     """The mind stimulates these nodes on purpose at this step: mark them as a cause and note the stimulation in the
     regulator's ledger. `currents` (one per id) = what each is about to be given; an id with a current of 0 or less
     is left out (nothing stimulates it), and the ledger gets current x excitability, so a stimulus too small to be
@@ -5841,7 +5878,12 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
     (0 when off).
     [2026-12-24] `door` / `hand`: which door the stimulation came through and, at the edge, which hand (the names
     above); None = what the driver left on the graph ("_evoked_door" / "_evoked_hand"), else unstated (recorded and
-    counted as unstated by the mark; that count should stay 0 on a running mind)."""
+    counted as unstated by the mark; that count should stay 0 on a running mind).
+    [2026-12-25 06:09, law review 11 condition 6] The seed has THREE duties and they follow different things. The EVENT
+    follows the presentation: `presented` = cells this stimulation was presented to whose charge did not move (the
+    parser's ceiling, a cell resting after firing); the event names them with the others. The MARK and the LEDGER
+    follow the change: only `ids` (charge given) are marked and noted. A presented cell is never re-marked: its
+    earlier mark still says what its spikes already sent carried."""
     try:      # [2026-12-04 review] setting the mark up is inside the guard too
         mark = cc_cause_mark(graph)
         if mark is None:
@@ -5851,15 +5893,25 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
             ids, cur = [i for i, _ in pairs], [c for _, c in pairs]
         else:
             ids, cur = [i for i in ids if i], None
-        if not ids:
+        _given = set(ids)
+        pres = [i for i in (presented or ()) if i and i not in _given]
+        if pres and not (hasattr(mark, "door_stats") and _cc_seed_takes_presented(mark)):
+            # a wheel whose seed cannot name them: said in the count, and the cells are not recorded as arrived at
+            _CC_DOOR_COUNTS["presented_not_recorded_this_wheel"] += len(pres)
+            pres = []
+        if not ids and not pres:
             return 0
         # [2026-12-07] which cause: the caller's, else what the driver left on the graph ("_evoked_source"), else none
         # (the mark then gives this call a source of its own). A wheel without sources is seeded as before.
         key = source if source is not None else graph.__dict__.get("_evoked_source")
         dn, hn = _cc_door_hand(graph, door, hand, "cc_cause_seed")   # [2026-12-25] one place, with cc_arrive
         if hasattr(mark, "door_stats"):
-            k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
-                              _cc_source_id(key) if key is not None else None, dn, hn))
+            if pres:
+                k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
+                                  _cc_source_id(key) if key is not None else None, dn, hn, pres))
+            else:
+                k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
+                                  _cc_source_id(key) if key is not None else None, dn, hn))
             _cc_ring_watch(mark)
         else:
             # a wheel from before 12-24: the mark is laid as before and no door is recorded anywhere (said, counted)
@@ -5872,7 +5924,8 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
                 k = int(mark.seed(graph.nodes, ids, int(graph.timestep), _cc_source_id(key)))
             else:
                 k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
-        graph.nodes.cause_note(ids, cur)     # a node stimulated on purpose has received caused input
+        if ids:
+            graph.nodes.cause_note(ids, cur)     # a node stimulated on purpose has received caused input
         return k
     except BaseException as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
         # [19:48, second outside review 8] a panic inside the native seed arrives as PyO3's PanicException, which is
@@ -6045,9 +6098,9 @@ def cc_arrive_hold(graph, on):
 
 # [2026-12-24 19:08] The act the mind performed: it put a composed context out (design "what arrived, and what the
 # mind made" section 12; 3.1 item 6). What became of each saying, counted: recorded as an event / composed and not
-# returned to the harness (a count only, law review 4) / no mark installed / this wheel has no act record / the step
+# written back to the harness (a count only, law review 4) / no mark installed / this wheel has no act record / the step
 # lock was busy / the call failed / nothing was put out.
-_CC_ACT_SLOTS = ("recorded", "recorded_not_returned", "composed_not_returned", "mark_off", "no_function", "lock_busy", "failed", "empty")
+_CC_ACT_SLOTS = ("recorded", "recorded_not_written_back", "composed_not_written_back", "mark_off", "no_function", "lock_busy", "failed", "empty")
 _CC_ACTS = {k: 0 for k in _CC_ACT_SLOTS}
 _CC_ACT_MOMENT_MOVING = [0]     # cc_act_moment reads that never found the step and the present cause standing still
 _CC_ACT_NO_CUE = [0]    # acts recorded with no cue stated (law review 4: counted; should stay 0 on a running mind)
@@ -6077,20 +6130,24 @@ def cc_act_moment(graph):
         return None, None
 
 
-def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=None, at_step=None,
-                present_cause=_CC_ACT_AS_NOW) -> int:
-    """[2026-12-24] The mind put these nodes' content out as one composed context. `returned` = the text really went
+def cc_act_said(graph, node_ids, cue_cause=None, written_back=False, lock_wait_s=None, at_step=None,
+                present_cause=_CC_ACT_AS_NOW, outcome=None) -> int:
+    """[2026-12-24] The mind put these nodes' content out as one composed context. `written_back` = the text really went
     back to the harness (the host says so at the point it returns it; nothing here infers it). ONE event
     in the mark's act record (EvokedMark.act: this step, the cue's cause, the present cause, the nodes, and
-    whether it was returned), under the step lock, waited for at most `lock_wait_s` seconds when given.
-    [22:59, Josh 12-24] An act composed and NOT returned is an event too, of its own kind ("I still have the full
-    memory of composing it, even if nothing happened with it"); only a returned one can have an outside consequence
+    whether it was written back), under the step lock, waited for at most `lock_wait_s` seconds when given.
+    [22:59, Josh 12-24] An act composed and NOT written back is an event too, of its own kind ("I still have the full
+    memory of composing it, even if nothing happened with it"); only one written back can have an outside consequence
     (the outside look), and the event says which it was. `cue_cause` = cc_cue_cause of the cue's text, None =
     not stated. No charge, no mark, nothing fires: saying an act stimulates nothing. Never raises. Returns how many
     nodes the event holds (0 = no event; cc_cause_stats act_said_* says why).
     [19:48] `at_step` / `present_cause` = the step and the present cause at the moment the answer was written
     (cc_act_moment); not given = read here, when the record is made. The NODES are named as they stand when the
-    record is made: a node removed and made again in between is the node of that name (the same memory)."""
+    record is made: a node removed and made again in between is the node of that name (the same memory).
+    [2026-12-25 05:48, fourth outside review 3 and 5; law review 11] `written_back` (it was `returned`) says the host WROTE the
+    text to the hook; the hook may have passed its own deadline before reading it, so it is an upper bound on what
+    was received. `outcome`: a list the caller hands in; what became of this saying (one of _CC_ACT_SLOTS) is
+    appended to it, so the host counts "said" only when a record was made and a busy lock as busy."""
     slot, k = "failed", 0
     try:
         ids = [i for i in (node_ids or ()) if i]
@@ -6100,11 +6157,11 @@ def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=Non
         if not ids:
             slot = "empty"
         elif mark is None:
-            slot = "mark_off" if returned else "composed_not_returned"     # no record at all: a count, as before
+            slot = "mark_off" if written_back else "composed_not_written_back"     # no record at all: a count, as before
         elif fn is None:
-            slot = "no_function" if returned else "composed_not_returned"
-        elif not returned and getattr(mark, "act_kinds", None) is None:
-            slot = "composed_not_returned"      # this wheel's record keeps returned acts only: counted, no event
+            slot = "no_function" if written_back else "composed_not_written_back"
+        elif not written_back and getattr(mark, "act_kinds", None) is None:
+            slot = "composed_not_written_back"      # this wheel's record keeps written-back acts only: counted, no event
         else:
             lock = getattr(graph, "_step_lock", None)
             if lock is not None and not (lock.acquire() if lock_wait_s is None else lock.acquire(timeout=float(lock_wait_s))):
@@ -6113,11 +6170,11 @@ def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=Non
                 try:
                     present = (graph.__dict__.get("_surfacing_cause") if present_cause is _CC_ACT_AS_NOW
                                else present_cause)
-                    _kind = (bool(returned),) if getattr(mark, "act_kinds", None) is not None else ()
+                    _kind = (bool(written_back),) if getattr(mark, "act_kinds", None) is not None else ()
                     k, _unknown = fn(graph.nodes, ids, int(graph.timestep) if at_step is None else int(at_step),
                                      int(cue_cause) if cue_cause is not None else None,
                                      int(present) if isinstance(present, int) else None, *_kind)
-                    k, slot = int(k), ("recorded" if returned else "recorded_not_returned")
+                    k, slot = int(k), ("recorded" if written_back else "recorded_not_written_back")
                     _cc_ring_watch(mark)
                     if cue_cause is None:
                         _CC_ACT_NO_CUE[0] += 1
@@ -6132,10 +6189,12 @@ def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=Non
     with _CC_COUNT_LOCK:
         _n = _CC_ACTS[slot] = _CC_ACTS[slot] + 1
     if slot in ("mark_off", "no_function", "lock_busy", "failed") and (_n == 1 or _n % 100 == 0):
-        logger.warning("An act of the mind (a context returned to the harness) was NOT recorded (%s). %d such so far.",
+        logger.warning("An act of the mind (a context written back to the harness) was NOT recorded (%s). %d such so far.",
                        {"mark_off": "no cause mark is installed", "no_function": "this ng_tract wheel has no act record",
                         "lock_busy": "the step lock was busy",
                         "failed": "the call failed: " + _CC_ACT_WHY[0]}[slot], _n)
+    if outcome is not None:
+        outcome.append(slot)
     return k
 
 
