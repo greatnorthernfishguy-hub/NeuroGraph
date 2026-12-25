@@ -1,3 +1,13 @@
+# [2026-12-25 03:18] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the arrival line's waiting pieces are saved
+# What: _serialize_full writes "arrival_line" (the synapse store's arrive_export: cause, door, hand, handed-over
+#       time, the pieces still to come in order) ONLY when pieces are waiting, so a mind with nothing waiting writes
+#       the key set it wrote before; the restore hands it to arrive_import, which REPLACES the line (a checkpoint
+#       with no such key empties it).
+# Why:  design docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md 4.3 (law review 10: waiting
+#       pieces are saved in the first build; losing and counting them is "moving the problem"). The delivery queue
+#       is saved the same way as "delay_buffer".
+# How:  two places, nothing else. The step is NOT changed: a released piece is delivered by the native delivery
+#       pass the step already calls. A wheel without the line writes and reads nothing.
 # [2026-12-24 01:57] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- first contact: outside review 4's findings
 # What: (1) the rail marks changed EXACTLY the links the store says it promoted (provisional_promote returns their
 #       ids); a lookup by pair found a parallel ordinary link first. (2) _last_link_grace never counts a provisional
@@ -10846,6 +10856,9 @@ class Graph:
                 _dq.setdefault(ts, []).extend(entries)
             _delay_buf = list(_dq.items())
         _recent_spk = None if _pb_packed else [(nid, spikes) for nid, spikes, _cap in self._pb.spike_items(True)]
+        # [2026-12-25] the arrival line's waiting pieces (ng_tract SynapseStore.arrive_export; [] = nothing waits)
+        _arr_fn = getattr(self.synapses, "arrive_export", None)
+        _arr_line = list(_arr_fn()) if _arr_fn is not None else []
         # The native backend creates this packed payload for the capture. It does
         # not borrow live state, and bytearray is intentionally not deep-copied:
         # that would duplicate the largest capture allocation inside _step_lock.
@@ -10986,6 +10999,10 @@ class Graph:
             # [2026-11-03] S19 (#1202 follow-up): corrected DiffPC has reset pred_error_ema (only once it has)
             **({"diffpc_receiver_reset_done": True} if self.__dict__.get("_diffpc_reset_done") else {}),
             **({"interneurons": _il_packed} if _il_packed is not None else {}),
+            # [2026-12-25] experience still arriving (only when pieces wait: otherwise the key set above, unchanged)
+            **({"arrival_line": [[int(a[0]), int(a[1]), int(a[2]), float(a[3]),
+                                  [[[str(n), float(c)] for n, c in piece] for piece in a[4]]] for a in _arr_line]}
+               if _arr_line else {}),
         }
 
     def _serialize_incremental(self, *, _memo: Optional[dict] = None) -> Dict[str, Any]:
@@ -11486,6 +11503,14 @@ class Graph:
             self.__dict__["_diffpc_reset_done"] = True
         else:
             self.__dict__.pop("_diffpc_reset_done", None)
+        # [2026-12-25] the arrival line: the saved waiting pieces come back in their order and REPLACE the line (a
+        # checkpoint without the key had nothing waiting). Their waiting age starts again from now.
+        _arr_in = getattr(self.synapses, "arrive_import", None)
+        if _arr_in is not None:
+            import time as _time   # local: the module namespace stays as it was
+            _arr_in([(int(a[0]), int(a[1]), int(a[2]), float(a[3]),
+                      [[(str(n), float(c)) for n, c in piece] for piece in a[4]])
+                     for a in (data.get("arrival_line") or [])], _time.monotonic())
 
         self._dirty_nodes.clear()
         self._dirty_synapses.clear()
