@@ -1563,3 +1563,58 @@ def test_an_act_composed_and_not_written_back_is_handed_on_as_its_own_kind_when_
     assert org.cc_act_said(g, ["a"], cue_cause=7, written_back=True) == 1
     assert kinds == [(["a", "b"], 7, False), (["a"], 7, True)]
     assert (org._CC_ACTS["recorded_not_written_back"], org._CC_ACTS["recorded"], org._CC_ACTS["composed_not_written_back"]) == (1, 1, 1)
+
+
+# ---- [2026-12-25 06:11] law review 11 condition 6 (door set, fourth outside review 8): the seed's three duties ----
+def test_on_the_real_wheel_a_cell_presented_with_no_charge_given_is_in_the_event_and_keeps_its_own_mark(monkeypatch):
+    """A parser nudge stopped at the charge ceiling re-marked the cell under the new cause and entered the whole nudge
+    in the regulator's ledger. The arrival is true (the event names the cell); nothing was given (no mark, no entry)."""
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "_CC_DOOR_COUNTS", {k: 0 for k in org._CC_DOOR_COUNTS})
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    if not hasattr(m, "presented_stats"):
+        pytest.skip("this ng_tract wheel's seed takes no presented cells")
+    g.step()
+    t = int(g.timestep)
+    assert org.cc_cause_seed(g, ["t1"], [0.2], source="the-thought", door="thread") == 1
+    c1, c2 = org._cc_source_id("the-thought"), org._cc_source_id("turn-8")
+    # the edge presents t1 (no charge could be given) and gives t2 its charge
+    assert org.cc_cause_seed(g, ["t2"], [0.1], source="turn-8", door="edge", hand="nudge", presented=["t1", "t2", "nobody"]) == 1
+    assert m.doors(g.nodes, ["t1", "t2"], t) == [2, 1]                         # t1 keeps the thread's mark
+    assert m.sources(g.nodes, ["t1", "t2"], t) == [c1, c2] if hasattr(m, "sources") else True
+    assert m.arrivals(g.nodes, ["t1", "t2"], t) == [[(t, c1, 2, 0), (t, c2, 1, 1)], [(t, c2, 1, 1)]]
+    assert m.presented_stats() == (1, 0)                                       # t2 was given charge: named once, marked
+    # presented only: an event, no mark, and the return says nothing was marked
+    assert org.cc_cause_seed(g, [], [], source="turn-9", door="edge", hand="nudge", presented=["t1"]) == 0
+    assert m.doors(g.nodes, ["t1"], t) == [2] and m.presented_stats() == (2, 1)
+    assert [a[1] for a in m.arrivals(g.nodes, ["t1"], t)[0]] == [c1, c2, org._cc_source_id("turn-9")]
+    st = org.cc_cause_stats(g)
+    assert (st["door_cells_presented_charge_unmoved"], st["door_seeds_that_gave_no_charge_and_were_presented"],
+            st["door_presented_not_recorded_this_wheel"], st["door_seeds_landed_on_nothing"]) == (2, 1, 0, 0)
+    # the graph's observer (what the parser calls) passes the list on
+    assert g.__dict__["_evoked_seed"]([], [], presented=["t2"]) == 0 and m.presented_stats() == (3, 2)
+    # nothing given and nothing presented: no event, as before
+    assert org.cc_cause_seed(g, [], [], presented=[]) == 0 and org.cc_cause_seed(g, ["t1"], [0.0]) == 0
+
+
+def test_a_wheel_whose_seed_takes_no_presented_cells_is_said_in_a_count(monkeypatch):
+    calls = []
+
+    class _OldMark:
+        def door_stats(self):
+            return ((0,) * 4, (0,) * 4, 0, 0, 0, 0)
+
+        def seed(self, nodes, ids, timestep, source=None, door=0, hand=0):
+            calls.append(list(ids))
+            return len(ids)
+    monkeypatch.setattr(org, "_CC_DOOR_COUNTS", {k: 0 for k in org._CC_DOOR_COUNTS})
+    monkeypatch.setattr(org, "cc_cause_mark", lambda graph: _OldMark())
+    monkeypatch.setattr(org, "_cc_ring_watch", lambda mark: None)
+    noted = []
+    g = types.SimpleNamespace(nodes=types.SimpleNamespace(cause_note=lambda ids, cur: noted.append(list(ids))), timestep=3)
+    assert org.cc_cause_seed(g, ["a"], [0.2], door="edge", hand="nudge", presented=["b", "c"]) == 1
+    assert calls == [["a"]] and noted == [["a"]] and org._CC_DOOR_COUNTS["presented_not_recorded_this_wheel"] == 2
+    assert org.cc_cause_seed(g, [], [], door="edge", hand="nudge", presented=["b"]) == 0
+    assert calls == [["a"]] and noted == [["a"]] and org._CC_DOOR_COUNTS["presented_not_recorded_this_wheel"] == 3

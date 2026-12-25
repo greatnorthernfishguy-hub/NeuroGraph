@@ -3,6 +3,10 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 06:09] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- law review 11 condition 6: the seed's three duties are separate.
+#   cc_cause_seed(.., presented=): cells presented whose charge did not move are named in the stimulation event and
+#   neither marked nor entered in the regulator's ledger; the graph's observer passes them on; counts
+#   door_cells_presented_charge_unmoved, door_seeds_that_gave_no_charge_and_were_presented, door_presented_not_recorded_this_wheel.
 # [2026-12-25 06:05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- law review 11 condition 5: the cause status says what each record
 #   lost when every mark was let go with events held (door_events_lost_when_the_marks_were_let_go, act_events_lost_...,
 #   times_the_marks_were_let_go_with_events_held), from the mark's ring_emptied(); absent on a wheel without the read.
@@ -5258,7 +5262,8 @@ def cc_cause_mark(graph, params=None):
         if hfn is not None:
             hfn()
     if mark is not None:
-        graph.__dict__["_evoked_seed"] = lambda ids, currents=None, _g=graph: cc_cause_seed(_g, ids, currents)
+        graph.__dict__["_evoked_seed"] = (lambda ids, currents=None, presented=None, _g=graph:
+                                          cc_cause_seed(_g, ids, currents, presented=presented))
         # [2026-12-24 19:08, review finding 2] the Tonic's drives pass this seed only as real steps
         # (tonic_unified_step). Without it they stimulate with no cause and no door: said once, and in the status.
         if not _CC_DOOR_WARNED[3] and not (getattr(graph, "config", None) or {}).get("tonic_unified_step"):
@@ -5385,6 +5390,11 @@ def cc_cause_stats(graph) -> dict:
             out["door_events_let_go_ring_full"], out["act_events_let_go_ring_full"] = int(_da), int(_dc)
         # [2026-12-25, law review 11 condition 5] what each record lost when every mark was let go with events still
         # held (the mind emptied or loaded again): said, never silent. Absent on a wheel without the read.
+        _ps = getattr(_mk, "presented_stats", None)
+        if _ps is not None:
+            # [condition 6] cells a stimulation was presented to whose charge did not move: in the event, not marked
+            (out["door_cells_presented_charge_unmoved"],
+             out["door_seeds_that_gave_no_charge_and_were_presented"]) = (int(_x) for _x in _ps())
         _re = getattr(_mk, "ring_emptied", None)
         if _re is not None:
             (out["door_events_lost_when_the_marks_were_let_go"], out["act_events_lost_when_the_marks_were_let_go"],
@@ -5555,7 +5565,7 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
 # graph as "_evoked_door" / "_evoked_hand" beside "_evoked_source", under the same hold of the step lock.
 _CC_DOORS = {"edge": 1, "thread": 2, "relived": 3}
 _CC_HANDS = {"nudge": 1, "deposit": 2}
-_CC_DOOR_COUNTS = {"unknown_door_name": 0, "unknown_hand_name": 0, "wheel_without_doors": 0,
+_CC_DOOR_COUNTS = {"presented_not_recorded_this_wheel": 0, "unknown_door_name": 0, "unknown_hand_name": 0, "wheel_without_doors": 0,
                    "hand_not_at_the_edge": 0, "seed_failed": 0}
 # [a name this code does not know, a wheel that cannot record doors, a stated hand at a door that is not the edge,
 #  a mark installed on a mind whose Tonic drives do not pass the seed]
@@ -5592,7 +5602,20 @@ def _cc_ring_watch(mark) -> None:
         pass
 
 
-def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) -> int:
+def _cc_seed_takes_presented(mark) -> bool:
+    """Does this wheel's seed take the cells presented with their charge unmoved (law review 11 condition 6)? Read
+    once per mark type from the native function's own signature."""
+    t = type(mark)
+    got = _CC_SEED_TAKES.get(t)
+    if got is None:
+        got = _CC_SEED_TAKES[t] = "presented" in (getattr(getattr(t, "seed", None), "__text_signature__", "") or "")
+    return got
+
+
+_CC_SEED_TAKES = {}
+
+
+def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None, presented=None) -> int:
     """The mind stimulates these nodes on purpose at this step: mark them as a cause and note the stimulation in the
     regulator's ledger. `currents` (one per id) = what each is about to be given; an id with a current of 0 or less
     is left out (nothing stimulates it), and the ledger gets current x excitability, so a stimulus too small to be
@@ -5600,7 +5623,12 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
     (0 when off).
     [2026-12-24] `door` / `hand`: which door the stimulation came through and, at the edge, which hand (the names
     above); None = what the driver left on the graph ("_evoked_door" / "_evoked_hand"), else unstated (recorded and
-    counted as unstated by the mark; that count should stay 0 on a running mind)."""
+    counted as unstated by the mark; that count should stay 0 on a running mind).
+    [2026-12-25 06:09, law review 11 condition 6] The seed has THREE duties and they follow different things. The EVENT
+    follows the presentation: `presented` = cells this stimulation was presented to whose charge did not move (the
+    parser's ceiling, a cell resting after firing); the event names them with the others. The MARK and the LEDGER
+    follow the change: only `ids` (charge given) are marked and noted. A presented cell is never re-marked: its
+    earlier mark still says what its spikes already sent carried."""
     try:      # [2026-12-04 review] setting the mark up is inside the guard too
         mark = cc_cause_mark(graph)
         if mark is None:
@@ -5610,7 +5638,13 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
             ids, cur = [i for i, _ in pairs], [c for _, c in pairs]
         else:
             ids, cur = [i for i in ids if i], None
-        if not ids:
+        _given = set(ids)
+        pres = [i for i in (presented or ()) if i and i not in _given]
+        if pres and not (hasattr(mark, "door_stats") and _cc_seed_takes_presented(mark)):
+            # a wheel whose seed cannot name them: said in the count, and the cells are not recorded as arrived at
+            _CC_DOOR_COUNTS["presented_not_recorded_this_wheel"] += len(pres)
+            pres = []
+        if not ids and not pres:
             return 0
         # [2026-12-07] which cause: the caller's, else what the driver left on the graph ("_evoked_source"), else none
         # (the mark then gives this call a source of its own). A wheel without sources is seeded as before.
@@ -5643,8 +5677,12 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
                 logger.error("cc_cause_seed: door %r / hand %r is not a name this code knows (%s; %s): the "
                              "stimulation is recorded as unstated", _d, _h, sorted(_CC_DOORS), sorted(_CC_HANDS))
         if hasattr(mark, "door_stats"):
-            k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
-                              _cc_source_id(key) if key is not None else None, dn, hn))
+            if pres:
+                k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
+                                  _cc_source_id(key) if key is not None else None, dn, hn, pres))
+            else:
+                k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
+                                  _cc_source_id(key) if key is not None else None, dn, hn))
             _cc_ring_watch(mark)
         else:
             # a wheel from before 12-24: the mark is laid as before and no door is recorded anywhere (said, counted)
@@ -5657,7 +5695,8 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
                 k = int(mark.seed(graph.nodes, ids, int(graph.timestep), _cc_source_id(key)))
             else:
                 k = int(mark.seed(graph.nodes, ids, int(graph.timestep)))
-        graph.nodes.cause_note(ids, cur)     # a node stimulated on purpose has received caused input
+        if ids:
+            graph.nodes.cause_note(ids, cur)     # a node stimulated on purpose has received caused input
         return k
     except BaseException as exc:  # noqa: BLE001 -- a seed must never break a deposit or a Tonic drive
         # [19:48, second outside review 8] a panic inside the native seed arrives as PyO3's PanicException, which is
