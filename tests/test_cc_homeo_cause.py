@@ -1241,10 +1241,13 @@ def test_on_the_real_wheel_an_act_is_an_event_of_its_own_and_stimulates_nothing(
     assert m.arrivals(g.nodes, ["t1"], t) == [[]]                              # and it is not a stimulation
     g.step()
     assert m.acts(g.nodes, ["t1"], int(g.timestep)) == [[]]                    # nothing was put out THIS step
-    assert [a[0] for a in m.acts(g.nodes, ["t1"], int(g.timestep), 5)[0]] == [t]
+    _two = hasattr(m, "act_kinds")                                             # the undelivered act is an event too
+    assert [a[0] for a in m.acts(g.nodes, ["t1"], int(g.timestep), 5)[0]] == ([t, t] if _two else [t])
     st = org.cc_cause_stats(g)
-    assert (st["act_events"], st["act_nodes"], st["act_unknown_ids"], st["act_events_held"]) == (1, 2, 1, 1)
-    assert (st["act_said_recorded"], st["act_said_composed_not_returned"]) == (1, 1)
+    assert (st["act_events"], st["act_nodes"], st["act_unknown_ids"], st["act_events_held"]) == (
+        (2, 3, 1, 2) if _two else (1, 2, 1, 1))
+    # kept as an event of its own kind it is no longer "composed only, a count" (that slot is for an older wheel)
+    assert (st["act_said_recorded"], st["act_said_composed_not_returned"]) == ((1, 0) if _two else (1, 1))
 
 
 def _group_door_run(g, door, source="turn-9", again=None, door2=None):
