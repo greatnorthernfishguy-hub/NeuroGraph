@@ -1,4 +1,7 @@
 # ---- Changelog ----
+# [2026-12-25 11:56] DudeMan CC -- the Python copy of the count is REMOVED (Josh 2026-12-25): the "fallback" half of
+#   every rule test, the random-sequence parity test and the whole-run parity test went with it; in their place, a
+#   feed with no native count raises and keeps no table. Nothing else here changed.
 # [2026-12-25 04:41] DudeMan CC -- the native count now DRAWS a cell's places among partners of one step (arrival
 #   design s13). Bit-identity with the Python tally is a statement about the given-order rule: the whole-run parity
 #   test withholds the steps from the native count (NF._cofire_tally_takes_steps; [05:31] the steps go WITH the feed,
@@ -176,12 +179,11 @@ def edges(g):
     return sorted((s.pre_node_id, s.post_node_id) for s in g.synapses.values())
 
 
-@pytest.fixture(params=["native", "fallback"])
-def impl(request, monkeypatch):
-    if request.param == "native" and not NATIVE:
+@pytest.fixture(params=["native"])
+def impl(request):
+    """[2026-12-25] The count is native only: the second parameter ("fallback", the Python copy) went with the copy."""
+    if not NATIVE:
         pytest.skip("installed ng_tract has no cofire_tally_update")
-    if request.param == "fallback":
-        monkeypatch.setattr(NF, "_cofire_tally_native", lambda store: None)
     return request.param
 
 
@@ -349,40 +351,28 @@ def test_validation_raises_before_anything_is_touched(bad):
 
 
 # ---------------------------------------------------------------------------
-# (3) native == Python fallback, bit for bit
+# (3) the count is native only [2026-12-25]: no Python copy stands behind it
 # ---------------------------------------------------------------------------
 
+def test_there_is_no_python_copy_of_the_count():
+    assert not hasattr(NF, "_cofire_tally_update_python")
+
+
 @needs_native
-@pytest.mark.parametrize("seed", range(6))
-def test_native_core_equals_python_fallback_on_random_call_sequences(seed):
-    rng = random.Random(seed)
-    nodes = [f"x{i:03d}" for i in range(40)]
-    store = NF.ng_tract.SynapseStore()
-    store.set_synapse_type_class(NF.SynapseType)
-    store.set_synapse_class(NF.Synapse)
-    conn = set()
-    for _ in range(60):
-        a, b = rng.sample(nodes, 2)
-        s = NF.Synapse(pre_node_id=a, post_node_id=b, weight=0.1)
-        store[s.synapse_id] = s
-        conn.add((a, b))
-    tally = {"k": 0, "tables": {}}
-    t = 0
-    for call in range(400):
-        t += rng.choice([0, 1, 1, 2, 5, 30])
-        k = 3 if call < 250 else 4                            # a K change empties both
-        fired = rng.sample(nodes, rng.randint(1, 8))
-        cands = [x for x in rng.sample(nodes, rng.randint(0, 25)) if x not in fired]
-        th, lam, fl = 2.2 + (seed % 3) * 0.4, math.exp(-1 / 15), math.exp(-1)
-        gap = seed % 3 + 1
-        a = store.cofire_tally_update(fired, cands, t, k, th, lam, fl, gap)
-        b = NF._cofire_tally_update_python(tally, fired, cands, t, k, th, lam, fl, gap,
-                                           lambda o, p: (o, p) in conn or (p, o) in conn)
-        assert [tuple(x) for x in a] == b
-        nat = store.cofire_tally_state()
-        py = sorted(tally["tables"].items())
-        assert [(o, [None if x is None else (x[0], struct.pack("<d", x[1]), x[2]) for x in tbl]) for o, tbl in nat] == \
-               [(o, [None if x is None else (x[0], struct.pack("<d", x[1]), x[2]) for x in tbl]) for o, tbl in py]
+def test_a_feed_with_no_native_count_raises_and_keeps_no_table_of_its_own(monkeypatch):
+    """Josh 2026-12-25: the Python copy of the pending-pair count is removed. A mind told to count pairs on a store
+    with no native count says so at its first feed; it never counts by an older rule, and never in silence."""
+    g = graph()
+    assert cofire(g, ["n01"], ["n00"], t=100) == 0
+    held = tstate(g)
+    assert sum(1 for _, tbl in held for x in tbl if x) == 1
+    monkeypatch.setattr(NF, "_cofire_tally_native", lambda store: None)
+    with pytest.raises(RuntimeError, match="no Python copy"):
+        cofire(g, ["n01"], ["n00"], t=110)
+    assert "_cofire_tally" not in g.__dict__
+    assert g.cofire_tally_state() == []          # with the native count withheld there is no count to read
+    monkeypatch.undo()
+    assert tstate(g) == held                     # the refused feed changed nothing in the real count
 
 
 def tally_workload(rounds):
@@ -422,23 +412,6 @@ def tally_workload(rounds):
         log.append(sorted((s.pre_node_id, s.post_node_id, sid) for sid, s in g.synapses.items()))
         return log, []
     return act
-
-
-@needs_native
-@pytest.mark.parametrize("seed", P1.SEEDS)
-@pytest.mark.parametrize("mode", MODES)
-def test_whole_run_native_equals_fallback(mode, seed, monkeypatch):
-    start = P1.built_bytes(seed)
-    cfg = dict(TALLY, **DISUSE)
-    act = tally_workload(30)
-    monkeypatch.setattr(NF, "_cofire_tally_takes_steps", lambda store: False)      # the given-order rule on both
-    a, (la, _), ga = run(mode, start, act, seed, _prep(cfg))
-    assert ga.synapses.provisional_stats()["same_step_draws"] == 0
-    monkeypatch.setattr(NF, "_cofire_tally_native", lambda store: None)
-    b, (lb, _), gb = run(mode, start, act, seed, _prep(cfg))
-    assert "_cofire_tally" not in ga.__dict__ and "_cofire_tally" in gb.__dict__   # the two paths really ran
-    P1.compare(la, lb, [], [], a, b)
-    assert ga._sprout_tally_stats["sprouted"] > 0                                   # not vacuous
 
 
 @pytest.mark.parametrize("seed", P1.SEEDS[:2])

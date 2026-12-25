@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-25 11:56] DudeMan CC -- the Python copy of the count is REMOVED (Josh 2026-12-25): the test that forced the
+#   Python tally now says the feed raises with no native count.
 # [2026-12-25 04:27] DudeMan CC -- the wrapper is given the candidates' steps, as the engine's caller gives them: the
 #   native count draws a cell's places among partners of one step, and both feeds state the steps (arrival design s13).
 # [2026-11-21] DudeMan CC (Claude Fable 5.2, laptop) -- _sprout_from_tally with the candidates kept in Rust
@@ -142,15 +144,13 @@ def test_duplicates_and_ids_that_are_not_nodes_match_the_wrapper(seed):
     assert a.cofire_tally_state() == b.cofire_tally_state()
 
 
-def test_the_key_with_the_python_tally_forced_stays_on_the_python_tally(monkeypatch):
-    """Review 2026-11-22: with the native tally unavailable the key changes nothing (no state split between the
-    Python tally and the store's)."""
+def test_the_key_with_no_native_count_raises(monkeypatch):
+    """[2026-12-25] There is no Python copy of the count (Josh: removed). With the native count withheld a driven
+    step that reaches the feed raises; nothing counts by another rule and no table is kept on the graph."""
     monkeypatch.setattr(NF, "_cofire_tally_native", lambda store: None)
-    a, b = _twins(0)
-    sa, sb = H2.Side(a, 0), H2.Side(b, 0)
-    for i in range(12):
-        _drive(sa, 0, i)
-        _drive(sb, 0, i)
-        assert S.state(a) == S.state(b), i
-    assert a.__dict__.get("_cofire_tally") == b.__dict__.get("_cofire_tally")
-    assert b.__dict__.get("_cofire_tally") is not None
+    a, _b = _twins(0)
+    sa = H2.Side(a, 0)
+    with pytest.raises(RuntimeError, match="no Python copy"):
+        for i in range(12):
+            _drive(sa, 0, i)
+    assert "_cofire_tally" not in a.__dict__
