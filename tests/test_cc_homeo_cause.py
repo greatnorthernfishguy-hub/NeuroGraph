@@ -1220,10 +1220,21 @@ def test_on_the_real_wheel_an_act_is_an_event_of_its_own_and_stimulates_nothing(
     org.cc_surfacing_present(g, "turn-7")
     cue = org.cc_cue_cause("what the cue said")
     assert org.cc_act_said(g, ["t1", "t2", "nobody"], cue_cause=cue, returned=True) == 2
-    assert org.cc_act_said(g, ["t1"], cue_cause=cue) == 0                      # composed only: no event
-    assert m.acts(g.nodes, ["t1", "t2", "seed", "nobody"], t) == [
-        [(t, cue, org._cc_source_id("turn-7"))], [(t, cue, org._cc_source_id("turn-7"))], [], []]
-    assert m.act_stats()[:4] == (1, 2, 1, 1)
+    _p = org._cc_source_id("turn-7")
+    if hasattr(m, "act_kinds"):
+        # [22:59, Josh 12-24] composed and not delivered: an event too, of its own kind (the last number: 0)
+        assert org.cc_act_said(g, ["t1"], cue_cause=cue) == 1
+        assert m.acts(g.nodes, ["t1", "t2", "seed", "nobody"], t) == [
+            [(t, cue, _p, 1), (t, cue, _p, 0)], [(t, cue, _p, 1)], [], []]
+        assert m.act_stats()[:4] == (2, 3, 1, 2) and m.act_kinds() == (1, 1, 1, 1)
+        st2 = org.cc_cause_stats(g)
+        assert (st2["act_events_returned_held"], st2["act_events_not_returned_held"], st2["act_said_as_not_returned"],
+                st2["act_record_keeps_undelivered"]) == (1, 1, 1, True)
+    else:
+        assert org.cc_act_said(g, ["t1"], cue_cause=cue) == 0                  # this wheel: composed only is a count
+        assert [[a[:3] for a in x] for x in m.acts(g.nodes, ["t1", "t2", "seed", "nobody"], t)] == [
+            [(t, cue, _p)], [(t, cue, _p)], [], []]
+        assert m.act_stats()[:4] == (1, 2, 1, 1)
     assert m.depths(g.nodes, ["t1", "t2"], t) == [-1, -1]                      # no mark was laid
     assert m.doors(g.nodes, ["t1", "t2"], t) == [-1, -1]
     assert [float(g.nodes[n].voltage) for n in ("t1", "t2")] == v0             # no charge was given
@@ -1416,7 +1427,7 @@ def test_on_the_real_wheel_an_act_said_late_is_kept_at_the_step_it_happened_and_
     g.step(); g.step()
     org.cc_surfacing_present(g, "turn-8")
     assert org.cc_act_said(g, ["t1"], cue_cause=4, returned=True, at_step=step, present_cause=present) == 1
-    assert m.acts(g.nodes, ["t1"], step) == [[(step, 4, org._cc_source_id("turn-7"))]]
+    assert [a[:3] for a in m.acts(g.nodes, ["t1"], step)[0]] == [(step, 4, org._cc_source_id("turn-7"))]
     assert m.acts(g.nodes, ["t1"], int(g.timestep)) == [[]]
     assert org.cc_act_said(g, ["t2"], cue_cause=4, returned=True) == 1         # a later act, in order after it
     assert [a[0] for a in m.acts(g.nodes, ["t1", "t2"], int(g.timestep), 5)[0]] == [step]
@@ -1474,3 +1485,21 @@ def test_on_the_real_wheel_two_acts_recorded_in_the_other_order_are_read_oldest_
     assert m.act(g.nodes, ["t1"], t + 1, 3, None) == (1, 0)
     assert [(a[0], a[1]) for a in m.acts(g.nodes, ["t1"], t + 1, 5)[0]] == [(t, 1), (t + 1, 2), (t + 1, 3)]
     assert m.act_stats()[3] == 3
+
+
+# ---- [2026-12-24 22:59] Josh: a context composed and not delivered is still something the mind did ----
+def test_an_act_composed_and_not_returned_is_handed_on_as_its_own_kind_when_the_record_keeps_it(door_mark, monkeypatch):
+    """The engine hands the native record every act with what the host said of it; a record that keeps returned acts
+    only (the stand-in mark here, or an earlier wheel) still gets a count and no event."""
+    g, m = door_mark
+    monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
+    assert org.cc_act_said(g, ["a"], cue_cause=7) == 0 and org._CC_ACTS["composed_not_returned"] == 1
+    assert "acts_said" not in m.__dict__
+    kinds = []
+    monkeypatch.setattr(m, "act_kinds", lambda: (0, 0, 0, 0), raising=False)
+    monkeypatch.setattr(m, "act", lambda nodes, ids, ts, cue=None, present=None, returned=True: (
+        kinds.append((list(ids), cue, returned)), (len(ids), 0))[1], raising=False)
+    assert org.cc_act_said(g, ["a", "b"], cue_cause=7) == 2
+    assert org.cc_act_said(g, ["a"], cue_cause=7, returned=True) == 1
+    assert kinds == [(["a", "b"], 7, False), (["a"], 7, True)]
+    assert (org._CC_ACTS["recorded_not_returned"], org._CC_ACTS["recorded"], org._CC_ACTS["composed_not_returned"]) == (1, 1, 1)
