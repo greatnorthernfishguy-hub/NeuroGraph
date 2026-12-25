@@ -3,6 +3,18 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 03:17] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- THE ARRIVAL LINE: experience arriving in order
+# What: cc_arrive(graph, pieces, source, door, hand) hands an arrival's pieces, in the order given, to the synapse
+#       store's arrival line (ng-tract-rs SynapseStore.arrive_hand): one piece is released per step the delivery pass
+#       accepts. cc_arrive_hold(graph, on) holds the line (cc_sleep_replay holds it for its length and puts it back as
+#       it found it). CC_NG_ARRIVE_IN_ORDER (cc_arrive_params, _cc_arrive_sync): refused and said without the native
+#       delivery pass, the cause mark, the door record or a wheel with the line. Status keys arrive_*. The door and
+#       hand rules of cc_cause_seed are one function (_cc_door_hand) that both call.
+# Why:  Josh 2026-12-24 "I want to emulate what a real brain does, fundamentally, here. Using the tools the SNN has."
+#       Design: docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md (law review 10; the outside
+#       look's thirteenth read). Nothing calls cc_arrive yet: the joins (parser chunks first) are their own builds.
+# How:  cc_arrive hands over and does nothing else (no charge, no seed: the release does both, natively). Off, or
+#       refused, it returns 0 and the caller does what it did before.
 # [2026-12-25 02:58] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a 24th count of the expectation rule
 # What: expect_occasions_opened_for_a_group_with_no_target (the store's expect_n[23]) in the cause status.
 # Why:  the diagnostic copy run EXPA_1225 moved no weight and nothing said whether a fired group had a target.
@@ -5351,6 +5363,7 @@ def cc_cause_mark(graph, params=None):
         _cc_lived_time_sync(graph, mark is not None)   # [2026-12-05] a restore clears this switch too
         _cc_follow_sync(graph)                         # [2026-12-07]
         _cc_expect_sync(graph, mark)                   # [2026-12-25]
+        _cc_arrive_sync(graph, mark)                   # [2026-12-25]
         _cc_growth_sync(graph, mark)                   # [2026-12-07]
         return mark
     mark = None
@@ -5417,6 +5430,7 @@ def cc_cause_mark(graph, params=None):
     _cc_lived_time_sync(graph, mark is not None)       # [2026-12-05] lived time rides on the cause mark
     _cc_follow_sync(graph)                             # [2026-12-07]
     _cc_expect_sync(graph, mark)                       # [2026-12-25]
+    _cc_arrive_sync(graph, mark)                       # [2026-12-25]
     _cc_growth_sync(graph, mark)                       # [2026-12-07]
     return mark
 
@@ -5572,6 +5586,27 @@ def cc_cause_stats(graph) -> dict:
             for _k, _v in zip(_CC_EXPECT_KEYS, _n):
                 out["expect_" + _k] = int(_v)
             out["expect_occasions_open"] = int(_open)
+        # [2026-12-25] the arrival line: asked, in force, why refused, the store's counts, what waits now
+        _as = getattr(graph, "__dict__", {}).get("_cc_arrive_state") or {}
+        out["arrive_asked"] = _as.get("asked", cc_arrive_params()["on"])
+        out["arrive_in_force"] = bool(_as.get("in_force", False))
+        out["arrive_refused"] = _as.get("refused")
+        for _k, _v in _CC_ARRIVE_COUNTS.items():
+            out["arrive_" + _k] = int(_v)
+        _af = getattr(getattr(graph, "synapses", None), "arrive_stats", None)
+        if _af is not None:
+            _n, _bd, _bh, _wp, _wa, _age, _agemax = _af(time.monotonic())
+            for _k, _v in zip(_CC_ARRIVE_KEYS, _n):
+                out["arrive_" + _k] = int(_v)
+            (out["arrive_pieces_door_unstated"], out["arrive_pieces_from_the_edge"],
+             out["arrive_pieces_from_the_thread"], out["arrive_pieces_relived"]) = (int(x) for x in _bd)
+            (out["arrive_pieces_hand_none"], out["arrive_pieces_by_nudge"],
+             out["arrive_pieces_by_deposit"]) = (int(x) for x in _bh)
+            out["arrive_pieces_waiting"] = int(_wp)
+            out["arrive_arrivals_waiting"] = int(_wa)
+            out["arrive_oldest_waiting_seconds"] = round(float(_age), 2)
+            out["arrive_oldest_waiting_seconds_when_another_came"] = round(float(_agemax), 2)
+            out["arrive_held"] = bool(graph.synapses.arrive_holding())
         mon = getattr(graph, "__dict__", {}).get("_surfacing_cause")
         out["present_cause"] = mon if isinstance(mon, int) else None
     except Exception as exc:  # noqa: BLE001 -- a status read must not break the host; said in the answer itself
@@ -5738,6 +5773,40 @@ def _cc_ring_watch(mark) -> None:
         pass
 
 
+def _cc_door_hand(graph, door, hand, who):
+    """[2026-12-25] The door and hand of a stimulation as the numbers the mark records, for cc_cause_seed and
+    cc_arrive alike (one place for the rules: a name left on the graph by the driver, a hand only at the edge, an
+    unknown name recorded as unstated and counted). `who` names the caller in the one warning line each case gets."""
+    # [2026-12-24] which door and hand: the caller's, else what the driver left on the graph, else unstated (0)
+    _d = door if door is not None else graph.__dict__.get("_evoked_door")
+    # [law review 3] a caller that states its door and no hand has NO hand: it never takes one an enclosing
+    # caller left on the graph (the sleep's recognition says "relived" with no hand)
+    _h = hand if (hand is not None or door is not None) else graph.__dict__.get("_evoked_hand")
+    dn, hn = _CC_DOORS.get(_d, 0), _CC_HANDS.get(_h, 0)
+    # [19:08, review finding 4] a hand belongs to the edge alone. A seed made through another door (the thread's
+    # drive or a replay running inside an edge caller's hold) records none: what the enclosing caller left on
+    # the graph is not this seed's. A caller that STATES a hand at another door is counted and said once.
+    if hn != 0 and dn != _CC_DOORS["edge"]:
+        if hand is not None:
+            _CC_DOOR_COUNTS["hand_not_at_the_edge"] += 1
+            if not _CC_DOOR_WARNED[2]:
+                _CC_DOOR_WARNED[2] = True
+                logger.error("%s: hand %r was stated with door %r; a hand is recorded at the edge "
+                             "only, so none is recorded", who, _h, _d)
+        hn = 0
+    if (_d is not None and dn == 0) or (_h is not None and _CC_HANDS.get(_h, 0) == 0):
+        # [19:08, review finding 8] each unknown name is counted, both when both are unknown
+        if _d is not None and dn == 0:
+            _CC_DOOR_COUNTS["unknown_door_name"] += 1
+        if _h is not None and _CC_HANDS.get(_h, 0) == 0:
+            _CC_DOOR_COUNTS["unknown_hand_name"] += 1
+        if not _CC_DOOR_WARNED[0]:
+            _CC_DOOR_WARNED[0] = True
+            logger.error("%s: door %r / hand %r is not a name this code knows (%s; %s): the "
+                         "stimulation is recorded as unstated", who, _d, _h, sorted(_CC_DOORS), sorted(_CC_HANDS))
+    return dn, hn
+
+
 def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) -> int:
     """The mind stimulates these nodes on purpose at this step: mark them as a cause and note the stimulation in the
     regulator's ledger. `currents` (one per id) = what each is about to be given; an id with a current of 0 or less
@@ -5761,33 +5830,7 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
         # [2026-12-07] which cause: the caller's, else what the driver left on the graph ("_evoked_source"), else none
         # (the mark then gives this call a source of its own). A wheel without sources is seeded as before.
         key = source if source is not None else graph.__dict__.get("_evoked_source")
-        # [2026-12-24] which door and hand: the caller's, else what the driver left on the graph, else unstated (0)
-        _d = door if door is not None else graph.__dict__.get("_evoked_door")
-        # [law review 3] a caller that states its door and no hand has NO hand: it never takes one an enclosing
-        # caller left on the graph (the sleep's recognition says "relived" with no hand)
-        _h = hand if (hand is not None or door is not None) else graph.__dict__.get("_evoked_hand")
-        dn, hn = _CC_DOORS.get(_d, 0), _CC_HANDS.get(_h, 0)
-        # [19:08, review finding 4] a hand belongs to the edge alone. A seed made through another door (the thread's
-        # drive or a replay running inside an edge caller's hold) records none: what the enclosing caller left on
-        # the graph is not this seed's. A caller that STATES a hand at another door is counted and said once.
-        if hn != 0 and dn != _CC_DOORS["edge"]:
-            if hand is not None:
-                _CC_DOOR_COUNTS["hand_not_at_the_edge"] += 1
-                if not _CC_DOOR_WARNED[2]:
-                    _CC_DOOR_WARNED[2] = True
-                    logger.error("cc_cause_seed: hand %r was stated with door %r; a hand is recorded at the edge "
-                                 "only, so none is recorded", _h, _d)
-            hn = 0
-        if (_d is not None and dn == 0) or (_h is not None and _CC_HANDS.get(_h, 0) == 0):
-            # [19:08, review finding 8] each unknown name is counted, both when both are unknown
-            if _d is not None and dn == 0:
-                _CC_DOOR_COUNTS["unknown_door_name"] += 1
-            if _h is not None and _CC_HANDS.get(_h, 0) == 0:
-                _CC_DOOR_COUNTS["unknown_hand_name"] += 1
-            if not _CC_DOOR_WARNED[0]:
-                _CC_DOOR_WARNED[0] = True
-                logger.error("cc_cause_seed: door %r / hand %r is not a name this code knows (%s; %s): the "
-                             "stimulation is recorded as unstated", _d, _h, sorted(_CC_DOORS), sorted(_CC_HANDS))
+        dn, hn = _cc_door_hand(graph, door, hand, "cc_cause_seed")   # [2026-12-25] one place, with cc_arrive
         if hasattr(mark, "door_stats"):
             k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
                               _cc_source_id(key) if key is not None else None, dn, hn))
@@ -5817,6 +5860,130 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
             _CC_CAUSE_WARNED[0] = True
             logger.error("cc_cause_seed failed (%r): nothing was marked", exc)
         return 0
+
+
+# [2026-12-25] THE ARRIVAL LINE (design: docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md).
+# An arrival's pieces reach the mind one after another over the mind's own steps, in the order they came. The line
+# lives in the synapse store (it holds only the order); this is its one caller.
+_CC_ARRIVE_KEYS = ("arrivals_handed_over", "pieces_handed_over", "items_handed_over", "pieces_released",
+                   "items_landed", "items_whose_node_was_gone", "steps_held_by_a_declined_step",
+                   "arrivals_refused_by_the_store", "steps_with_two_causes_released", "steps_held_asleep",
+                   "arrivals_handed_over_while_pieces_waited", "pieces_waiting_at_those_moments",
+                   "longest_line_in_pieces", "steps_held_mark_absent_or_busy", "pieces_saved", "pieces_restored")
+_CC_ARRIVE_COUNTS = {"asked_while_off": 0, "asked_while_refused": 0, "failed": 0, "pieces_empty_left_out": 0,
+                     "items_without_current_left_out": 0, "hold_failed": 0}
+_CC_ARRIVE_WARNED = [None, False]
+
+
+def cc_arrive_params() -> dict:
+    """[2026-12-25] CC_NG_ARRIVE_IN_ORDER: 1 = an arrival handed to cc_arrive goes onto the line. Unset or 0 = off.
+    Any other value is not bent to the nearest one: on = -1, refused and said."""
+    raw = os.environ.get("CC_NG_ARRIVE_IN_ORDER", "").strip()
+    return {"on": 1 if raw == "1" else 0 if raw in ("", "0") else -1, "raw": raw}
+
+
+def _cc_arrive_sync(graph, mark) -> bool:
+    """Whether the arrival line is in force on this graph, by what CC_NG_ARRIVE_IN_ORDER says and what the graph can
+    honour. What was asked and why it was refused are kept on the graph for the status; a refusal is said once per
+    reason. Never raises."""
+    try:
+        _ap = cc_arrive_params()
+        on, why = int(_ap["on"]), None
+        if on:
+            cfg = getattr(graph, "config", None)
+            store = getattr(graph, "synapses", None)
+            if on == -1:
+                why = "the value %r is not 0 or 1" % (_ap["raw"],)
+            elif not hasattr(store, "arrive_hand"):
+                why = "the synapse store has no arrival line (an older ng_tract, or not the native store)"
+            elif not (isinstance(cfg, dict) and cfg.get("native_propagation_enabled")
+                      and getattr(graph, "_native_nodes", False)):
+                why = "the native delivery pass is off (native_propagation_enabled with the native node store): the line is released there"
+            elif mark is None:
+                why = "regulation follows cause is off (CC_NG_HOMEO_CAUSE): a piece is never released without its record"
+            elif not hasattr(mark, "door_stats"):
+                why = "the installed ng_tract's mark does not carry the door"
+        ok = on == 1 and why is None
+        graph.__dict__["_cc_arrive_state"] = {"asked": on, "refused": why, "in_force": ok}
+        if why is not None and _CC_ARRIVE_WARNED[0] != why:
+            _CC_ARRIVE_WARNED[0] = why
+            logger.error("CC_NG_ARRIVE_IN_ORDER=%s is REFUSED: %s. Arrivals reach the mind as before", _ap["raw"], why)
+        return ok
+    except Exception as exc:  # noqa: BLE001
+        try:
+            graph.__dict__["_cc_arrive_state"] = {"asked": None, "refused": "could not be set: %s" % type(exc).__name__,
+                                                  "in_force": False}
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
+def cc_arrive(graph, pieces, source=None, door=None, hand=None) -> int:
+    """[2026-12-25] Hand an arrival to the mind's arrival line: `pieces` in the ORDER THEY CAME (position is the only
+    order: nothing here sorts), each a sequence of (node id, current) stimulated together. One piece is released per
+    step the mind's clock takes (the store's delivery pass lays the charge, the regulator's note and the seed with
+    this cause, door and hand). `source` / `door` / `hand` as cc_cause_seed. An item with no id or a current of 0 or
+    less is no input and is left out (counted), as there; a piece left empty is left out (counted).
+    It hands over and does nothing else: no charge is laid and no seed made here. Returns how many pieces were
+    queued; 0 when the line is off or refused (the caller then does what it did before), or on a failure (counted,
+    said once). Takes the step lock itself (re-entrant), as a stimulation does."""
+    try:
+        lock = getattr(graph, "_step_lock", None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            mark = cc_cause_mark(graph)            # also brings the line's own state up to date (_cc_arrive_sync)
+            st = graph.__dict__.get("_cc_arrive_state") or {}
+            if not st.get("in_force"):
+                _CC_ARRIVE_COUNTS["asked_while_refused" if st.get("refused") else "asked_while_off"] += 1
+                return 0
+            out = []
+            for piece in pieces:
+                kept = []
+                for it in piece:
+                    nid, cur = it[0], float(it[1])
+                    if nid and cur > 0.0:
+                        kept.append((str(nid), cur))
+                    else:
+                        _CC_ARRIVE_COUNTS["items_without_current_left_out"] += 1
+                if kept:
+                    out.append(kept)
+                else:
+                    _CC_ARRIVE_COUNTS["pieces_empty_left_out"] += 1
+            if not out:
+                return 0
+            key = source if source is not None else graph.__dict__.get("_evoked_source")
+            dn, hn = _cc_door_hand(graph, door, hand, "cc_arrive")
+            return int(graph.synapses.arrive_hand(out, _cc_source_id(key) if key is not None else None, dn, hn,
+                                                  time.monotonic()))
+        finally:
+            if lock is not None:
+                lock.release()
+    except BaseException as exc:  # noqa: BLE001 -- handing an arrival over must never break the door it came by
+        if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
+            raise
+        _CC_ARRIVE_COUNTS["failed"] += 1
+        if not _CC_ARRIVE_WARNED[1]:
+            _CC_ARRIVE_WARNED[1] = True
+            logger.error("cc_arrive failed (%r): nothing was queued", exc)
+        return 0
+
+
+def cc_arrive_hold(graph, on):
+    """[2026-12-25] Hold the arrival line (the mind is asleep: ordinary pieces wait and are released on waking, in
+    their order) or let it run. Returns what the hold was before (None = this store has no line, or the call
+    failed, counted). A caller that holds puts back what it found, in a `finally`."""
+    try:
+        store = getattr(graph, "synapses", None)
+        if not hasattr(store, "arrive_hold"):
+            return None
+        was = bool(store.arrive_holding())
+        store.arrive_hold(bool(on))
+        return was
+    except Exception as exc:  # noqa: BLE001
+        _CC_ARRIVE_COUNTS["hold_failed"] += 1
+        logger.error("cc_arrive_hold(%r) failed (%r)", on, exc)
+        return None
 
 
 # [2026-12-24 19:08] The act the mind performed: it put a composed context out (design "what arrived, and what the
@@ -6312,6 +6479,9 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
         res["stopped"] = "off"
         return res
     t0 = time.monotonic()
+    # [2026-12-25] the replay steps the mind itself: ordinary pieces on the arrival line wait through it and are
+    # released on waking, in their order (the hold is put back as it was found, in the finally below)
+    _held_before = cc_arrive_hold(graph, True)
     try:
         if cc_cause_mark(graph) is None:
             res["stopped"] = "regulation follows cause is off"
@@ -6404,6 +6574,8 @@ def cc_sleep_replay(graph, since_ts: int, should_stop=None, params=None) -> dict
         logger.error("cc_sleep_replay failed (%r): the sleep goes on without it", exc)
     finally:
         graph.__dict__.pop("_cc_replay_floor", None)
+        if _held_before is not None:
+            cc_arrive_hold(graph, _held_before)
         res["seconds"] = round(time.monotonic() - t0, 2)
     return res
 
