@@ -955,13 +955,21 @@ class _MarkD(_MarkS):
     def door_stats(self):
         return ((0, 3, 1, 2), (0, 5, 1, 2), 4, 7, 1, 0)
 
+    # [2026-12-24 19:08] the act record's stand-in: keeps what it was handed
+    def act(self, nodes, ids, ts, cue=None, present=None):
+        self.__dict__.setdefault("acts_said", []).append((list(ids), ts, cue, present))
+        return (len(ids), 0)
+
+    def act_stats(self):
+        return (2, 9, 1, 2, 5)
+
 
 @pytest.fixture
 def door_mark(fake_mark, monkeypatch):
     monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkD))
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
     monkeypatch.setattr(org, "_CC_DOOR_COUNTS", {k: 0 for k in org._CC_DOOR_COUNTS})
-    monkeypatch.setattr(org, "_CC_DOOR_WARNED", [False, False])
+    monkeypatch.setattr(org, "_CC_DOOR_WARNED", [False] * len(org._CC_DOOR_WARNED))
     g = _G(_Store())
     return g, org.cc_cause_mark(g)
 
@@ -974,7 +982,7 @@ def test_the_door_and_the_hand_reach_the_mark_as_said_by_the_caller(door_mark):
     org.cc_cause_seed(g, ["d"], door="relived")
     org.cc_cause_seed(g, ["e"])                                   # nobody said: unstated
     assert m.doors == [(["a"], 1, 2), (["b"], 1, 1), (["c"], 2, 0), (["d"], 3, 0), (["e"], 0, 0)]
-    assert org._CC_DOOR_COUNTS == {"unknown_door_name": 0, "unknown_hand_name": 0, "wheel_without_doors": 0}
+    assert set(org._CC_DOOR_COUNTS.values()) == {0}
 
 
 def test_a_driver_that_cannot_pass_arguments_leaves_the_door_on_the_graph(door_mark):
@@ -994,6 +1002,83 @@ def test_a_name_this_code_does_not_know_is_counted_and_logged_not_silent(door_ma
     assert m.doors == [(["a"], 0, 0), (["b"], 1, 0)]              # recorded, as unstated
     assert org._CC_DOOR_COUNTS["unknown_door_name"] == 1 and org._CC_DOOR_COUNTS["unknown_hand_name"] == 1
     assert len([r for r in caplog.records if "is not a name this code knows" in r.getMessage()]) == 1
+    # [2026-12-24 19:08, outside review finding 8] both unknown at once: BOTH are counted (only the door was)
+    org.cc_cause_seed(g, ["c"], door="window", hand="foot")
+    assert org._CC_DOOR_COUNTS["unknown_door_name"] == 2 and org._CC_DOOR_COUNTS["unknown_hand_name"] == 2
+
+
+def test_a_hand_is_recorded_at_the_edge_only(door_mark, caplog):
+    """[2026-12-24 19:08, outside review finding 4] The Tonic's drive (or a replay) running inside an edge caller's
+    hold leaves its own door on the graph and the edge caller's hand is still there: the seed took that hand."""
+    import logging
+    g, m = door_mark
+    g.__dict__["_evoked_door"], g.__dict__["_evoked_hand"] = "thread", "nudge"     # as the nested drive leaves them
+    g.__dict__["_evoked_seed"](["a"])
+    g.__dict__["_evoked_door"] = "relived"
+    g.__dict__["_evoked_seed"](["b"])
+    g.__dict__["_evoked_door"] = "edge"
+    g.__dict__["_evoked_seed"](["c"])                              # at the edge the hand IS the seed's
+    assert m.doors == [(["a"], 2, 0), (["b"], 3, 0), (["c"], 1, 1)]
+    assert org._CC_DOOR_COUNTS["hand_not_at_the_edge"] == 0        # nothing was STATED wrongly
+    with caplog.at_level(logging.ERROR):
+        org.cc_cause_seed(g, ["d"], door="thread", hand="deposit")     # stated wrongly: counted, said, no hand
+        org.cc_cause_seed(g, ["e"], door="thread", hand="deposit")
+    assert m.doors[-2:] == [(["d"], 2, 0), (["e"], 2, 0)]
+    assert org._CC_DOOR_COUNTS["hand_not_at_the_edge"] == 2
+    assert len([r for r in caplog.records if "at the edge" in r.getMessage()]) == 1
+
+
+def test_a_seed_that_fails_is_counted_every_time(door_mark):
+    """[2026-12-24 19:08, outside review finding 8] The failure was said once and counted nowhere."""
+    g, m = door_mark
+    m.seed = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no"))
+    assert org.cc_cause_seed(g, ["a"], door="edge") == 0 and org.cc_cause_seed(g, ["b"], door="edge") == 0
+    assert org._CC_DOOR_COUNTS["seed_failed"] == 2
+    assert org.cc_cause_stats(g)["door_seed_failed"] == 2
+
+
+def test_an_act_returned_is_one_event_and_an_act_only_composed_is_a_count(door_mark, monkeypatch):
+    """[2026-12-24 19:08] design section 12 with law review 4: the mark records the act of putting a context out only
+    when the host says it went back to the harness; composed-only is counted. The cue's cause and the present
+    cause are handed on as they stand; nothing is stimulated."""
+    g, m = door_mark
+    monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
+    assert org.cc_act_said(g, ["a", "b"], cue_cause=77) == 0                  # composed, not returned
+    assert "acts_said" not in m.__dict__ and org._CC_ACTS["composed_not_returned"] == 1
+    g.__dict__["_surfacing_cause"] = 5
+    assert org.cc_act_said(g, ["a", "", "b"], cue_cause=77, returned=True) == 2
+    assert m.acts_said == [(["a", "b"], g.timestep, 77, 5)]
+    g.__dict__.pop("_surfacing_cause")
+    assert org.cc_act_said(g, ["a"], returned=True) == 1 and m.acts_said[-1][2:] == (None, None)
+    assert org.cc_act_said(g, [], returned=True) == 0 and org._CC_ACTS["empty"] == 1
+    assert len(m.seeds) == 0                                                   # saying an act seeds nothing
+    out = org.cc_cause_stats(g)
+    assert out["act_record"] is True and (out["act_events"], out["act_nodes"], out["act_unknown_ids"],
+                                           out["act_events_held"], out["act_events_aged_out"]) == (2, 9, 1, 2, 5)
+    assert (out["act_said_recorded"], out["act_said_composed_not_returned"], out["act_said_empty"]) == (2, 1, 1)
+
+
+def test_an_act_that_cannot_be_recorded_is_counted_and_said(fake_mark, monkeypatch, caplog):
+    import logging
+    import threading
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkS))     # a wheel without acts
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
+    g = _G(_Store()); org.cc_cause_mark(g)
+    with caplog.at_level(logging.WARNING):
+        assert org.cc_act_said(g, ["a"], returned=True) == 0
+        g2 = _G(_Store())                                                       # no mark at all
+        assert org.cc_act_said(g2, ["a"], returned=True) == 0
+    assert org._CC_ACTS["no_function"] == 1 and org._CC_ACTS["mark_off"] == 1
+    assert len([r for r in caplog.records if "NOT recorded" in r.getMessage()]) == 2
+    assert org.cc_cause_stats(g)["act_record"] is False
+    monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkD))
+    g3 = _G(_Store()); org.cc_cause_mark(g3)
+    g3._step_lock = threading.Lock()
+    g3._step_lock.acquire()                                                     # a step holds the mind
+    assert org.cc_act_said(g3, ["a"], returned=True, lock_wait_s=0.01) == 0 and org._CC_ACTS["lock_busy"] == 1
+    g3._step_lock.release()
+    assert org.cc_act_said(g3, ["a"], returned=True, lock_wait_s=0.01) == 1 and not g3._step_lock.locked()
 
 
 def test_a_wheel_without_the_door_record_still_lays_the_mark_and_says_so(fake_mark, monkeypatch, caplog):
@@ -1001,7 +1086,7 @@ def test_a_wheel_without_the_door_record_still_lays_the_mark_and_says_so(fake_ma
     monkeypatch.setitem(sys.modules, "ng_tract", types.SimpleNamespace(EvokedMark=_MarkS))
     monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
     monkeypatch.setattr(org, "_CC_DOOR_COUNTS", {k: 0 for k in org._CC_DOOR_COUNTS})
-    monkeypatch.setattr(org, "_CC_DOOR_WARNED", [False, False])
+    monkeypatch.setattr(org, "_CC_DOOR_WARNED", [False] * len(org._CC_DOOR_WARNED))
     g = _G(_Store()); m = org.cc_cause_mark(g)
     with caplog.at_level(logging.ERROR):
         assert org.cc_cause_seed(g, ["a"], door="edge", hand="deposit") == 1
@@ -1042,7 +1127,11 @@ def test_the_door_counts_are_in_the_cause_status(door_mark):
     out = org.cc_cause_stats(g)
     assert out["door_record"] is True
     assert (out["door_seeds_unstated"], out["door_seeds_edge"], out["door_seeds_thread"], out["door_seeds_relived"]) == (0, 3, 1, 2)
-    assert (out["door_nodes_edge"], out["door_events_held"], out["door_events_aged_out"], out["door_asked_and_mixed"]) == (5, 4, 7, 1) and out["door_asked_and_none"] == 0
+    assert (out["door_nodes_edge"], out["door_events_held"], out["door_events_aged_out"]) == (5, 4, 7)
+    # [2026-12-24 19:08] a mark carries its door; the two "asked and ..." counts went with the inference they counted
+    assert out["door_groups_passed_mixed"] == 1 and out["door_seeds_landed_on_nothing"] == 0
+    assert "door_asked_and_mixed" not in out and "door_asked_and_none" not in out
+    assert out["door_tonic_drives_reach_the_record"] is False     # this stand-in mind has no unified Tonic
     assert out["door_wheel_without_doors"] == 0 and out["door_unknown_door_name"] == 0
 
 
@@ -1077,14 +1166,82 @@ def test_on_the_real_wheel_the_door_is_recorded_when_it_happens_and_read_back(mo
     assert st["door_record"] is True and st["door_events_held"] == 3 and st["door_wheel_without_doors"] == 0
     with pytest.raises(ValueError):
         m.seed(g.nodes, ["seed"], t2, None, 9, 0)             # a door the record does not know is refused, not stored
+    # [2026-12-24 19:08, outside review finding 9] a seed call none of whose ids is a node: counted, no event
+    if len(m.door_stats()) == 6 and hasattr(m, "act"):
+        held = m.door_stats()[2]
+        org.cc_cause_seed(g, ["nobody"], [1.0], source="turn-1", door="edge", hand="nudge")
+        assert m.door_stats()[5] == 1 and m.door_stats()[2] == held
+        assert org.cc_cause_stats(g)["door_seeds_landed_on_nothing"] == 1
 
 
-def _group_door_run(g, door, source="turn-9", again=None):
-    """Seed the group's two members through one door, let the group bring its target up, read the target's door."""
+def test_on_the_real_wheel_a_mark_passed_along_a_link_carries_the_door_of_the_input_it_took_its_cause_from(monkeypatch):
+    """[2026-12-24 19:08, outside review finding 1] The door is part of the mark and travels with the cause. A later
+    seed of the SAME cause through another door, on a node that has nothing to do with this path, changes nothing
+    (read from the seeds in reach it made the answer "mixed", or a definite wrong door)."""
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "act"):
+        pytest.skip("this ng_tract wheel infers a mark's door instead of carrying it")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    g.step()
+    cur = 2.0 * float(g.nodes["seed"].threshold)
+    org.cc_cause_seed(g, ["seed"], [cur], source="turn-1", door="edge", hand="nudge")
+    g.stimulate("seed", cur)
+    g.step()                                                  # seed fires
+    org.cc_cause_seed(g, ["bgx"], [1.0], source="turn-1", door="relived")      # the same cause, re-lived, elsewhere
+    g.stimulate("t1", 2.0 * float(g.nodes["t1"].threshold))
+    g.step(); g.step()                                        # t1 fires with seed's current landed on it
+    t = int(g.timestep)
+    assert m.depths(g.nodes, ["seed", "t1", "bgx"], t) == [0, 1, 0]
+    assert m.doors(g.nodes, ["seed", "t1", "bgx"], t) == [1, 1, 3]
+    assert m.door_stats()[4] == 0                             # nothing was mixed
+
+
+def test_on_the_real_wheel_an_act_is_an_event_of_its_own_and_stimulates_nothing(monkeypatch):
+    """[2026-12-24 19:08] design section 12: the act record holds the step, the cue's cause, the present cause and
+    the nodes put out; it lays no mark and gives no charge; an id that is no node is counted."""
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "act"):
+        pytest.skip("this ng_tract wheel has no act record")
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    g.step()
+    t = int(g.timestep)
+    v0 = [float(g.nodes[n].voltage) for n in ("t1", "t2")]
+    org.cc_surfacing_present(g, "turn-7")
+    cue = org.cc_cue_cause("what the cue said")
+    assert org.cc_act_said(g, ["t1", "t2", "nobody"], cue_cause=cue, returned=True) == 2
+    assert org.cc_act_said(g, ["t1"], cue_cause=cue) == 0                      # composed only: no event
+    assert m.acts(g.nodes, ["t1", "t2", "seed", "nobody"], t) == [
+        [(t, cue, org._cc_source_id("turn-7"))], [(t, cue, org._cc_source_id("turn-7"))], [], []]
+    assert m.act_stats()[:4] == (1, 2, 1, 1)
+    assert m.depths(g.nodes, ["t1", "t2"], t) == [-1, -1]                      # no mark was laid
+    assert m.doors(g.nodes, ["t1", "t2"], t) == [-1, -1]
+    assert [float(g.nodes[n].voltage) for n in ("t1", "t2")] == v0             # no charge was given
+    assert m.arrivals(g.nodes, ["t1"], t) == [[]]                              # and it is not a stimulation
+    g.step()
+    assert m.acts(g.nodes, ["t1"], int(g.timestep)) == [[]]                    # nothing was put out THIS step
+    assert [a[0] for a in m.acts(g.nodes, ["t1"], int(g.timestep), 5)[0]] == [t]
+    st = org.cc_cause_stats(g)
+    assert (st["act_events"], st["act_nodes"], st["act_unknown_ids"], st["act_events_held"]) == (1, 2, 1, 1)
+    assert (st["act_said_recorded"], st["act_said_composed_not_returned"]) == (1, 1)
+
+
+def _group_door_run(g, door, source="turn-9", again=None, door2=None):
+    """Seed the group's two members (through one door, or m2 through `door2`), let the group bring its target up,
+    read the doors. `again`: the same cause seeded once more through another door on a node outside the group."""
     g.step()
     for nid in ("m1", "m2"):
         cur = 2.0 * float(g.nodes[nid].threshold)
-        org.cc_cause_seed(g, [nid], [cur], source=source, door=door, hand="deposit" if door == "edge" else None)
+        d = door2 if (door2 and nid == "m2") else door
+        org.cc_cause_seed(g, [nid], [cur], source=source, door=d, hand="deposit" if d == "edge" else None)
         g.stimulate(nid, cur)
     if again:                                                 # the same cause, a second door, inside the reach
         org.cc_cause_seed(g, ["other"], [1.0], source=source, door=again)
@@ -1093,13 +1250,14 @@ def _group_door_run(g, door, source="turn-9", again=None):
     g.step(); g.step()
     mark = g.__dict__["_cc_cause_state"][1]
     t = int(g.timestep)
-    return (mark.depths(g.nodes, ["m1", "tgt"], t), mark.doors(g.nodes, ["m1", "tgt"], t), mark.door_stats())
+    return (mark.depths(g.nodes, ["m1", "tgt"], t), mark.doors(g.nodes, ["m1", "m2", "tgt"], t), mark.door_stats())
 
 
 def test_on_the_real_wheel_a_mark_passed_through_a_group_reads_the_door_of_its_cause(monkeypatch):
-    """[2026-12-24 law review 3, finding 2] A group passes the cause on to what it brings up; the target's mark carries
-    no door of its own, so its door is read from the seeds of its cause: through the edge, through the thread, and
-    "mixed" (never a guess) when the one cause came through two doors inside the reach."""
+    """[2026-12-24 law review 3, finding 2; re-formed 19:08 after the outside review] A group passes the cause on to
+    what it brings up, and the door with it: the door its members carry that cause by. Members that carry the one
+    cause through DIFFERENT doors pass "mixed" (never a guess), counted. A seed of the same cause through another
+    door on a node outside the group mixes nothing: it is not how the cause reached the target."""
     import ng_tract
     if not hasattr(ng_tract.EvokedMark, "door_stats"):
         pytest.skip("this ng_tract wheel has no door record")
@@ -1112,10 +1270,17 @@ def test_on_the_real_wheel_a_mark_passed_through_a_group_reads_the_door_of_its_c
         assert org.cc_enable_cause(g) is True
         depths, doors, _ = _group_door_run(g, door)
         assert depths == [0, 1], (door, depths)               # the target was marked THROUGH the group
-        assert doors == [want, want], (door, doors)
+        assert doors == [want, want, want], (door, doors)
+    if not hasattr(ng_tract.EvokedMark, "act"):
+        pytest.skip("this ng_tract wheel infers a mark's door instead of carrying it")
     g = _group_mind()
     assert org.cc_enable_cause(g) is True
     depths, doors, stats = _group_door_run(g, "edge", again="relived")
     assert depths == [0, 1]
-    assert doors == [-3, -3]                                  # one cause, two doors in reach: mixed, for seed and target
-    assert stats[4] >= 2 and stats[5] == 0                    # counted as mixed; never "no seed on record"
+    assert doors == [1, 1, 1] and stats[4] == 0               # a seed elsewhere is not this path: nothing mixed
+    g = _group_mind()
+    assert org.cc_enable_cause(g) is True
+    depths, doors, stats = _group_door_run(g, "edge", door2="relived")
+    assert depths == [0, 1]
+    assert doors == [1, 3, -3]                                # each member its own door; the target: mixed
+    assert stats[4] == 1                                      # counted once, where the group passed it on
