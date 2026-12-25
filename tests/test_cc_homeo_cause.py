@@ -1,6 +1,11 @@
 """Regulation follows cause (TRIAL, CC_NG_HOMEO_CAUSE): the engine side.
 
 # ---- Changelog ----
+# [2026-12-25 05:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11; door set, fourth outside review finding 1) -- a spike already sent
+# What: one new case (another cause seeded on the node whose spike is on its way: the receiver keeps the first cause
+#       and door); the same-cause case now reads the edge for the receiver (it read "mixed").
+# Why:  law review 11 condition 1: a test that fails on wheel b927132 (both do, on wheel_door5).
+# How:  the real wheel, the normal step; needs ng-tract-rs 9d15865 (wheel_door6).
 # [2026-12-04] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, regulation proposal 2026-12-04) -- CREATE
 # What: off by default (no mark, no hook, the store never called); on: one mark, given to the store once, a seed hook
 #       on the graph; a changed setting or a new store is followed; a store that cannot take a mark logs once; the
@@ -1407,10 +1412,42 @@ def test_on_the_real_wheel_a_node_seeded_again_through_another_door_never_passes
     assert m.depths(g.nodes, ["seed", "t1"], t) == [0, 1]
     doors = m.doors(g.nodes, ["seed", "t1"], t)
     assert doors[1] != 3, "t1 was brought up by the edge arrival and reads as re-lived"
-    assert doors == [-3, -3]
+    # [2026-12-25, fourth outside review finding 1] A's firing is read from the record made when it fired: it carried
+    # the edge then, so B reads the edge (before: "mixed", from A's slot as it stood after the second seed)
+    assert doors == [-3, 1]
     assert m.ring_stats()[0] == 1 and org.cc_cause_stats(g)["door_seeds_made_a_mark_mixed"] == 1
     # the stimulations themselves are still told apart, each with its own door
     assert [(a[2]) for a in m.arrivals(g.nodes, ["seed"], t, 5)[0]] == [1, 3]
+
+
+def test_on_the_real_wheel_a_spike_already_sent_keeps_its_cause_when_another_cause_is_seeded_on_its_node(monkeypatch):
+    """[2026-12-25] Fourth outside review, finding 1 (law review 11 condition 1): A is stimulated by one cause at the
+    edge and fires; before its spike lands on B, ANOTHER cause is seeded on A through another door. B was brought up
+    by the first cause's arrival. The wheel before this read A's slot as it stood and gave B the later cause and
+    door. A's firing is now read from the record made when it fired."""
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "act"):
+        pytest.skip("this ng_tract wheel infers a mark's door instead of carrying it")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    g.step()
+    cur = 2.0 * float(g.nodes["seed"].threshold)
+    org.cc_cause_seed(g, ["seed"], [cur], source="turn-1", door="edge", hand="nudge")
+    g.stimulate("seed", cur)
+    g.step()                                                  # seed fires under turn-1; its spike is on its way to t1
+    org.cc_cause_seed(g, ["seed"], [1.0], source="turn-2", door="relived")     # another cause, the same node
+    g.stimulate("t1", 2.0 * float(g.nodes["t1"].threshold))
+    g.step(); g.step()
+    t = int(g.timestep)
+    one, two = org._cc_source_id("turn-1"), org._cc_source_id("turn-2")
+    assert m.depths(g.nodes, ["seed", "t1"], t) == [0, 1]
+    assert m.sources(g.nodes, ["seed", "t1"], t) == [two, one], "t1 was brought up by turn-1's arrival"
+    assert m.doors(g.nodes, ["seed", "t1"], t) == [3, 1]
+    assert m.door_stats()[4] == 0 and m.ring_stats()[0] == 0  # nothing mixed: two causes, each its own
 
 
 def test_on_the_real_wheel_an_act_said_late_is_kept_at_the_step_it_happened_and_old_news_is_not_kept(monkeypatch):
