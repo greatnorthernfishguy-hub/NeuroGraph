@@ -1077,3 +1077,45 @@ def test_on_the_real_wheel_the_door_is_recorded_when_it_happens_and_read_back(mo
     assert st["door_record"] is True and st["door_events_held"] == 3 and st["door_wheel_without_doors"] == 0
     with pytest.raises(ValueError):
         m.seed(g.nodes, ["seed"], t2, None, 9, 0)             # a door the record does not know is refused, not stored
+
+
+def _group_door_run(g, door, source="turn-9", again=None):
+    """Seed the group's two members through one door, let the group bring its target up, read the target's door."""
+    g.step()
+    for nid in ("m1", "m2"):
+        cur = 2.0 * float(g.nodes[nid].threshold)
+        org.cc_cause_seed(g, [nid], [cur], source=source, door=door, hand="deposit" if door == "edge" else None)
+        g.stimulate(nid, cur)
+    if again:                                                 # the same cause, a second door, inside the reach
+        org.cc_cause_seed(g, ["other"], [1.0], source=source, door=again)
+    g.step()                                                 # the members fire and the group with them
+    g.stimulate("tgt", 2.0 * float(g.nodes["tgt"].threshold))    # tgt then fires, driven by the group
+    g.step(); g.step()
+    mark = g.__dict__["_cc_cause_state"][1]
+    t = int(g.timestep)
+    return (mark.depths(g.nodes, ["m1", "tgt"], t), mark.doors(g.nodes, ["m1", "tgt"], t), mark.door_stats())
+
+
+def test_on_the_real_wheel_a_mark_passed_through_a_group_reads_the_door_of_its_cause(monkeypatch):
+    """[2026-12-24 law review 3, finding 2] A group passes the cause on to what it brings up; the target's mark carries
+    no door of its own, so its door is read from the seeds of its cause: through the edge, through the thread, and
+    "mixed" (never a guess) when the one cause came through two doors inside the reach."""
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "door_stats"):
+        pytest.skip("this ng_tract wheel has no door record")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_CAUSE_GROUPS", "1")
+    for door, want in (("edge", 1), ("thread", 2), ("relived", 3)):
+        g = _group_mind()
+        assert org.cc_enable_cause(g) is True
+        depths, doors, _ = _group_door_run(g, door)
+        assert depths == [0, 1], (door, depths)               # the target was marked THROUGH the group
+        assert doors == [want, want], (door, doors)
+    g = _group_mind()
+    assert org.cc_enable_cause(g) is True
+    depths, doors, stats = _group_door_run(g, "edge", again="relived")
+    assert depths == [0, 1]
+    assert doors == [-3, -3]                                  # one cause, two doors in reach: mixed, for seed and target
+    assert stats[4] >= 2 and stats[5] == 0                    # counted as mixed; never "no seed on record"
