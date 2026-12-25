@@ -3,6 +3,14 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 05:31] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the arrival line after its second outside review (REJECT, eleven)
+# What: (6) _cc_tally_seed_sync follows the mind's seed as well as its store (a restore in place with another
+#       spont_seed kept the old draws). Count names as the store now counts: pieces_captured_for_the_last_save (was
+#       pieces_in_the_last_save: a failed write is not known to the store), causes_given_a_fresh_number (was
+#       arrivals_given_a_fresh_cause_after_a_restore: one number per cause, after a restore or a replaced mark),
+#       arrivals_whose_cause_was_set_aside_mark_replaced (new).
+# Why:  design docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md section 15.
+# How:  needs ng-tract-rs with 25 line counts. A graph the organism does not run keeps the count's default seed.
 # [2026-12-25 03:59] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the arrival line after its first outside review (REJECT, nine)
 #       and law review 12
 # What: (1) _cc_arrive_sync tells the STORE whether the line is in force (arrive_set_on): switched off or refused,
@@ -5887,10 +5895,12 @@ _CC_ARRIVE_KEYS = ("arrivals_handed_over", "pieces_handed_over", "items_handed_o
                    "items_landed", "items_whose_node_was_gone", "steps_held_by_a_declined_step",
                    "arrivals_refused_no_cause_mark", "steps_with_two_causes_released", "steps_held_asleep",
                    "arrivals_handed_over_while_pieces_waited", "pieces_waiting_at_those_moments",
-                   "longest_line_in_pieces", "steps_held_no_cause_mark", "pieces_in_the_last_save", "pieces_restored",
+                   "longest_line_in_pieces", "steps_held_no_cause_mark", "pieces_captured_for_the_last_save",
+                   "pieces_restored",
                    "arrivals_refused_mark_busy", "arrivals_refused_line_not_in_force", "steps_held_line_not_in_force",
                    "steps_held_mark_busy", "steps_held_cause_ledger_off", "items_refused_no_usable_current",
-                   "holds_let_go_never_taken", "arrivals_given_a_fresh_cause_after_a_restore")
+                   "holds_let_go_never_taken", "causes_given_a_fresh_number",
+                   "arrivals_whose_cause_was_set_aside_mark_replaced")
 _CC_ARRIVE_COUNTS = {"asked_while_off": 0, "asked_while_refused": 0, "failed": 0, "pieces_empty_left_out": 0,
                      "items_without_current_left_out": 0, "hold_failed": 0}
 _CC_ARRIVE_WARNED = [None, False]
@@ -5947,16 +5957,19 @@ def _cc_arrive_sync(graph, mark) -> bool:
 
 def _cc_tally_seed_sync(graph) -> None:
     """[2026-12-25] The pending-pair count draws the order of a cell's places among partners of ONE step (ng-tract-rs
-    CofireTally). Its draws are its own stream, derived once per graph from the mind's own seed (config spont_seed)
-    and moving no other generator. Never raises; a store without it is left alone."""
+    CofireTally). Its draws are its own stream, derived from the mind's own seed (config spont_seed, which so seeds
+    these draws too) and moving no other generator; told again when the store or the seed is another ([05:31] a
+    restore in place with another seed kept the old draws). Never raises; a store without it is left alone."""
     try:
-        if graph.__dict__.get("_cc_tally_seed_done") is getattr(graph, "synapses", None):
+        store = getattr(graph, "synapses", None)
+        seed = int((getattr(graph, "config", None) or {}).get("spont_seed", 0) or 0)
+        done = graph.__dict__.get("_cc_tally_seed_done")
+        if isinstance(done, tuple) and done[0] is store and done[1] == seed:
             return
-        fn = getattr(graph.synapses, "cofire_tally_draw_seed", None)
+        fn = getattr(store, "cofire_tally_draw_seed", None)
         if fn is not None:
-            seed = int((getattr(graph, "config", None) or {}).get("spont_seed", 0) or 0)
             fn(((seed + 1) * 0x9E3779B97F4A7C15 + 0x5EED) & 0xFFFFFFFFFFFFFFFF)
-        graph.__dict__["_cc_tally_seed_done"] = graph.synapses
+        graph.__dict__["_cc_tally_seed_done"] = (store, seed)
     except Exception as exc:  # noqa: BLE001
         logger.error("_cc_tally_seed_sync failed (%r): the count's draws keep their default seed", exc)
 

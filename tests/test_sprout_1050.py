@@ -1,7 +1,8 @@
 # ---- Changelog ----
 # [2026-12-25 04:41] DudeMan CC -- the native count now DRAWS a cell's places among partners of one step (arrival
 #   design s13). Bit-identity with the Python tally is a statement about the given-order rule: the whole-run parity
-#   test withholds the steps from the native count (NF._cofire_tally_offer_native). The deterministic whole run goes
+#   test withholds the steps from the native count (NF._cofire_tally_takes_steps; [05:31] the steps go WITH the feed,
+#   the separate offer call is gone). The deterministic whole run goes
 #   to 60 rounds: with drawn places seed 0 sprouts nothing in 30 (measured 12-25, drawn against given order, seeds
 #   0 to 3: 0/1, 2/2, 6/5, 5/4 links at 30 rounds; 3/9, 5/9, 10/8, 15/15 at 60).
 # [2026-11-13] DudeMan CC -- native tick piece 1 (#1221): a miss is driven through Graph._cleanup_predictions
@@ -210,7 +211,7 @@ def test_partner_table_is_bounded_and_only_retracted_slots_are_replaced(impl):
     held = [x[0] for x in dict(g.cofire_tally_state())["n00"]]
     # three partners of ONE step for two places. The Python tally: first come (dict order). The native count
     # [2026-12-25]: two of the three, drawn (before, the same dict order: the store's order decided who was kept).
-    if impl == "fallback" or not hasattr(g.synapses, "cofire_tally_offer"):
+    if impl == "fallback" or not hasattr(g.synapses, "cofire_tally_draw_seed"):
         assert held == ["n01", "n02"]
     assert len(held) == 2 and set(held) < {"n01", "n02", "n03"}
     (out,) = {"n01", "n02", "n03"} - set(held)
@@ -430,7 +431,7 @@ def test_whole_run_native_equals_fallback(mode, seed, monkeypatch):
     start = P1.built_bytes(seed)
     cfg = dict(TALLY, **DISUSE)
     act = tally_workload(30)
-    monkeypatch.setattr(NF, "_cofire_tally_offer_native", lambda store: None)      # the given-order rule on both
+    monkeypatch.setattr(NF, "_cofire_tally_takes_steps", lambda store: False)      # the given-order rule on both
     a, (la, _), ga = run(mode, start, act, seed, _prep(cfg))
     assert ga.synapses.provisional_stats()["same_step_draws"] == 0
     monkeypatch.setattr(NF, "_cofire_tally_native", lambda store: None)
@@ -448,7 +449,7 @@ def test_whole_run_tally_on_is_deterministic_and_sprouts_less(seed):
     a, (la, _), ga = run("off", start, act, seed, _prep(cfg))
     b, (lb, _), _ = run("off", start, act, seed, _prep(cfg))
     P1.compare(la, lb, [], [], a, b)
-    if hasattr(ga.synapses, "cofire_tally_offer"):
+    if hasattr(ga.synapses, "cofire_tally_draw_seed"):
         assert ga.synapses.provisional_stats()["same_step_draws"] > 0               # the drawn run is the same twice
     c, (lc, _), gc = run("off", start, act, seed, _prep(DISUSE))
     sprouted_tally = sum(x[2] for x in la if isinstance(x, tuple) and len(x) == 3 and isinstance(x[0], list))

@@ -1,4 +1,11 @@
 # ---- Changelog ----
+# [2026-12-25 05:31] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- after the line's SECOND outside review (REJECT, eleven)
+# What: one case per finding repaired that a test can reach: a replaced mark never gives a waiting unnamed arrival's
+#       number to a new one (1); two arrivals of one unnamed cause are one cause after a restore (2); a line the host
+#       cannot switch takes no restored pieces (3); a refused feed leaves nothing in the count, and a feed's steps
+#       are one per candidate (4); the draw's seed follows the mind's seed (6); a restore counts the items it leaves
+#       out (8). Count names as renamed (9). Finding 5 is a unit test in ng-tract-rs; 10 and 11 are read in the code.
+# Why:  design section 15 (docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md).
 # [2026-12-25 04:14] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- after the line's outside review and law review 12
 # What: one case per finding repaired: an anonymous arrival restored beside a new anonymous one (two causes, no shared
 #       number); the switch going off with pieces queued; the replay's hold seen DURING a replay that runs, and two
@@ -261,9 +268,9 @@ def test_waiting_pieces_are_saved_with_the_mind_and_come_back_in_order(monkeypat
     assert _run(g, 1) == {"a": [t0 + 1]}
     path = str(tmp_path / "mind.msgpack")
     g.checkpoint(path)
-    assert _st(g)["pieces_in_the_last_save"] == 2
+    assert _st(g)["pieces_captured_for_the_last_save"] == 2
     g.checkpoint(path)                                           # law review 12, 2: a second save does not add
-    assert _st(g)["pieces_in_the_last_save"] == 2
+    assert _st(g)["pieces_captured_for_the_last_save"] == 2
     assert _run(g, 3) == {"b": [t0 + 2], "c": [t0 + 3]}          # the save left the line as it was
     assert org.cc_arrive(g, _pieces(g, "e"), source="turn-9", door="edge", hand="nudge") == 1
     g.restore(path)                                              # back to: a landed, b and c waiting, e never came
@@ -275,7 +282,7 @@ def test_waiting_pieces_are_saved_with_the_mind_and_come_back_in_order(monkeypat
     assert fired == {"b": [t0 + 2], "c": [t0 + 3]}
     src = org._cc_source_id("turn-1")
     assert [e[-1] for e in _events(g, "bc")] == [(t0 + 1, src, 1, 1), (t0 + 2, src, 1, 1)]
-    assert _st(g)["arrivals_given_a_fresh_cause_after_a_restore"] == 0     # a named cause keeps its name
+    assert _st(g)["causes_given_a_fresh_number"] == 0     # a named cause keeps its name
 
 
 def test_an_anonymous_arrival_restored_never_shares_its_cause_with_a_new_anonymous_one(monkeypatch, tmp_path):
@@ -294,7 +301,7 @@ def test_an_anonymous_arrival_restored_never_shares_its_cause_with_a_new_anonymo
     (eb,), (ee,) = _events(h, "be")
     assert eb[1] >= 2 ** 31 and ee[1] >= 2 ** 31 and eb[1] != ee[1]
     s = _st(h)
-    assert s["arrivals_given_a_fresh_cause_after_a_restore"] == 1 and s["longest_line_in_pieces"] >= 1
+    assert s["causes_given_a_fresh_number"] == 1 and s["longest_line_in_pieces"] >= 1
 
 
 def test_restored_in_place_nothing_is_released_until_the_cause_ledger_is_back(monkeypatch, tmp_path):
@@ -475,3 +482,120 @@ def test_the_store_says_apart_why_it_refused_an_arrival(monkeypatch):
     assert (n[0][17], n[0][7], n[0][16], n[3]) == (1, 2, 0, 0)
     with pytest.raises(ValueError):
         st.arrive_hand([[("a", 1.0)]], 7, 9, 1, 0.0)
+
+
+def test_a_replaced_mark_never_gives_a_waiting_unnamed_arrival_s_number_to_a_new_one(monkeypatch):
+    """Second outside review, finding 1: a mark counts its own cause numbers from 2^31. With two unnamed arrivals
+    waiting, the cause mark switched off and on again (a NEW mark), two more unnamed arrivals took the same two
+    numbers: four experiences read as two."""
+    g = _mind(monkeypatch)
+    org.cc_arrive_hold(g, True)
+    for name in "ab":
+        assert org.cc_arrive(g, _pieces(g, name), door="edge", hand="nudge") == 1
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "0")
+    assert org.cc_cause_mark(g) is None
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    assert org.cc_enable_cause(g) is True
+    for name in "cd":
+        assert org.cc_arrive(g, _pieces(g, name), door="edge", hand="nudge") == 1
+    org.cc_arrive_hold(g, False)
+    assert sorted(_run(g, 3)) == ["a", "b", "c", "d"]
+    causes = [ev[-1][1] for ev in _events(g, "abcd")]
+    assert all(c >= 2 ** 31 for c in causes) and len(set(causes)) == 4, causes
+    s = _st(g)
+    assert s["arrivals_whose_cause_was_set_aside_mark_replaced"] == 2 and s["causes_given_a_fresh_number"] == 2
+
+
+def test_two_arrivals_of_one_unnamed_cause_are_one_cause_after_a_restore(monkeypatch, tmp_path):
+    """Second outside review, finding 2: each restored arrival took a fresh number of its own, so two arrivals that
+    had carried ONE unnamed cause came back as two experiences."""
+    import time
+    g = _mind(monkeypatch)
+    assert org.cc_arrive(g, _pieces(g, "a", "b"), door="edge", hand="nudge") == 2
+    _run(g, 1)
+    ((ea,),) = _events(g, "a")
+    assert ea[1] >= 2 ** 31
+    assert g.synapses.arrive_hand(_pieces(g, "c", "d"), int(ea[1]), 1, 1, time.monotonic()) == 2   # the same cause
+    path = str(tmp_path / "mind.msgpack")
+    g.checkpoint(path)
+    h = _mind(monkeypatch)
+    h.restore(path)
+    org.cc_enable_cause(h)
+    assert org.cc_arrive(h, _pieces(h, "e"), door="edge", hand="nudge") == 1                         # another one
+    assert sorted(_run(h, 3)) == ["b", "c", "d", "e"]
+    (eb,), (ec,), (ed,), (ee,) = _events(h, "bcde")
+    assert eb[1] >= 2 ** 31 and eb[1] == ec[1] == ed[1] and ee[1] >= 2 ** 31 and ee[1] != eb[1]
+    assert _st(h)["causes_given_a_fresh_number"] == 1
+
+
+def test_a_line_the_host_cannot_switch_takes_no_restored_pieces(monkeypatch, caplog):
+    """Second outside review, finding 3: a wheel with the line and without its switch (arrive_set_on) took the saved
+    pieces back and RELEASED them while the host reported the line off."""
+    import logging
+    g = _mind(monkeypatch)
+    assert org.cc_arrive(g, _pieces(g, "a", "b", "c"), source="turn-1", door="edge", hand="nudge") == 3
+    data = g._serialize_full()
+    real = g.synapses
+    taken = []
+
+    class NoSwitch:
+        def __getattr__(self, name):
+            if name == "arrive_set_on":
+                raise AttributeError(name)
+            if name == "arrive_import":
+                return lambda *a, **k: taken.append(a)
+            return getattr(real, name)
+    g.synapses = NoSwitch()
+    try:
+        with caplog.at_level(logging.ERROR):
+            g._deserialize(data)
+    finally:
+        g.synapses = real
+    assert taken == [] and g.__dict__["_arrival_line_dropped_at_restore"] == 3
+    assert sum("they are LOST" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_a_refused_feed_leaves_nothing_behind_in_the_count():
+    """Second outside review, findings 4 and 7: the steps were offered in a call BEFORE the feed and kept on the
+    count; a feed that was refused left them there for the next feed. They go with the feed now."""
+    import ng_tract
+    st = ng_tract.SynapseStore()
+    with pytest.raises(ValueError):
+        st.cofire_tally_update(["a"], ["b", "c", "d"], 5, 2, 100.0, 0.98, 0.37, 5, steps=[1, 1])    # one too few
+    assert st.cofire_tally_update(["a"], ["b", "c", "d"], 5, 2, 100.0, 0.98, 0.37, 5) == []         # no steps stated
+    s = st.provisional_stats()
+    assert s["feeds_without_steps"] == 1 and s["same_step_draws"] == 0
+    assert [x[0] for x in dict(st.cofire_tally_state())["a"]] == ["b", "c"]                         # the given order
+    assert not hasattr(st, "cofire_tally_offer")
+
+
+def test_the_count_s_draw_seed_follows_the_mind_s_seed():
+    """Second outside review, finding 6: told once per store, so a restore in place with another seed kept the old."""
+    told = []
+
+    class Store:
+        def cofire_tally_draw_seed(self, v):
+            told.append(v)
+
+    class Mind:
+        pass
+    m = Mind()
+    m.synapses, m.config = Store(), {"spont_seed": 3}
+    org._cc_tally_seed_sync(m)
+    org._cc_tally_seed_sync(m)
+    assert len(told) == 1
+    m.config["spont_seed"] = 4
+    org._cc_tally_seed_sync(m)
+    m.synapses = Store()
+    org._cc_tally_seed_sync(m)
+    assert len(told) == 3 and told[0] != told[1] == told[2]
+
+
+def test_a_restore_counts_the_items_it_leaves_out(monkeypatch):
+    """Second outside review, finding 8: items with no usable current were left out of a restore uncounted."""
+    import ng_tract
+    st = ng_tract.SynapseStore()
+    st.arrive_set_on(True)
+    before = st.arrive_stats(0.0)[0][21]
+    assert st.arrive_import([(7, 1, 1, 0.0, [[("a", 1.0), ("b", float("nan"))], [("c", -1.0)]])], 0.0) == 1
+    assert st.arrive_stats(0.0)[0][21] == before + 2
