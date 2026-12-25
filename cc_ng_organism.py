@@ -3,6 +3,12 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-24 22:20] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- third outside review of the door and act record
+# What: cc_act_moment reads the step and the present cause until two reads in a row agree (counted when they
+#       never do: act_moment_read_while_moving); the full-ring warning keeps what it has seen PER MARK.
+# Why:  the two values were read once each with nothing between them (finding 2); one mark's let-go events hid
+#       another mark's first ones from the log (new finding).
+# How:  cc_act_moment, _cc_ring_watch, one status key.
 # [2026-12-24 19:48] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- second outside review of the door record
 # What: cc_act_moment (the step and present cause read when the answer is written) and cc_act_said's at_step /
 #       present_cause; a native panic in the seed or the act is counted like any failure; the two door counts of
@@ -5373,6 +5379,7 @@ def cc_cause_stats(graph) -> dict:
         for _k in _CC_ACT_SLOTS:
             out["act_said_" + _k] = int(_CC_ACTS[_k])
         out["act_said_cue_not_stated"] = int(_CC_ACT_NO_CUE[0])
+        out["act_moment_read_while_moving"] = int(_CC_ACT_MOMENT_MOVING[0])
         # [2026-12-23 12:48] sightings of a pending-pair name whose node had been made again since it was last seen.
         # Nothing is forgotten for it (Josh 12-23: a removed and re-made node is the same memory); this says how often
         _tr = getattr(getattr(graph, "synapses", None), "cofire_tally_nodes_replaced", None)
@@ -5525,7 +5532,9 @@ _CC_DOOR_COUNTS = {"unknown_door_name": 0, "unknown_hand_name": 0, "wheel_withou
 _CC_DOOR_WARNED = [False, False, False, False]
 
 
-_CC_RING_FULL_SEEN = [0]    # events a full ring had let go, as last seen (for the warning below)
+# [22:20] per mark: id(mark) -> [the mark, events its full rings had let go as last seen]. The mark is held, so
+# the id is its own; a handful at most (a mark is replaced only when the mind is)
+_CC_RING_FULL_SEEN = {}
 
 
 def _cc_ring_watch(mark) -> None:
@@ -5538,11 +5547,16 @@ def _cc_ring_watch(mark) -> None:
             return
         _sm, da, dc, cap = rs()
         n = int(da) + int(dc)
-        if n > _CC_RING_FULL_SEEN[0] and (_CC_RING_FULL_SEEN[0] == 0 or n // 100 > _CC_RING_FULL_SEEN[0] // 100):
+        seen = _CC_RING_FULL_SEEN.get(id(mark))
+        if seen is None or seen[0] is not mark:
+            if len(_CC_RING_FULL_SEEN) >= 4:
+                _CC_RING_FULL_SEEN.clear()      # a forgotten mark is warned of again at its next event: never less
+            seen = _CC_RING_FULL_SEEN[id(mark)] = [mark, 0]
+        if n > seen[1] and (seen[1] == 0 or n // 100 > seen[1] // 100):
             logger.warning("The cause mark's event record is FULL (%d events a ring holds) and has let %d go "
                            "(%d stimulations, %d acts): the mind's step is standing still while events keep "
                            "coming.", int(cap), n, int(da), int(dc))
-        _CC_RING_FULL_SEEN[0] = max(_CC_RING_FULL_SEEN[0], n)
+        seen[1] = max(seen[1], n)
     except Exception:  # noqa: BLE001
         pass
 
@@ -5634,6 +5648,7 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
 # lock was busy / the call failed / nothing was put out.
 _CC_ACT_SLOTS = ("recorded", "composed_not_returned", "mark_off", "no_function", "lock_busy", "failed", "empty")
 _CC_ACTS = {k: 0 for k in _CC_ACT_SLOTS}
+_CC_ACT_MOMENT_MOVING = [0]     # cc_act_moment reads that never found the step and the present cause standing still
 _CC_ACT_NO_CUE = [0]    # acts recorded with no cue stated (law review 4: counted; should stay 0 on a running mind)
 _CC_ACT_AS_NOW = object()   # cc_act_said's present_cause: "read it now" (None is a real answer: no present cause)
 _CC_ACT_WHY = [""]          # the last failure of cc_act_said, for its warning line
@@ -5643,10 +5658,20 @@ def cc_act_moment(graph):
     """[2026-12-24 19:48, second outside review 2] The moment of an act, read by the host AT the point it writes the
     answer back: (the mind's step, the present cause or None). Handed to cc_act_said, which may record the act a
     little later (it waits for the step lock), so the event says when the act happened and what was present THEN.
-    Two plain reads, no lock. Never raises: (None, None) = not readable, and cc_act_said then reads both itself."""
+    Plain reads, no lock. Never raises: (None, None) = not readable, and cc_act_said then reads both itself.
+    [22:20, third outside review 2] The two are read until two reads in a row agree, so the pair is one that stood
+    together at some instant; a mind that moved through four tries is counted (act_moment_read_while_moving) and
+    the last pair is given."""
     try:
-        p = graph.__dict__.get("_surfacing_cause")
-        return int(graph.timestep), (int(p) if isinstance(p, int) else None)
+        d = graph.__dict__
+        for _ in range(4):
+            p1, s1 = d.get("_surfacing_cause"), int(graph.timestep)
+            p, s = d.get("_surfacing_cause"), int(graph.timestep)
+            if p1 == p and s1 == s:
+                break
+        else:
+            _CC_ACT_MOMENT_MOVING[0] += 1
+        return s, (int(p) if isinstance(p, int) else None)
     except Exception:  # noqa: BLE001
         return None, None
 

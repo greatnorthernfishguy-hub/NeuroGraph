@@ -1304,6 +1304,21 @@ def test_an_act_is_recorded_for_the_moment_its_answer_was_written(door_mark, mon
     assert org.cc_act_said(g, ["a"], cue_cause=77, returned=True, at_step=step, present_cause=None) == 1
     assert m.acts_said[-1] == (["a"], step, 77, None)   # "no present cause then" is an answer, not "read it now"
     assert org.cc_act_moment(object()) == (None, None)  # not readable: said so, never raised
+    # [third outside review 2] the step and the present cause are a pair that stood together: a mind that moves
+    # between the reads is read again, and one that never stands still is counted
+    monkeypatch.setattr(org, "_CC_ACT_MOMENT_MOVING", [0])
+
+    class _Moving:
+        def __init__(self, steps):
+            self._steps = iter(steps)
+            self.__dict__["_surfacing_cause"] = 5
+
+        @property
+        def timestep(self):
+            return next(self._steps)
+    assert org.cc_act_moment(_Moving([40, 41, 41, 41])) == (41, 5) and org._CC_ACT_MOMENT_MOVING[0] == 0
+    assert org.cc_act_moment(_Moving(range(100, 120))) == (107, 5) and org._CC_ACT_MOMENT_MOVING[0] == 1
+    assert org.cc_cause_stats(g)["act_moment_read_while_moving"] == 1
 
 
 def test_a_native_panic_in_the_seed_or_the_act_is_counted_and_an_interrupt_is_not_swallowed(door_mark, monkeypatch):
@@ -1417,7 +1432,7 @@ def test_a_full_event_ring_is_said_in_the_log_not_only_in_a_status(door_mark, mo
     """[2026-12-24 20:12, law review 6] the first event a full ring lets go, and each further hundred, is a WARNING."""
     import logging
     g, m = door_mark
-    monkeypatch.setattr(org, "_CC_RING_FULL_SEEN", [0])
+    monkeypatch.setattr(org, "_CC_RING_FULL_SEEN", {})
     dropped = {"n": 0}
     monkeypatch.setattr(m, "ring_stats", lambda: (0, dropped["n"], 0, 65536), raising=False)
     with caplog.at_level(logging.WARNING):
@@ -1431,3 +1446,31 @@ def test_a_full_event_ring_is_said_in_the_log_not_only_in_a_status(door_mark, mo
         dropped["n"] = 130
         org.cc_act_said(g, ["a"], returned=True)
         assert caplog.text.count("event record is FULL") == 2
+        # [third outside review] another mark's first let-go event is said too, whatever this one has let go
+
+        class _Other:
+            def ring_stats(self):
+                return (0, 1, 0, 65536)
+        org._cc_ring_watch(_Other())
+        assert caplog.text.count("event record is FULL") == 3
+        org._cc_ring_watch(m)                                       # and this mark's count is still its own
+        assert caplog.text.count("event record is FULL") == 3
+
+
+# ---- [2026-12-24 22:20] third outside review of the door and act record ----
+def test_on_the_real_wheel_two_acts_recorded_in_the_other_order_are_read_oldest_first(monkeypatch):
+    """Two answers written one step apart whose recording threads finish in the other order: the record is in the
+    order the acts HAPPENED. On the wheel before this (b0d5a1f) the read came back newest first."""
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "ring_stats"):
+        pytest.skip("this ng_tract wheel has no bounded act record")
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    t = int(g.timestep) + 10
+    assert m.act(g.nodes, ["t1"], t + 1, 2, None) == (1, 0)     # the later answer's record is made first
+    assert m.act(g.nodes, ["t1"], t, 1, None) == (1, 0)         # then the earlier answer's
+    assert m.act(g.nodes, ["t1"], t + 1, 3, None) == (1, 0)
+    assert [(a[0], a[1]) for a in m.acts(g.nodes, ["t1"], t + 1, 5)[0]] == [(t, 1), (t + 1, 2), (t + 1, 3)]
+    assert m.act_stats()[3] == 3
