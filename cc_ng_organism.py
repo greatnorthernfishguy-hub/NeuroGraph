@@ -3,6 +3,13 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 13:08] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the landing's go-live conditions of the act record
+#   What: (1) constitutional_core_ids(graph): the node ids whose text "Who I Am" puts out, from the ONE reading the
+#     render uses (_constitutional_core_rows), so the host can record a session start's act. (2) cc_cause_stats
+#     carries the cause record's save and restore counts (cause_saves_captured .. cause_records_waiting_for_a_mark).
+#   Why: what-arrived design section 12: "a session start's act" is a go-live condition of the act record (its
+#     returned text carried no node ids at the daemon); the record is now saved with the mind (ng_tract lived_export).
+#   How: the render's text is unchanged; reads only.
 # [2026-12-25 08:46] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- join 1: the line offers itself to the stream parser
 #   What: while the arrival line is in force the graph carries _arrive_hand_over(pieces, source, hand) (cc_arrive at
 #     the edge's door); off or refused it is taken away. The parser hands a whole text over through it.
@@ -3928,6 +3935,30 @@ def render_wants(graph: Any, provenance: Any = ("cc_authored", "cc_emergent"),
         return ""
 
 
+def _constitutional_core_rows(graph: Any) -> list:
+    """[2026-12-25 13:08] The rows "Who I Am" is rendered from, in render order: (spine order, text, node id). The one
+    reading for render_constitutional_core (the text) and constitutional_core_ids (which nodes that text put out)."""
+    core = []
+    for nid, node in graph.nodes.items():
+        meta = getattr(node, "metadata", None) or {}
+        if meta.get("constitutional") and not meta.get("selfcap"):
+            txt = str(meta.get("core_text") or meta.get("_forest_content") or "").strip()
+            if txt:
+                core.append((meta.get("spine_order", 999), txt, nid))
+    core.sort(key=lambda x: x[0])
+    return core
+
+
+def constitutional_core_ids(graph: Any) -> list:
+    """[2026-12-25 13:08] The node ids whose text render_constitutional_core puts out, in its order ([] on any
+    failure: the render reports its own). For the host's record of a session start's act."""
+    try:
+        return [str(nid) for _o, _t, nid in _constitutional_core_rows(graph)]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("CC constitutional-core ids error (non-fatal): %s", exc)
+        return []
+
+
 def render_constitutional_core(graph: Any, on_error: Optional[Any] = None) -> str:
     """Render CC's constitutional core (`constitutional=True` nodes) as a
     "## Who I Am" block -- ALWAYS, query-independent, same as render_wants()
@@ -3953,17 +3984,10 @@ def render_constitutional_core(graph: Any, on_error: Optional[Any] = None) -> st
     unchanged.
     """
     try:
-        core = []
-        for nid, node in graph.nodes.items():
-            meta = getattr(node, "metadata", None) or {}
-            if meta.get("constitutional") and not meta.get("selfcap"):
-                txt = str(meta.get("core_text") or meta.get("_forest_content") or "").strip()
-                if txt:
-                    core.append((meta.get("spine_order", 999), txt))
+        core = _constitutional_core_rows(graph)
         if not core:
             return ""
-        core.sort(key=lambda x: x[0])
-        return "## Who I Am\n" + "\n".join(f"- {t}" for _, t in core)
+        return "## Who I Am\n" + "\n".join(f"- {t}" for _, t, _nid in core)
     except Exception as exc:  # noqa: BLE001
         logger.debug("CC constitutional-core render error (non-fatal): %s", exc)
         _cc_report(on_error, exc)
@@ -5717,6 +5741,23 @@ def cc_cause_stats(graph) -> dict:
             out["arrive_store_in_force"] = bool(_ison()) if _ison is not None else None
         out["arrive_restored_on_a_wheel_without_the_line"] = int(
             getattr(graph, "__dict__", {}).get("_arrival_line_dropped_at_restore", 0))
+        # [2026-12-25 13:08] the cause record saved with the mind (ng_tract SynapseStore.lived_stats): what the last
+        # save captured in flight, what the last restore put back, and a record still waiting for a mark
+        _lv = getattr(getattr(graph, "synapses", None), "lived_stats", None)
+        out["cause_record_saved_with_the_mind"] = _lv is not None
+        if _lv is not None:
+            _n = [int(_x) for _x in _lv()]
+            (out["cause_saves_captured"], out["cause_currents_in_flight_at_last_save"],
+             out["cause_currents_in_flight_at_last_save_with_a_cause"], out["cause_records_gone_at_last_save"],
+             out["cause_restores"]) = _n[0:5]
+            (out["cause_restored_marks"], out["cause_restored_latest_firings"], out["cause_restored_ring_names"],
+             out["cause_restored_landed"], out["cause_restored_door_events"], out["cause_restored_acts"],
+             out["cause_restored_left_out"], out["cause_restored_in_flight"],
+             out["cause_restored_in_flight_with_a_cause"]) = _n[5:14]
+            out["cause_restores_that_found_no_mark"], out["cause_records_waiting_for_a_mark"] = _n[14:16]
+        out["cause_record_not_saved"] = int(getattr(graph, "__dict__", {}).get("_cause_record_not_saved", 0))
+        out["cause_record_dropped_at_restore"] = int(
+            getattr(graph, "__dict__", {}).get("_cause_record_dropped_at_restore", 0))
         mon = getattr(graph, "__dict__", {}).get("_surfacing_cause")
         out["present_cause"] = mon if isinstance(mon, int) else None
     except Exception as exc:  # noqa: BLE001 -- a status read must not break the host; said in the answer itself

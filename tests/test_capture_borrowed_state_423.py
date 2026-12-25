@@ -1,6 +1,6 @@
 """Detached canonical serializers preserve learned and temporal state without Graph startup."""
 # ---- Changelog ----
-# [2026-12-25 13:20] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the method list names the serializers' capture of
+# [2026-12-25 13:05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the method list names the serializers' capture of
 #   the arrival line and the cause record (_arrival_line_rows since 12-25 04:14 left all 17 cases failing on a
 #   missing attribute; _lived_rows and its two helpers since today). The stand-in store has neither: both answer
 #   "nothing held". Assertions unchanged.

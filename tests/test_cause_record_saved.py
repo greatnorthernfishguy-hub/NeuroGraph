@@ -195,3 +195,17 @@ def test_a_full_checkpoint_without_the_key_leaves_no_earlier_record_behind(monke
     assert org.cc_enable_cause(g) is True
     assert org.cc_cause_mark(g).acts(g.nodes, ["a"], at, 50) == [[]]
     assert org.cc_cause_stats(g)["act_events_held"] == 0
+
+
+def test_the_ids_of_who_i_am_are_the_nodes_its_text_is_rendered_from_in_its_order():
+    """A session start's act names these (what-arrived design section 12, a go-live condition)."""
+    from types import SimpleNamespace as NS
+    nodes = {"n1": NS(metadata={"constitutional": True, "core_text": "second", "spine_order": 2}),
+             "n2": NS(metadata={"constitutional": True, "selfcap": True, "core_text": "a capability"}),
+             "n3": NS(metadata={"constitutional": True, "_forest_content": "first", "spine_order": 1}),
+             "n4": NS(metadata={"constitutional": True, "core_text": "  "}),
+             "n5": NS(metadata={"core_text": "not constitutional"})}
+    g = NS(nodes=nodes)
+    assert org.render_constitutional_core(g) == "## Who I Am\n- first\n- second"
+    assert org.constitutional_core_ids(g) == ["n3", "n1"]
+    assert org.constitutional_core_ids(NS(nodes=None)) == []
