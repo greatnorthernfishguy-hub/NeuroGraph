@@ -1,3 +1,13 @@
+# [2026-12-25 11:53] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the Python copy of the pending-pair count is REMOVED
+# What: _cofire_tally_update_python and the graph's own `_cofire_tally` table are gone. _sprout_tally_feed feeds the
+#       native count or RAISES; cofire_tally_state answers [] on a store without the native count; the sleep's
+#       emptying and the restore no longer keep a second table.
+# Why:  Josh 2026-12-25: "If it's not needed anymore, then yes, remove the Python copy of the pending pair count."
+#       and 12-23: "there is no Python fallback. Just the Python that is destined to be fully removed once the Rust
+#       is functioning." Every rule added to the count since 12-12 was native only, so the copy was no longer the
+#       count; its readers were this file's own fallback branches and three test files' oracles.
+# How:  the laptop line always runs the native stores; a mind with sprout_tally_enabled and no native count now
+#       fails loudly at its first feed instead of counting by an older rule.
 # [2026-12-25 05:31] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the arrival line, second outside code review
 # What: (finding 4) each candidate's step goes to the native count WITH the feed (cofire_tally_update(steps=)); the
 #       separate offer call before it is gone (_cofire_tally_offer_native -> _cofire_tally_takes_steps). (finding 3)
@@ -2577,16 +2587,14 @@ def node_poincare_dir(node: Any) -> Optional["np.ndarray"]:
 
 
 # ---------------------------------------------------------------------------
-# [2026-10-08] #1050 co-firing tally (spec superpowers/specs/2026-10-06-sleep-phase-design.md §7). The Python
-# fallback of SynapseStore.cofire_tally_update (ng-tract-rs cc-laptop-sprout-1050-rs-20261008), bit-identical by
-# construction: same slot rule, same iteration order, same float expression (score * pow(lam, dt) + inc, dt =
-# max(t - last_t, 0), inc = 1.0 when the touch starts a new episode (dt > gap) else 0.0). Used only when the installed ng_tract lacks the method (an older wheel). `tally` is
-# {"k": int, "tables": {owner: [None | [partner, score, last_t]] * k}}; `connected(owner, partner)` answers
-# "a synapse exists in either direction". Returns the crossings [(pre = partner, post = owner)] in discovery order.
+# [2026-10-08] #1050 the pending-pair count (spec superpowers/specs/2026-10-06-sleep-phase-design.md §7) lives in
+# the native SynapseStore (cofire_tally_update and its siblings). [2026-12-25] There is NO Python copy of it: with
+# no native count a feed raises (_sprout_tally_feed), a state read answers an empty list.
 # ---------------------------------------------------------------------------
 
 def _cofire_tally_native(store):
-    """The native tally entry point of `store`, or None (older wheel). Module-level so a test can force the fallback."""
+    """The native count's entry point on `store`, or None (a store without it). There is no other count: see
+    _sprout_tally_feed. Module-level so a test can withhold it."""
     return getattr(store, "cofire_tally_update", None)
 
 
@@ -2596,8 +2604,7 @@ _COFIRE_TALLY_TAKES_STEPS: Dict[type, bool] = {}
 def _cofire_tally_takes_steps(store):
     """[2026-12-25] Whether the native count can be told, WITH a feed, how many steps ago each candidate fired
     (cofire_tally_update's `steps`). False on an older wheel: the given order holds, and the count says so.
-    Module-level so a test can withhold the steps: the Python tally above is the given-order rule, and bit-identity
-    with it is tested in that order."""
+    Module-level so a test can withhold the steps."""
     kind = type(store)
     got = _COFIRE_TALLY_TAKES_STEPS.get(kind)
     if got is None:
@@ -2612,73 +2619,6 @@ def _cofire_surprise_native(store):
     or None (older wheel: the per-prediction cofire_tally_update path is used). Module-level so a test can force it."""
     a, b = getattr(store, "cofire_tally_set_window", None), getattr(store, "cofire_tally_surprise", None)
     return (a, b) if a is not None and b is not None else None
-
-
-def _cofire_tally_update_python(tally, fired, cands, t, k, theta, lam, floor, gap, connected):
-    if k != tally["k"]:
-        tally["tables"] = {}
-        tally["k"] = k
-    tables = tally["tables"]
-    cand_set = set(cands)
-    crossings = []
-    _pow = math.pow
-    for a in fired:
-        crossed = []
-        tbl = tables.get(a)
-        free = k
-        if tbl is not None:
-            free = 0
-            for j in range(k):
-                sl = tbl[j]
-                if sl is not None and sl[0] in cand_set:
-                    dt = t - sl[2] if t > sl[2] else 0
-                    sc = sl[1] * _pow(lam, float(dt)) + (1.0 if dt > gap else 0.0)
-                    if sc >= theta:
-                        crossings.append((sl[0], a))
-                        crossed.append(sl[0])
-                        tbl[j] = None
-                    else:
-                        sl[1] = sc
-                        sl[2] = t
-            for sl in tbl:
-                if sl is None:
-                    free += 1
-                else:
-                    dt = t - sl[2] if t > sl[2] else 0
-                    if sl[1] * _pow(lam, float(dt)) < floor:
-                        free += 1
-        if free == 0:
-            continue
-        for b in cands:
-            if b == a or b in crossed:
-                continue
-            if tbl is not None and any(sl is not None and sl[0] == b for sl in tbl):
-                continue
-            if connected(a, b):
-                continue
-            if tbl is None:
-                tbl = tables[a] = [None] * k
-            pick = None
-            for j in range(k):
-                if tbl[j] is None:
-                    pick = j
-                    break
-            if pick is None:
-                best = math.inf
-                for j in range(k):
-                    sl = tbl[j]
-                    dt = t - sl[2] if t > sl[2] else 0
-                    d = sl[1] * _pow(lam, float(dt))
-                    if d < floor and d < best:
-                        best = d
-                        pick = j
-            if pick is None:
-                break
-            tbl[pick] = [b, 1.0, t]
-            free -= 1
-            if free == 0:
-                break
-    return crossings
 
 
 # [2026-10-05] Python fallbacks for the native SynapseStore batch methods the hot loops
@@ -8857,38 +8797,21 @@ class Graph:
 
     def _sprout_tally_feed(self, fired: List[str], cands: List[str], prm: Dict[str, Any],
                            steps: Optional[List[int]] = None) -> List[Tuple[str, str]]:
-        """One tally call: native SynapseStore.cofire_tally_update when the installed ng_tract has it, else the
-        bit-identical _cofire_tally_update_python over self._cofire_tally (connectedness from the graph's own
-        _outgoing / _incoming). Returns the crossings [(pre, post)] in order. `steps` [2026-12-25]: how many steps
-        ago each candidate fired, stated to the native count for this call (it draws places among partners of one
-        step); the Python tally keeps the given order."""
+        """One feed of the pending-pair count: the native SynapseStore.cofire_tally_update. Returns the crossings
+        [(pre, post)] in order. `steps` [2026-12-25]: how many steps ago each candidate fired, stated to the count for
+        this call (it draws places among partners of one step). [2026-12-25] The count is native ONLY (Josh: "there
+        is no Python fallback"; "remove the Python copy of the pending pair count"): on a store without it this
+        RAISES, so a mind switched to count pairs with nothing to count them in says so at its first feed."""
         _native = _cofire_tally_native(self.synapses)
-        if _native is not None:
-            if steps is not None and _cofire_tally_takes_steps(self.synapses):
-                return [tuple(x) for x in _native(fired, cands, self.timestep, prm["k"], prm["theta"], prm["lam"],
-                                                  prm["floor"], prm["gap"], steps=[int(x) for x in steps])]
+        if _native is None:
+            raise RuntimeError("the pending-pair count is switched on (sprout_tally_enabled) and this synapse store "
+                               "has no native count (cofire_tally_update): there is no Python copy of it; use the "
+                               "native synapse store or switch the count off")
+        if steps is not None and _cofire_tally_takes_steps(self.synapses):
             return [tuple(x) for x in _native(fired, cands, self.timestep, prm["k"], prm["theta"], prm["lam"],
-                                              prm["floor"], prm["gap"])]
-        tally = self.__dict__.get("_cofire_tally")
-        if tally is None:
-            tally = self._cofire_tally = {"k": 0, "tables": {}}
-        _posts_of = getattr(self.synapses, "post_ids_of", None)
-        _pres_of = getattr(self.synapses, "pre_ids_of", None)
-        if _posts_of is None or _pres_of is None:
-            _posts_of = lambda ids: _endpoint_ids_python(self.synapses, ids, False)  # noqa: E731
-            _pres_of = lambda ids: _endpoint_ids_python(self.synapses, ids, True)  # noqa: E731
-        nbrs: Dict[str, Set[str]] = {}
-
-        def connected(a: str, b: str) -> bool:
-            n = nbrs.get(a)
-            if n is None:
-                n = {x for x in _posts_of(list(self._outgoing.get(a, ()))) if x is not None}
-                n.update(x for x in _pres_of(list(self._incoming.get(a, ()))) if x is not None)
-                nbrs[a] = n
-            return b in n
-
-        return _cofire_tally_update_python(tally, list(fired), list(cands), self.timestep, prm["k"], prm["theta"],
-                                           prm["lam"], prm["floor"], prm["gap"], connected)
+                                              prm["floor"], prm["gap"], steps=[int(x) for x in steps])]
+        return [tuple(x) for x in _native(fired, cands, self.timestep, prm["k"], prm["theta"], prm["lam"],
+                                          prm["floor"], prm["gap"])]
 
     def _sprout_from_tally(self, fired_ids: List[str], keep: Optional[float] = None) -> int:
         """#1050 sprouting (config `sprout_tally_enabled`): co-firing feeds a bounded per-node partner table; a link
@@ -9249,12 +9172,12 @@ class Graph:
 
     def cofire_tally_state(self) -> List[Tuple[str, List[Optional[Tuple[str, float, int]]]]]:
         """#1050: a snapshot of the co-firing tally, [(owner, [None | (partner, score, last_t)] * K)] sorted by owner
-        (the native store's, else the Python fallback's). For tests and reports; read only."""
+        (the native store's; a store without the native count holds none, and the answer is empty). For tests and
+        reports; read only."""
         _native = getattr(self.synapses, "cofire_tally_state", None)
         if _native is not None and _cofire_tally_native(self.synapses) is not None:
             return [(o, [tuple(x) if x is not None else None for x in tbl]) for o, tbl in _native()]
-        tally = self.__dict__.get("_cofire_tally") or {"tables": {}}
-        return [(o, [tuple(x) if x is not None else None for x in tbl]) for o, tbl in sorted(tally["tables"].items())]
+        return []
 
     def _sprout_tally_sleep_retract(self) -> int:
         """#1050 (spec §2 step 6, §7): at a sleep, unconsolidated filopodia retract -- the whole tally is emptied
@@ -9295,11 +9218,7 @@ class Graph:
             n = int(_native())
             self._first_contact_settle(self.__dict__.get("_sprout_tally_stats"))   # [2026-12-23 / 12-24] as above
         else:
-            tally = self.__dict__.get("_cofire_tally")
-            n = 0
-            if tally is not None:
-                n = sum(1 for tbl in tally["tables"].values() for x in tbl if x is not None)
-                self._cofire_tally = {"k": tally["k"], "tables": {}}
+            n = 0   # [2026-12-25] no native count on this store: there is no other count, so nothing is held
         st = self.__dict__.get("_sprout_tally_stats")
         if st is not None:
             st["retracted_in_sleep"] += n
@@ -11157,8 +11076,6 @@ class Graph:
         self._incoming.clear()
         self._node_hyperedges.clear()
         self._recent_spikes.clear()
-        if "_cofire_tally" in self.__dict__:   # [2026-10-08] #1050 Python-fallback tally: cold after a restore
-            self._cofire_tally = {"k": 0, "tables": {}}   # (the native one is emptied by synapses.clear())
         self._delay_buffer.clear()
         if self.__dict__.pop("_prop_is_native", None):   # [2026-11-21] the store's queue too (the next step re-syncs)
             self.synapses.delay_clear()
