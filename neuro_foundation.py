@@ -1,3 +1,13 @@
+# [2026-12-25 05:31] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the arrival line, second outside code review
+# What: (finding 4) each candidate's step goes to the native count WITH the feed (cofire_tally_update(steps=)); the
+#       separate offer call before it is gone (_cofire_tally_offer_native -> _cofire_tally_takes_steps). (finding 3)
+#       the restore hands the saved waiting pieces only to a store whose line the host can switch (arrive_set_on):
+#       on an older wheel they were put back and RELEASED while the host reported the line off; now they are said
+#       and counted as lost there, as on a wheel with no line.
+# Why:  design docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md section 15. A refused feed
+#       left its offer behind in the count (the next feed used it; after a settling, a panic).
+# How:  needs ng-tract-rs at or after the commit that gives cofire_tally_update its `steps`; an older wheel gets
+#       the given order, counted by the store (feeds_without_steps).
 # [2026-12-25 03:18] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the arrival line's waiting pieces are saved
 # What: _serialize_full writes "arrival_line" (the synapse store's arrive_export: cause, door, hand, handed-over
 #       time, the pieces still to come in order) ONLY when pieces are waiting, so a mind with nothing waiting writes
@@ -2580,11 +2590,21 @@ def _cofire_tally_native(store):
     return getattr(store, "cofire_tally_update", None)
 
 
-def _cofire_tally_offer_native(store):
-    """[2026-12-25] The native count's way to be told how many steps ago each candidate fired (cofire_tally_offer),
-    or None (an older wheel: the given order holds, and the count says so). Module-level so a test can withhold the
-    steps: the Python tally above is the given-order rule, and bit-identity with it is tested in that order."""
-    return getattr(store, "cofire_tally_offer", None)
+_COFIRE_TALLY_TAKES_STEPS: Dict[type, bool] = {}
+
+
+def _cofire_tally_takes_steps(store):
+    """[2026-12-25] Whether the native count can be told, WITH a feed, how many steps ago each candidate fired
+    (cofire_tally_update's `steps`). False on an older wheel: the given order holds, and the count says so.
+    Module-level so a test can withhold the steps: the Python tally above is the given-order rule, and bit-identity
+    with it is tested in that order."""
+    kind = type(store)
+    got = _COFIRE_TALLY_TAKES_STEPS.get(kind)
+    if got is None:
+        fn = getattr(store, "cofire_tally_update", None)
+        got = fn is not None and "steps" in (getattr(fn, "__text_signature__", None) or "")
+        _COFIRE_TALLY_TAKES_STEPS[kind] = got
+    return got
 
 
 def _cofire_surprise_native(store):
@@ -8844,9 +8864,9 @@ class Graph:
         step); the Python tally keeps the given order."""
         _native = _cofire_tally_native(self.synapses)
         if _native is not None:
-            _offer = _cofire_tally_offer_native(self.synapses)
-            if steps is not None and _offer is not None:
-                _offer(list(cands), [int(x) for x in steps])
+            if steps is not None and _cofire_tally_takes_steps(self.synapses):
+                return [tuple(x) for x in _native(fired, cands, self.timestep, prm["k"], prm["theta"], prm["lam"],
+                                                  prm["floor"], prm["gap"], steps=[int(x) for x in steps])]
             return [tuple(x) for x in _native(fired, cands, self.timestep, prm["k"], prm["theta"], prm["lam"],
                                               prm["floor"], prm["gap"])]
         tally = self.__dict__.get("_cofire_tally")
@@ -11543,7 +11563,10 @@ class Graph:
         # checkpoint without the key had nothing waiting). Their waiting age starts again from now.
         # [2026-12-25 review 6] an INCREMENTAL checkpoint written before it carried the key says nothing about the
         # line: the line is then left as it is.
-        _arr_in = getattr(self.synapses, "arrive_import", None)
+        # [2026-12-25 05:31, second review 3] only a line the host can switch (arrive_set_on) takes them back: an
+        # older wheel's line released restored pieces while the host held it off.
+        _arr_in = (getattr(self.synapses, "arrive_import", None)
+                   if hasattr(self.synapses, "arrive_set_on") else None)
         _arr_rows = data.get("arrival_line") or []
         if _arr_in is not None and ("arrival_line" in data or not data.get("incremental")):
             import time as _time   # local: the module namespace stays as it was
