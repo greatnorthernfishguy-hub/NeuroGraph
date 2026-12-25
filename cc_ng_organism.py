@@ -3,6 +3,10 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 08:46] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- join 1: the line offers itself to the stream parser
+#   What: while the arrival line is in force the graph carries _arrive_hand_over(pieces, source, hand) (cc_arrive at
+#     the edge's door); off or refused it is taken away. The parser hands a whole text over through it.
+#   Why: law check 16 (the form of join 1); arrival design section 16.
 # [2026-12-25 08:36] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the arrival line: a piece with nothing in it keeps its step
 #   What: cc_arrive hands an empty piece on as a SILENT step (it left it out, so what came after a stretch the mind
 #     did not recognise moved up against what came before it). The store keeps the step, releases nothing on it and
@@ -6046,6 +6050,13 @@ def _cc_arrive_sync(graph, mark) -> bool:
         if _set is not None:
             _set(bool(ok))
         graph.__dict__["_cc_arrive_state"] = {"asked": on, "refused": why, "in_force": ok}
+        # [join 1] the parser's way onto the line exists exactly while the line is in force
+        if ok:
+            if "_arrive_hand_over" not in graph.__dict__:
+                graph.__dict__["_arrive_hand_over"] = (lambda pieces, source=None, hand=None, _g=graph:
+                                                       cc_arrive(_g, pieces, source=source, door="edge", hand=hand))
+        else:
+            graph.__dict__.pop("_arrive_hand_over", None)
         if why is not None and _CC_ARRIVE_WARNED[0] != why:
             _CC_ARRIVE_WARNED[0] = why
             logger.error("CC_NG_ARRIVE_IN_ORDER=%s is REFUSED: %s. Arrivals reach the mind as before", _ap["raw"], why)
@@ -6054,6 +6065,7 @@ def _cc_arrive_sync(graph, mark) -> bool:
         try:
             graph.__dict__["_cc_arrive_state"] = {"asked": None, "refused": "could not be set: %s" % type(exc).__name__,
                                                   "in_force": False}
+            graph.__dict__.pop("_arrive_hand_over", None)
             getattr(graph.synapses, "arrive_set_on")(False)
         except Exception:  # noqa: BLE001
             pass
