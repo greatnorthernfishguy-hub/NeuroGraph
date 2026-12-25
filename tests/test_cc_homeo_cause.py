@@ -1,6 +1,15 @@
 """Regulation follows cause (TRIAL, CC_NG_HOMEO_CAUSE): the engine side.
 
 # ---- Changelog ----
+# [2026-12-25 06:05] DudeMan CC -- law review 11 condition 5: the real-wheel act test reads what a clear lost (wheel_door7).
+# [2026-12-25 05:55] DudeMan CC (Claude Fable 5.2, laptop; SQ11; door set, law review 11 conditions 3 and 4, the rename) -- the
+#   act kind is named written_back (it was returned); cc_act_said says what became of the act through outcome; each ring's
+#   first overflow is said by itself (the acts ring was silent when the stimulations ring had already warned).
+# [2026-12-25 05:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11; door set, fourth outside review finding 1) -- a spike already sent
+# What: one new case (another cause seeded on the node whose spike is on its way: the receiver keeps the first cause
+#       and door); the same-cause case now reads the edge for the receiver (it read "mixed").
+# Why:  law review 11 condition 1: a test that fails on wheel b927132 (both do, on wheel_door5).
+# How:  the real wheel, the normal step; needs ng-tract-rs 9d15865 (wheel_door6).
 # [2026-12-04] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, regulation proposal 2026-12-04) -- CREATE
 # What: off by default (no mark, no hook, the store never called); on: one mark, given to the store once, a seed hook
 #       on the graph; a changed setting or a new store is followed; a store that cannot take a mark logs once; the
@@ -1045,18 +1054,18 @@ def test_an_act_returned_is_one_event_and_an_act_only_composed_is_a_count(door_m
     monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
     monkeypatch.setattr(org, "_CC_ACT_NO_CUE", [0])
     assert org.cc_act_said(g, ["a", "b"], cue_cause=77) == 0                  # composed, not returned
-    assert "acts_said" not in m.__dict__ and org._CC_ACTS["composed_not_returned"] == 1
+    assert "acts_said" not in m.__dict__ and org._CC_ACTS["composed_not_written_back"] == 1
     g.__dict__["_surfacing_cause"] = 5
-    assert org.cc_act_said(g, ["a", "", "b"], cue_cause=77, returned=True) == 2
+    assert org.cc_act_said(g, ["a", "", "b"], cue_cause=77, written_back=True) == 2
     assert m.acts_said == [(["a", "b"], g.timestep, 77, 5)]
     g.__dict__.pop("_surfacing_cause")
-    assert org.cc_act_said(g, ["a"], returned=True) == 1 and m.acts_said[-1][2:] == (None, None)
-    assert org.cc_act_said(g, [], returned=True) == 0 and org._CC_ACTS["empty"] == 1
+    assert org.cc_act_said(g, ["a"], written_back=True) == 1 and m.acts_said[-1][2:] == (None, None)
+    assert org.cc_act_said(g, [], written_back=True) == 0 and org._CC_ACTS["empty"] == 1
     assert len(m.seeds) == 0                                                   # saying an act seeds nothing
     out = org.cc_cause_stats(g)
     assert out["act_record"] is True and (out["act_events"], out["act_nodes"], out["act_unknown_ids"],
                                            out["act_events_held"], out["act_events_aged_out"]) == (2, 9, 1, 2, 5)
-    assert (out["act_said_recorded"], out["act_said_composed_not_returned"], out["act_said_empty"]) == (2, 1, 1)
+    assert (out["act_said_recorded"], out["act_said_composed_not_written_back"], out["act_said_empty"]) == (2, 1, 1)
     assert out["act_said_cue_not_stated"] == 1                                 # the one recorded with no cue
 
 
@@ -1068,9 +1077,9 @@ def test_an_act_that_cannot_be_recorded_is_counted_and_said(fake_mark, monkeypat
     monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
     g = _G(_Store()); org.cc_cause_mark(g)
     with caplog.at_level(logging.WARNING):
-        assert org.cc_act_said(g, ["a"], returned=True) == 0
+        assert org.cc_act_said(g, ["a"], written_back=True) == 0
         g2 = _G(_Store())                                                       # no mark at all
-        assert org.cc_act_said(g2, ["a"], returned=True) == 0
+        assert org.cc_act_said(g2, ["a"], written_back=True) == 0
     assert org._CC_ACTS["no_function"] == 1 and org._CC_ACTS["mark_off"] == 1
     assert len([r for r in caplog.records if "NOT recorded" in r.getMessage()]) == 2
     assert org.cc_cause_stats(g)["act_record"] is False
@@ -1078,9 +1087,9 @@ def test_an_act_that_cannot_be_recorded_is_counted_and_said(fake_mark, monkeypat
     g3 = _G(_Store()); org.cc_cause_mark(g3)
     g3._step_lock = threading.Lock()
     g3._step_lock.acquire()                                                     # a step holds the mind
-    assert org.cc_act_said(g3, ["a"], returned=True, lock_wait_s=0.01) == 0 and org._CC_ACTS["lock_busy"] == 1
+    assert org.cc_act_said(g3, ["a"], written_back=True, lock_wait_s=0.01) == 0 and org._CC_ACTS["lock_busy"] == 1
     g3._step_lock.release()
-    assert org.cc_act_said(g3, ["a"], returned=True, lock_wait_s=0.01) == 1 and not g3._step_lock.locked()
+    assert org.cc_act_said(g3, ["a"], written_back=True, lock_wait_s=0.01) == 1 and not g3._step_lock.locked()
 
 
 def test_a_wheel_without_the_door_record_still_lays_the_mark_and_says_so(fake_mark, monkeypatch, caplog):
@@ -1219,7 +1228,7 @@ def test_on_the_real_wheel_an_act_is_an_event_of_its_own_and_stimulates_nothing(
     v0 = [float(g.nodes[n].voltage) for n in ("t1", "t2")]
     org.cc_surfacing_present(g, "turn-7")
     cue = org.cc_cue_cause("what the cue said")
-    assert org.cc_act_said(g, ["t1", "t2", "nobody"], cue_cause=cue, returned=True) == 2
+    assert org.cc_act_said(g, ["t1", "t2", "nobody"], cue_cause=cue, written_back=True) == 2
     _p = org._cc_source_id("turn-7")
     if hasattr(m, "act_kinds"):
         # [22:59, Josh 12-24] composed and not delivered: an event too, of its own kind (the last number: 0)
@@ -1228,7 +1237,7 @@ def test_on_the_real_wheel_an_act_is_an_event_of_its_own_and_stimulates_nothing(
             [(t, cue, _p, 1), (t, cue, _p, 0)], [(t, cue, _p, 1)], [], []]
         assert m.act_stats()[:4] == (2, 3, 1, 2) and m.act_kinds() == (1, 1, 1, 1)
         st2 = org.cc_cause_stats(g)
-        assert (st2["act_events_returned_held"], st2["act_events_not_returned_held"], st2["act_said_as_not_returned"],
+        assert (st2["act_events_written_back_held"], st2["act_events_not_written_back_held"], st2["act_said_as_not_written_back"],
                 st2["act_record_keeps_undelivered"]) == (1, 1, 1, True)
     else:
         assert org.cc_act_said(g, ["t1"], cue_cause=cue) == 0                  # this wheel: composed only is a count
@@ -1247,7 +1256,14 @@ def test_on_the_real_wheel_an_act_is_an_event_of_its_own_and_stimulates_nothing(
     assert (st["act_events"], st["act_nodes"], st["act_unknown_ids"], st["act_events_held"]) == (
         (2, 3, 1, 2) if _two else (1, 2, 1, 1))
     # kept as an event of its own kind it is no longer "composed only, a count" (that slot is for an older wheel)
-    assert (st["act_said_recorded"], st["act_said_composed_not_returned"]) == ((1, 0) if _two else (1, 1))
+    assert (st["act_said_recorded"], st["act_said_composed_not_written_back"]) == ((1, 0) if _two else (1, 1))
+    if hasattr(m, "ring_emptied"):
+        # [2026-12-25, law review 11 condition 5] letting every mark go with events held says what each record lost
+        assert (st["act_events_lost_when_the_marks_were_let_go"], st["times_the_marks_were_let_go_with_events_held"]) == (0, 0)
+        m.clear()
+        st3 = org.cc_cause_stats(g)
+        assert (st3["act_events_lost_when_the_marks_were_let_go"], st3["door_events_lost_when_the_marks_were_let_go"],
+                st3["times_the_marks_were_let_go_with_events_held"], st3["act_events_held"]) == (2, 0, 1, 0)
 
 
 def _group_door_run(g, door, source="turn-9", again=None, door2=None):
@@ -1313,9 +1329,9 @@ def test_an_act_is_recorded_for_the_moment_its_answer_was_written(door_mark, mon
     assert (step, present) == (int(g.timestep), 5)
     g.timestep = int(g.timestep) + 3                    # the mind steps on, and another turn becomes present
     g.__dict__["_surfacing_cause"] = 9
-    assert org.cc_act_said(g, ["a"], cue_cause=77, returned=True, at_step=step, present_cause=present) == 1
+    assert org.cc_act_said(g, ["a"], cue_cause=77, written_back=True, at_step=step, present_cause=present) == 1
     assert m.acts_said[-1] == (["a"], step, 77, 5)
-    assert org.cc_act_said(g, ["a"], cue_cause=77, returned=True, at_step=step, present_cause=None) == 1
+    assert org.cc_act_said(g, ["a"], cue_cause=77, written_back=True, at_step=step, present_cause=None) == 1
     assert m.acts_said[-1] == (["a"], step, 77, None)   # "no present cause then" is an answer, not "read it now"
     assert org.cc_act_moment(object()) == (None, None)  # not readable: said so, never raised
     # [third outside review 2] the step and the present cause are a pair that stood together: a mind that moves
@@ -1348,7 +1364,7 @@ def test_a_native_panic_in_the_seed_or_the_act_is_counted_and_an_interrupt_is_no
     monkeypatch.setattr(m, "act", boom, raising=False)
     assert org.cc_cause_seed(g, ["a"], door="edge", hand="nudge") == 0
     assert org._CC_DOOR_COUNTS["seed_failed"] == 1
-    assert org.cc_act_said(g, ["a"], returned=True) == 0 and org._CC_ACTS["failed"] == 1
+    assert org.cc_act_said(g, ["a"], written_back=True) == 0 and org._CC_ACTS["failed"] == 1
 
     def stop(*a, **k):
         raise KeyboardInterrupt()
@@ -1357,7 +1373,7 @@ def test_a_native_panic_in_the_seed_or_the_act_is_counted_and_an_interrupt_is_no
     with pytest.raises(KeyboardInterrupt):
         org.cc_cause_seed(g, ["a"], door="edge", hand="nudge")
     with pytest.raises(KeyboardInterrupt):
-        org.cc_act_said(g, ["a"], returned=True)
+        org.cc_act_said(g, ["a"], written_back=True)
     assert org._CC_DOOR_COUNTS["seed_failed"] == 1 and org._CC_ACTS["failed"] == 1
 
 
@@ -1407,10 +1423,42 @@ def test_on_the_real_wheel_a_node_seeded_again_through_another_door_never_passes
     assert m.depths(g.nodes, ["seed", "t1"], t) == [0, 1]
     doors = m.doors(g.nodes, ["seed", "t1"], t)
     assert doors[1] != 3, "t1 was brought up by the edge arrival and reads as re-lived"
-    assert doors == [-3, -3]
+    # [2026-12-25, fourth outside review finding 1] A's firing is read from the record made when it fired: it carried
+    # the edge then, so B reads the edge (before: "mixed", from A's slot as it stood after the second seed)
+    assert doors == [-3, 1]
     assert m.ring_stats()[0] == 1 and org.cc_cause_stats(g)["door_seeds_made_a_mark_mixed"] == 1
     # the stimulations themselves are still told apart, each with its own door
     assert [(a[2]) for a in m.arrivals(g.nodes, ["seed"], t, 5)[0]] == [1, 3]
+
+
+def test_on_the_real_wheel_a_spike_already_sent_keeps_its_cause_when_another_cause_is_seeded_on_its_node(monkeypatch):
+    """[2026-12-25] Fourth outside review, finding 1 (law review 11 condition 1): A is stimulated by one cause at the
+    edge and fires; before its spike lands on B, ANOTHER cause is seeded on A through another door. B was brought up
+    by the first cause's arrival. The wheel before this read A's slot as it stood and gave B the later cause and
+    door. A's firing is now read from the record made when it fired."""
+    import ng_tract
+    if not hasattr(ng_tract.EvokedMark, "act"):
+        pytest.skip("this ng_tract wheel infers a mark's door instead of carrying it")
+    for k in ("CC_NG_HOMEO_CAUSE_DEPTH", "CC_NG_HOMEO_CAUSE_WINDOW"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    g.step()
+    cur = 2.0 * float(g.nodes["seed"].threshold)
+    org.cc_cause_seed(g, ["seed"], [cur], source="turn-1", door="edge", hand="nudge")
+    g.stimulate("seed", cur)
+    g.step()                                                  # seed fires under turn-1; its spike is on its way to t1
+    org.cc_cause_seed(g, ["seed"], [1.0], source="turn-2", door="relived")     # another cause, the same node
+    g.stimulate("t1", 2.0 * float(g.nodes["t1"].threshold))
+    g.step(); g.step()
+    t = int(g.timestep)
+    one, two = org._cc_source_id("turn-1"), org._cc_source_id("turn-2")
+    assert m.depths(g.nodes, ["seed", "t1"], t) == [0, 1]
+    assert m.sources(g.nodes, ["seed", "t1"], t) == [two, one], "t1 was brought up by turn-1's arrival"
+    assert m.doors(g.nodes, ["seed", "t1"], t) == [3, 1]
+    assert m.door_stats()[4] == 0 and m.ring_stats()[0] == 0  # nothing mixed: two causes, each its own
 
 
 def test_on_the_real_wheel_an_act_said_late_is_kept_at_the_step_it_happened_and_old_news_is_not_kept(monkeypatch):
@@ -1429,10 +1477,10 @@ def test_on_the_real_wheel_an_act_said_late_is_kept_at_the_step_it_happened_and_
     step, present = org.cc_act_moment(g)
     g.step(); g.step()
     org.cc_surfacing_present(g, "turn-8")
-    assert org.cc_act_said(g, ["t1"], cue_cause=4, returned=True, at_step=step, present_cause=present) == 1
+    assert org.cc_act_said(g, ["t1"], cue_cause=4, written_back=True, at_step=step, present_cause=present) == 1
     assert [a[:3] for a in m.acts(g.nodes, ["t1"], step)[0]] == [(step, 4, org._cc_source_id("turn-7"))]
     assert m.acts(g.nodes, ["t1"], int(g.timestep)) == [[]]
-    assert org.cc_act_said(g, ["t2"], cue_cause=4, returned=True) == 1         # a later act, in order after it
+    assert org.cc_act_said(g, ["t2"], cue_cause=4, written_back=True) == 1         # a later act, in order after it
     assert [a[0] for a in m.acts(g.nodes, ["t1", "t2"], int(g.timestep), 5)[0]] == [step]
     held = m.act_stats()[3]
     aged = m.act_stats()[4]
@@ -1451,24 +1499,33 @@ def test_a_full_event_ring_is_said_in_the_log_not_only_in_a_status(door_mark, mo
     monkeypatch.setattr(m, "ring_stats", lambda: (0, dropped["n"], 0, 65536), raising=False)
     with caplog.at_level(logging.WARNING):
         org.cc_cause_seed(g, ["a"], door="edge", hand="nudge")
-        assert "event record is FULL" not in caplog.text            # nothing let go: nothing said
+        assert "is FULL (" not in caplog.text            # nothing let go: nothing said
         dropped["n"] = 1
         org.cc_cause_seed(g, ["a"], door="edge", hand="nudge")
         dropped["n"] = 50
         org.cc_cause_seed(g, ["a"], door="edge", hand="nudge")
-        assert caplog.text.count("event record is FULL") == 1
+        assert caplog.text.count("is FULL (") == 1
         dropped["n"] = 130
-        org.cc_act_said(g, ["a"], returned=True)
-        assert caplog.text.count("event record is FULL") == 2
+        org.cc_act_said(g, ["a"], written_back=True)
+        assert caplog.text.count("is FULL (") == 2
         # [third outside review] another mark's first let-go event is said too, whatever this one has let go
 
         class _Other:
             def ring_stats(self):
                 return (0, 1, 0, 65536)
         org._cc_ring_watch(_Other())
-        assert caplog.text.count("event record is FULL") == 3
+        assert caplog.text.count("is FULL (") == 3
         org._cc_ring_watch(m)                                       # and this mark's count is still its own
-        assert caplog.text.count("event record is FULL") == 3
+        assert caplog.text.count("is FULL (") == 3
+        # [law review 11, condition 4] the ACTS' ring overflowing for the first time is said, though the stimulations'
+        # ring of the same mark had already let 130 go (one count for both rings kept it silent)
+        monkeypatch.setattr(m, "ring_stats", lambda: (0, 130, 1, 65536), raising=False)
+        org._cc_ring_watch(m)
+        assert caplog.text.count("is FULL (") == 4 and "record of acts is FULL" in caplog.text
+        # and what became of a saying is handed to the caller (condition 3)
+        why = []
+        assert org.cc_act_said(g, ["a"], written_back=True, outcome=why) == 1 and why == ["recorded"]
+        assert org.cc_act_said(g, [], written_back=True, outcome=why) == 0 and why == ["recorded", "empty"]
 
 
 # ---- [2026-12-24 22:20] third outside review of the door and act record ----
@@ -1491,18 +1548,73 @@ def test_on_the_real_wheel_two_acts_recorded_in_the_other_order_are_read_oldest_
 
 
 # ---- [2026-12-24 22:59] Josh: a context composed and not delivered is still something the mind did ----
-def test_an_act_composed_and_not_returned_is_handed_on_as_its_own_kind_when_the_record_keeps_it(door_mark, monkeypatch):
+def test_an_act_composed_and_not_written_back_is_handed_on_as_its_own_kind_when_the_record_keeps_it(door_mark, monkeypatch):
     """The engine hands the native record every act with what the host said of it; a record that keeps returned acts
     only (the stand-in mark here, or an earlier wheel) still gets a count and no event."""
     g, m = door_mark
     monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
-    assert org.cc_act_said(g, ["a"], cue_cause=7) == 0 and org._CC_ACTS["composed_not_returned"] == 1
+    assert org.cc_act_said(g, ["a"], cue_cause=7) == 0 and org._CC_ACTS["composed_not_written_back"] == 1
     assert "acts_said" not in m.__dict__
     kinds = []
     monkeypatch.setattr(m, "act_kinds", lambda: (0, 0, 0, 0), raising=False)
-    monkeypatch.setattr(m, "act", lambda nodes, ids, ts, cue=None, present=None, returned=True: (
-        kinds.append((list(ids), cue, returned)), (len(ids), 0))[1], raising=False)
+    monkeypatch.setattr(m, "act", lambda nodes, ids, ts, cue=None, present=None, written_back=True: (
+        kinds.append((list(ids), cue, written_back)), (len(ids), 0))[1], raising=False)
     assert org.cc_act_said(g, ["a", "b"], cue_cause=7) == 2
-    assert org.cc_act_said(g, ["a"], cue_cause=7, returned=True) == 1
+    assert org.cc_act_said(g, ["a"], cue_cause=7, written_back=True) == 1
     assert kinds == [(["a", "b"], 7, False), (["a"], 7, True)]
-    assert (org._CC_ACTS["recorded_not_returned"], org._CC_ACTS["recorded"], org._CC_ACTS["composed_not_returned"]) == (1, 1, 1)
+    assert (org._CC_ACTS["recorded_not_written_back"], org._CC_ACTS["recorded"], org._CC_ACTS["composed_not_written_back"]) == (1, 1, 1)
+
+
+# ---- [2026-12-25 06:11] law review 11 condition 6 (door set, fourth outside review 8): the seed's three duties ----
+def test_on_the_real_wheel_a_cell_presented_with_no_charge_given_is_in_the_event_and_keeps_its_own_mark(monkeypatch):
+    """A parser nudge stopped at the charge ceiling re-marked the cell under the new cause and entered the whole nudge
+    in the regulator's ledger. The arrival is true (the event names the cell); nothing was given (no mark, no entry)."""
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "_CC_DOOR_COUNTS", {k: 0 for k in org._CC_DOOR_COUNTS})
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    m = org.cc_cause_mark(g)
+    if not hasattr(m, "presented_stats"):
+        pytest.skip("this ng_tract wheel's seed takes no presented cells")
+    g.step()
+    t = int(g.timestep)
+    assert org.cc_cause_seed(g, ["t1"], [0.2], source="the-thought", door="thread") == 1
+    c1, c2 = org._cc_source_id("the-thought"), org._cc_source_id("turn-8")
+    # the edge presents t1 (no charge could be given) and gives t2 its charge
+    assert org.cc_cause_seed(g, ["t2"], [0.1], source="turn-8", door="edge", hand="nudge", presented=["t1", "t2", "nobody"]) == 1
+    assert m.doors(g.nodes, ["t1", "t2"], t) == [2, 1]                         # t1 keeps the thread's mark
+    assert m.sources(g.nodes, ["t1", "t2"], t) == [c1, c2] if hasattr(m, "sources") else True
+    assert m.arrivals(g.nodes, ["t1", "t2"], t) == [[(t, c1, 2, 0), (t, c2, 1, 1)], [(t, c2, 1, 1)]]
+    assert m.presented_stats() == (1, 0)                                       # t2 was given charge: named once, marked
+    # presented only: an event, no mark, and the return says nothing was marked
+    assert org.cc_cause_seed(g, [], [], source="turn-9", door="edge", hand="nudge", presented=["t1"]) == 0
+    assert m.doors(g.nodes, ["t1"], t) == [2] and m.presented_stats() == (2, 1)
+    assert [a[1] for a in m.arrivals(g.nodes, ["t1"], t)[0]] == [c1, c2, org._cc_source_id("turn-9")]
+    st = org.cc_cause_stats(g)
+    assert (st["door_cells_presented_charge_unmoved"], st["door_seeds_that_gave_no_charge_and_were_presented"],
+            st["door_presented_not_recorded_this_wheel"], st["door_seeds_landed_on_nothing"]) == (2, 1, 0, 0)
+    # the graph's observer (what the parser calls) passes the list on
+    assert g.__dict__["_evoked_seed"]([], [], presented=["t2"]) == 0 and m.presented_stats() == (3, 2)
+    # nothing given and nothing presented: no event, as before
+    assert org.cc_cause_seed(g, [], [], presented=[]) == 0 and org.cc_cause_seed(g, ["t1"], [0.0]) == 0
+
+
+def test_a_wheel_whose_seed_takes_no_presented_cells_is_said_in_a_count(monkeypatch):
+    calls = []
+
+    class _OldMark:
+        def door_stats(self):
+            return ((0,) * 4, (0,) * 4, 0, 0, 0, 0)
+
+        def seed(self, nodes, ids, timestep, source=None, door=0, hand=0):
+            calls.append(list(ids))
+            return len(ids)
+    monkeypatch.setattr(org, "_CC_DOOR_COUNTS", {k: 0 for k in org._CC_DOOR_COUNTS})
+    monkeypatch.setattr(org, "cc_cause_mark", lambda graph: _OldMark())
+    monkeypatch.setattr(org, "_cc_ring_watch", lambda mark: None)
+    noted = []
+    g = types.SimpleNamespace(nodes=types.SimpleNamespace(cause_note=lambda ids, cur: noted.append(list(ids))), timestep=3)
+    assert org.cc_cause_seed(g, ["a"], [0.2], door="edge", hand="nudge", presented=["b", "c"]) == 1
+    assert calls == [["a"]] and noted == [["a"]] and org._CC_DOOR_COUNTS["presented_not_recorded_this_wheel"] == 2
+    assert org.cc_cause_seed(g, [], [], door="edge", hand="nudge", presented=["b"]) == 0
+    assert calls == [["a"]] and noted == [["a"]] and org._CC_DOOR_COUNTS["presented_not_recorded_this_wheel"] == 3

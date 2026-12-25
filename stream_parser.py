@@ -90,6 +90,16 @@ Usage::
 #   How:  getattr on the config for every new field (an older ces_config still loads). The lock discipline is unchanged:
 #         every voltage write is inside graph._step_lock, in the one helper _apply. Laptop line only; not on Syl's line.
 #         SurfacingMonitor (what Pith reads) is not touched.
+# [2026-12-25 06:09] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- a nudge reports the charge change that happened
+#   What: _nudge_nodes tells the cause observer each cell's ACTUAL rise in charge (it told the nudge it asked for), and
+#         names the cells it was presented to whose charge did not rise (at the 2x ceiling, or resting after firing) in a
+#         separate list, `presented`, when the observer takes one. No charge arithmetic is changed.
+#   Why:  door set, fourth outside review finding 8 and law review 11 condition 6: a cell stopped at the ceiling was
+#         re-marked as a cause and entered in the regulator's ledger as given the whole nudge. The arrival is true (the
+#         text did present the cell); the charge is not. The observer keeps the event for both and the mark and ledger
+#         for the change only. With no observer (Syl's line) the function does exactly what it did.
+#   How:  the rise is read around the existing write. Seen and NOT changed here: the ceiling can LOWER a charge already
+#         above it (then nothing is reported as given); the ceiling goes with the parser's rework (one way in).
 # [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- a nudge is reported to the graph's cause observer
 #   What: _nudge_nodes tells graph.__dict__["_evoked_seed"] (when the host installed one) which nodes it nudged and by
 #         how much. Nothing else changes; with no observer (every line where regulation-follows-cause is off, Syl's
@@ -276,6 +286,9 @@ class StreamParser:
             "cause_seed_calls": getattr(self, "_cause_seed_calls", 0),
             "cause_seed_marked": getattr(self, "_cause_seed_marked", 0),
             "cause_seed_failed": getattr(self, "_cause_seed_failed", 0),
+            # [2026-12-25 06:09] cells presented whose charge did not rise: told to the observer / not told (it takes no such list)
+            "cause_seed_presented_charge_unmoved": getattr(self, "_cause_seed_presented", 0),
+            "cause_seed_presented_untold": getattr(self, "_cause_seed_presented_untold", 0),
             "queue_depth": self._queue.qsize(),
             "is_running": self.is_running,
             "embedder": "ng_embed" if self._fallback_embedder is not None else "none",
@@ -487,8 +500,11 @@ class StreamParser:
         or repeated nudges that could destabilise the SNN.
         """
         _nudged: List[Tuple[str, float]] = []
+        _unmoved: List[str] = []     # [2026-12-25 06:09] presented, and the charge did not rise
         for node_id, similarity in similar_nodes:
             node = self._graph.nodes.get(node_id)
+            if node is not None and node.refractory_remaining != 0:
+                _unmoved.append(node_id)     # resting after firing: presented, nothing given
             if node is not None and node.refractory_remaining == 0:
                 # [2026-12-01] nudge_threshold_fraction > 0: a share of the node's own threshold (handoff spec)
                 _frac = float(getattr(self._cfg, "nudge_threshold_fraction", 0.0) or 0.0)
@@ -497,12 +513,33 @@ class StreamParser:
                 else:
                     nudge = similarity * self._cfg.nudge_strength
                 max_voltage = node.threshold * 2.0
+                _before = node.voltage
                 node.voltage = min(node.voltage + nudge, max_voltage)
                 self._nudges_applied += 1
-                _nudged.append((node_id, nudge))
+                # [2026-12-25 06:09, law review 11 condition 6] what is reported is the change that HAPPENED, not the
+                # nudge asked for: a cell stopped at the ceiling was reported as given the whole nudge
+                _change = node.voltage - _before
+                if _change > 0.0:
+                    _nudged.append((node_id, _change))
+                else:
+                    _unmoved.append(node_id)
         # [2026-12-06] the optional observer the host may install on the graph ("_evoked_seed", the one the Tonic's
         # drive already calls): told which nodes were nudged and by how much, so a nudge counts as a cause.
-        _seed = self._graph.__dict__.get("_evoked_seed") if _nudged and hasattr(self._graph, "__dict__") else None
+        _seed = (self._graph.__dict__.get("_evoked_seed")
+                 if (_nudged or _unmoved) and hasattr(self._graph, "__dict__") else None)
+        # [2026-12-25 06:09] cells presented whose charge did not rise go to an observer that takes them by name
+        # (`presented`); an observer that does not is told of the changed cells only, and the rest are counted
+        _takes = False
+        if _seed is not None and _unmoved:
+            try:
+                import inspect
+                _takes = "presented" in inspect.signature(_seed).parameters
+            except (TypeError, ValueError):
+                _takes = False
+            if not _takes:
+                self._cause_seed_presented_untold = getattr(self, "_cause_seed_presented_untold", 0) + len(_unmoved)
+                if not _nudged:
+                    _seed = None
         if _seed is not None:
             # [2026-12-07] the piece's own source (when its feeder named one) is on the graph while the observer runs
             _src = getattr(self, "_cur_source", None)
@@ -518,7 +555,11 @@ class StreamParser:
             _hadh, _prevh = "_evoked_hand" in _gd, _gd.get("_evoked_hand")
             _gd["_evoked_door"], _gd["_evoked_hand"] = "edge", getattr(self, "_cur_hand", None)
             try:
-                _marked = _seed([i for i, _ in _nudged], [c for _, c in _nudged])
+                if _takes:
+                    _marked = _seed([i for i, _ in _nudged], [c for _, c in _nudged], presented=list(_unmoved))
+                    self._cause_seed_presented = getattr(self, "_cause_seed_presented", 0) + len(_unmoved)
+                else:
+                    _marked = _seed([i for i, _ in _nudged], [c for _, c in _nudged])
                 self._cause_seed_calls = getattr(self, "_cause_seed_calls", 0) + 1
                 if isinstance(_marked, int) and not isinstance(_marked, bool):
                     self._cause_seed_marked = getattr(self, "_cause_seed_marked", 0) + _marked
