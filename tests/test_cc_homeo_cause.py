@@ -1347,7 +1347,8 @@ def test_an_act_is_recorded_for_the_moment_its_answer_was_written(door_mark, mon
         def timestep(self):
             return next(self._steps)
     assert org.cc_act_moment(_Moving([40, 41, 41, 41])) == (41, 5) and org._CC_ACT_MOMENT_MOVING[0] == 0
-    assert org.cc_act_moment(_Moving(range(100, 120))) == (107, 5) and org._CC_ACT_MOMENT_MOVING[0] == 1
+    # [2026-12-25, fifth outside review 9] a moment that never stood still is NOT readable (the last pair was given)
+    assert org.cc_act_moment(_Moving(range(100, 120))) == (None, None) and org._CC_ACT_MOMENT_MOVING[0] == 1
     assert org.cc_cause_stats(g)["act_moment_read_while_moving"] == 1
 
 
@@ -1485,7 +1486,7 @@ def test_on_the_real_wheel_an_act_said_late_is_kept_at_the_step_it_happened_and_
     held = m.act_stats()[3]
     aged = m.act_stats()[4]
     m.act(g.nodes, ["t1"], int(g.timestep) + 500, 4, None)                     # the mind is far on
-    assert m.act(g.nodes, ["t1"], step, 4, None) == (1, 0)                     # old news said now
+    assert tuple(m.act(g.nodes, ["t1"], step, 4, None))[:2] == (1, 0)          # old news said now
     assert m.acts(g.nodes, ["t1"], step) == [[]]                               # is not kept, and brings nothing back
     assert m.act_stats()[3] == 1 and m.act_stats()[4] == aged + held + 1
 
@@ -1540,9 +1541,9 @@ def test_on_the_real_wheel_two_acts_recorded_in_the_other_order_are_read_oldest_
     assert org.cc_enable_cause(g) is True
     m = org.cc_cause_mark(g)
     t = int(g.timestep) + 10
-    assert m.act(g.nodes, ["t1"], t + 1, 2, None) == (1, 0)     # the later answer's record is made first
-    assert m.act(g.nodes, ["t1"], t, 1, None) == (1, 0)         # then the earlier answer's
-    assert m.act(g.nodes, ["t1"], t + 1, 3, None) == (1, 0)
+    assert tuple(m.act(g.nodes, ["t1"], t + 1, 2, None))[:2] == (1, 0)     # the later answer's record is made first
+    assert tuple(m.act(g.nodes, ["t1"], t, 1, None))[:2] == (1, 0)         # then the earlier answer's
+    assert tuple(m.act(g.nodes, ["t1"], t + 1, 3, None))[:2] == (1, 0)
     assert [(a[0], a[1]) for a in m.acts(g.nodes, ["t1"], t + 1, 5)[0]] == [(t, 1), (t + 1, 2), (t + 1, 3)]
     assert m.act_stats()[3] == 3
 
@@ -1618,3 +1619,69 @@ def test_a_wheel_whose_seed_takes_no_presented_cells_is_said_in_a_count(monkeypa
     assert calls == [["a"]] and noted == [["a"]] and org._CC_DOOR_COUNTS["presented_not_recorded_this_wheel"] == 2
     assert org.cc_cause_seed(g, [], [], door="edge", hand="nudge", presented=["b"]) == 0
     assert calls == [["a"]] and noted == [["a"]] and org._CC_DOOR_COUNTS["presented_not_recorded_this_wheel"] == 3
+
+
+# ---- [2026-12-25 07:44] door set, fifth outside review finding 8: "recorded" only when the event is held ----
+def _act_mind(monkeypatch):
+    import ng_tract
+    if not getattr(ng_tract.EvokedMark, "act_says_kept", False):
+        pytest.skip("this ng_tract wheel's act() does not say whether its event is held")
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
+    g = _native_mind()
+    assert org.cc_enable_cause(g) is True
+    return g, org.cc_cause_mark(g)
+
+
+def test_an_act_said_for_a_step_the_record_no_longer_keeps_is_not_called_recorded(monkeypatch):
+    g, m = _act_mind(monkeypatch)
+    g.step()
+    old = int(g.timestep)
+    m.act(g.nodes, ["t1"], old + 500, 4, None)                  # the record has been told of a far later step
+    why = []
+    assert org.cc_act_said(g, ["t1"], cue_cause=4, written_back=True, at_step=old, present_cause=None, outcome=why) == 0
+    assert why == ["not_held_too_old"]
+    st = org.cc_cause_stats(g)
+    assert (st["act_said_recorded"], st["act_said_not_held_too_old"]) == (0, 1)
+    assert m.acts(g.nodes, ["t1"], old) == [[]]
+
+
+def test_the_act_goes_to_the_mark_in_force_when_the_lock_is_had_not_the_one_seen_before_the_wait(monkeypatch):
+    import threading
+    g, m = _act_mind(monkeypatch)
+    g.step()
+    why, done = [], []
+    with g._step_lock:                                          # the writer waits here
+        th = threading.Thread(target=lambda: done.append(org.cc_act_said(g, ["t1"], cue_cause=4, written_back=True,
+                                                                           lock_wait_s=20.0, outcome=why)))
+        th.start()
+        import time
+        time.sleep(0.3)                                         # it has read the kept mark and is waiting
+        monkeypatch.setenv("CC_NG_HOMEO_CAUSE_LOOKBACK", "5")   # a setting changes: the mark is replaced
+        m2 = org.cc_cause_mark(g)
+        assert m2 is not m
+    th.join(20.0)
+    assert done == [1] and why == ["recorded"]
+    assert (m.act_stats()[0], m2.act_stats()[0], m2.act_stats()[3]) == (0, 1, 1)    # the event is in the mark in force
+
+
+def test_what_a_mark_held_when_it_was_replaced_is_counted(monkeypatch):
+    g, m = _act_mind(monkeypatch)
+    g.step()
+    assert org.cc_act_said(g, ["t1"], cue_cause=4, written_back=True) == 1
+    assert "act_events_lost_when_the_mark_was_replaced" not in org.cc_cause_stats(g)
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE_LOOKBACK", "5")
+    assert org.cc_cause_mark(g) is not m
+    st = org.cc_cause_stats(g)
+    assert (st["act_events_lost_when_the_mark_was_replaced"], st["times_the_mark_was_replaced_with_events_held"]) == (1, 1)
+    assert st["act_events_held"] == 0
+
+
+def test_the_status_says_the_cause_travels_with_the_spike(monkeypatch):
+    g, m = _act_mind(monkeypatch)
+    if not hasattr(m, "link_stats"):
+        pytest.skip("this ng_tract wheel reconstructs what a spike carried")
+    g.step()
+    st = org.cc_cause_stats(g)
+    assert st["cause_travels_with_the_spike"] is True
+    assert (st["cause_readings_over_several_steps"], st["cause_steps_read_late"], st["cause_currents_dropped_undelivered"]) == (0, 0, 0)

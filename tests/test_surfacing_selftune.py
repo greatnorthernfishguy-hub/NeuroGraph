@@ -1252,7 +1252,10 @@ def test_a_link_answers_for_a_seeds_firing_only_once_what_it_sent_has_arrived(de
     assert mark.driven(g.nodes, ["n05"]) == [driver]
     _steps(g, 75)                                       # [2026-12-22] a part is counted when its arrival is settled
     out = mon.tuning_stats()["outcome"]
-    assert (out["counted_later"], out["cues_own_cause"]) == ((0, 1) if excess_low is None else (1, 0))
+    # [2026-12-25, law check 14: the cause travels with the spike] With the delay of 5 the link's current LANDS four
+    # steps after the stimulation's firing and fires the shown node again: that later firing is the cue's own (it
+    # was read as nobody's before: the sender's firing was beyond the look-back counted from the SEND).
+    assert (out["counted_later"], out["cues_own_cause"]) == ((0, 1) if excess_low is None else (1, 1))
 
 
 @needs_third_review
