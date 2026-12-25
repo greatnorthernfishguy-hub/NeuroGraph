@@ -3,6 +3,13 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 02:04] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the expectation rule after its outside code review (REJECT, eight)
+# What: a value that is not 0, 1 or 2 is refused (3 was read as 2); refused on a graph that does not run the native
+#       hyperedge passes; the status gives THIS graph's asked / refused and reads the store for what is in force (a
+#       second graph's sync changed the first's report). Three counts renamed "confirmed" (a confirmation at the
+#       weight's ceiling raises nothing, and is still a confirmation); one count added (23): occasions dropped unread.
+# Why:  the outside code review of the 3.2 build, 12-25 (design section 21).
+# How:  cc_expect_params gives mode -1 and the raw value; graph.__dict__["_cc_expect_state"].
 # [2026-12-25 01:33] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the expectation rule after the outside look's twelfth read
 # What: (law review 9 added three more: 22 in all; a new presentation is the cause arriving on a MEMBER.)
 #       Two counts named (19 in all): targets_raised_by_the_same_causes_deposit_alone and
@@ -5082,7 +5089,15 @@ _CC_EXPECT = {"asked": 0, "in_force": 0, "refused": None, "warned": None}
 def cc_expect_params() -> dict:
     """[2026-12-25] a group's expectation answers to what arrived (CC_NG_HE_EXPECT_ARRIVED). 0 = the target-weight
     rule as it was; 1 = any stimulation through the edge is an arrival; 2 = first contact only (a nudge)."""
-    return {"mode": _cc_env_int("CC_NG_HE_EXPECT_ARRIVED", 0, 0, 2)}
+    # [2026-12-25 outside review] a value that is not 0, 1 or 2 is not bent to the nearest one: mode -1, refused and said
+    raw = os.environ.get("CC_NG_HE_EXPECT_ARRIVED", "").strip()
+    if raw == "":
+        return {"mode": 0, "raw": raw}
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        v = None
+    return {"mode": v if v in (0, 1, 2) else -1, "raw": raw}
 
 
 def _cc_expect_sync(graph, mark) -> bool:
@@ -5090,15 +5105,23 @@ def _cc_expect_sync(graph, mark) -> bool:
     time (a restore keeps the setting and drops the rule's open occasions and its place in the record). Never raises. A setting that cannot be honoured is REFUSED (the rule stays as it
     was), said once per reason and kept for the status. Returns whether the rule is in force."""
     try:
-        mode = int(cc_expect_params()["mode"])
+        _ep = cc_expect_params()
+        mode = int(_ep["mode"])
         _CC_EXPECT["asked"] = mode
         hes = getattr(graph, "hyperedges", None)
         setf, getf = getattr(hes, "set_expect_arrived", None), getattr(hes, "expect_arrived", None)
         why = None
         if mode:
             cfg = getattr(graph, "config", None)
-            if setf is None or getf is None:
+            _psn = getattr(graph, "_he_ps_native", None)
+            if mode == -1:
+                why = "the value %r is not 0, 1 or 2" % (_ep["raw"],)
+            elif setf is None or getf is None:
                 why = "the hyperedge store has no set_expect_arrived (an older ng_tract, or not the native store)"
+            elif not (callable(_psn) and _psn()):
+                # [2026-12-25 outside review] the rule lives in the native pass: a graph whose passes run in Python
+                # (the store handed its pass state back) cannot run it, whatever the store is set to
+                why = "this graph does not run the native hyperedge passes: the rule lives there"
             elif not (isinstance(cfg, dict) and cfg.get("he_target_unlearn_enabled")):
                 why = "the target-weight rule is off (he_target_unlearn_enabled): there is no weight to move"
             elif mark is None:
@@ -5113,11 +5136,17 @@ def _cc_expect_sync(graph, mark) -> bool:
                 # the old lowering alone, and with neither only the regulator ends it (81 firings, 240 steps)
                 why = ("group habituation is off (he_habituation_enabled): nothing else brakes a group that "
                        "re-fires itself through its own targets")
-        want = mode if (mode and why is None) else None
+        want = mode if (mode > 0 and why is None) else None
         _CC_EXPECT["refused"] = why
+        # [2026-12-25 outside review] what was asked and refused is THIS graph's (a second graph's sync must not
+        # change what the first reports); the status reads the store itself for what is in force
+        try:
+            graph.__dict__["_cc_expect_state"] = {"asked": mode, "refused": why}
+        except Exception:  # noqa: BLE001
+            pass
         if why is not None and _CC_EXPECT["warned"] != why:
             _CC_EXPECT["warned"] = why
-            logger.error("CC_NG_HE_EXPECT_ARRIVED=%d is REFUSED: %s. Target weights move by the rule as it was", mode, why)
+            logger.error("CC_NG_HE_EXPECT_ARRIVED=%s is REFUSED: %s. Target weights move by the rule as it was", _ep["raw"], why)
         if setf is not None and getf is not None:
             cur = getf()
             if cur != want:
@@ -5141,19 +5170,21 @@ def _cc_expect_sync(graph, mark) -> bool:
 
 _CC_EXPECT_KEYS = ("fired_from_the_edge", "fired_from_the_thread", "fired_relived", "fired_door_mixed",
                    "fired_driven_by_a_later_cause", "fired_with_no_cause", "fired_no_door_known",
-                   "targets_raised_by_an_arrival", "targets_lowered_by_an_observed_absence",
+                   "targets_confirmed_by_an_arrival", "targets_lowered_by_an_observed_absence",
                    "occasions_the_experience_went_on", "occasions_nothing_more_arrived",
                    "steps_arrivals_could_not_be_read",
                    # [2026-12-25 law review 8]
                    "steps_the_kernel_declined", "edge_arrival_cells_since_removed",
-                   "targets_raised_by_another_causes_arrival", "fired_from_the_edge_again_with_no_new_arrival",
+                   "targets_confirmed_by_another_causes_arrival", "fired_from_the_edge_again_with_no_new_arrival",
                    "steps_without_group_habituation",
                    # [2026-12-25 01:33 the outside look's twelfth read]
-                   "targets_raised_by_the_same_causes_deposit_alone",
+                   "targets_confirmed_by_the_same_causes_deposit_alone",
                    "occasions_the_experience_went_on_by_a_deposit_alone",
                    # [2026-12-25 01:41 law review 9]
                    "occasions_settled_late_held_by_echoes", "steps_occasions_were_held_past_their_window",
-                   "occasions_opened_long_after_the_cause_last_arrived")
+                   "occasions_opened_long_after_the_cause_last_arrived",
+                   # [2026-12-25 02:04 the outside code review]
+                   "occasions_dropped_unread_or_group_replaced")
 
 
 _CC_BONUS_BAD = [None]   # [2026-12-19] the last bad CC_NG_TONIC_HE_BONUS value said aloud (once per value)
@@ -5524,9 +5555,11 @@ def cc_cause_stats(graph) -> dict:
             out["group_reads_lost_mark_busy"] = int(hes.cause_read_lost())
         out["replay_revisit_failed"] = _CC_REVISIT_FAILED[0]
         # [2026-12-25] a group's expectation answers to what arrived: asked, in force, why refused, and each case
-        out["expect_asked"] = int(_CC_EXPECT["asked"])
-        out["expect_in_force"] = int(_CC_EXPECT["in_force"])
-        out["expect_refused"] = _CC_EXPECT["refused"]
+        _es = getattr(graph, "__dict__", {}).get("_cc_expect_state") or _CC_EXPECT
+        out["expect_asked"] = int(_es["asked"])
+        _eg = getattr(getattr(graph, "hyperedges", None), "expect_arrived", None)
+        out["expect_in_force"] = int((_eg() if _eg is not None else 0) or 0)   # the store's own word, this graph's
+        out["expect_refused"] = _es["refused"]
         _es = getattr(hes, "expect_stats", None)
         if _es is not None:
             _n, _open = _es()

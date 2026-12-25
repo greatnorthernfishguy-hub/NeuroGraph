@@ -16,6 +16,8 @@
 # [2026-12-25 01:33] DudeMan CC -- the outside look's twelfth read: an echo is the same occasion (the window stays the
 #       first firing's; a new presentation opens the next); the stimulation that brought the firing about cannot
 #       confirm it; what a deposit alone raised or continued is counted apart.
+# [2026-12-25 02:04] DudeMan CC -- the outside code review: a value of 3 is refused; each graph reports its own state;
+#       a confirmation at the ceiling is counted as a confirmation (three counts renamed).
 # -------------------
 import pytest
 
@@ -127,7 +129,7 @@ def test_an_observed_absence_lowers_and_an_arrival_raises_and_silence_moves_noth
     _occasion(g, "turn-yes", then=[("tgt", "turn-yes"), ("tgt", "turn-yes")])
     assert _w(g) == round(1.0 - 3 * D + P, 4)
     st = _st(g)
-    assert (st["fired_from_the_edge"], st["targets_lowered_by_an_observed_absence"], st["targets_raised_by_an_arrival"],
+    assert (st["fired_from_the_edge"], st["targets_lowered_by_an_observed_absence"], st["targets_confirmed_by_an_arrival"],
             st["occasions_the_experience_went_on"], st["occasions_nothing_more_arrived"]) == (5, 3, 1, 4, 1)
     assert st["occasions_open"] == 0 and st["steps_arrivals_could_not_be_read"] == 0
 
@@ -162,7 +164,7 @@ def test_an_unrelated_arrival_is_no_observation_and_any_arrival_on_the_target_co
     _occasion(g, "turn-c", then=[("tgt", "another-turn-2")])       # the target arrived from outside: confirmed
     assert _w(g) == round(w0 + P, 4)
     n2 = _st(g)
-    assert n2["targets_raised_by_an_arrival"] == 1 and n2["targets_raised_by_another_causes_arrival"] == 1
+    assert n2["targets_confirmed_by_an_arrival"] == 1 and n2["targets_confirmed_by_another_causes_arrival"] == 1
     assert n2["occasions_nothing_more_arrived"] == n1["occasions_nothing_more_arrived"] + 1   # its own cause did not go on
 
 
@@ -442,7 +444,7 @@ def test_a_new_presentation_of_the_cause_closes_the_occasion_and_opens_the_next(
     st = _st(g)
     assert st["occasions_the_experience_went_on"] >= 1             # the first occasion closed as an experience that went on
     assert st["occasions_the_experience_went_on"] + st["occasions_nothing_more_arrived"] >= 2
-    assert st["targets_raised_by_an_arrival"] >= 1 and st["occasions_open"] == 0
+    assert st["targets_confirmed_by_an_arrival"] >= 1 and st["occasions_open"] == 0
 
 
 def test_the_stimulation_that_brought_the_firing_about_cannot_confirm_it(monkeypatch):
@@ -453,7 +455,7 @@ def test_the_stimulation_that_brought_the_firing_about_cannot_confirm_it(monkeyp
     _occasion(g, "turn-b")
     assert _w(g) == w0                                             # being there together is no anticipation
     n1 = _st(g)
-    assert n1["targets_raised_by_an_arrival"] == n0["targets_raised_by_an_arrival"]
+    assert n1["targets_confirmed_by_an_arrival"] == n0["targets_confirmed_by_an_arrival"]
     assert n1["fired_from_the_edge"] == n0["fired_from_the_edge"] + 1
 
 
@@ -466,7 +468,73 @@ def test_what_a_deposit_alone_raised_or_continued_is_counted_apart(monkeypatch):
     _occasion(g, "turn-c", then=[("tgt", "turn-c", {"hand": "nudge"})])
     _occasion(g, "turn-d", then=[("tgt", "another-turn", {"hand": "deposit"})])
     st = _st(g)
-    assert st["targets_raised_by_an_arrival"] == 3
-    assert st["targets_raised_by_the_same_causes_deposit_alone"] == 1
-    assert st["targets_raised_by_another_causes_arrival"] == 1
+    assert st["targets_confirmed_by_an_arrival"] == 3
+    assert st["targets_confirmed_by_the_same_causes_deposit_alone"] == 1
+    assert st["targets_confirmed_by_another_causes_arrival"] == 1
     assert st["occasions_the_experience_went_on_by_a_deposit_alone"] == 4      # turn-b's; turn-c went on by first contact
+
+
+# ---- the outside code review of the build ----
+
+def test_a_value_that_is_not_0_1_or_2_is_refused_and_said(monkeypatch, caplog):
+    import logging
+    with caplog.at_level(logging.ERROR, logger=org.logger.name):
+        g = _mind(monkeypatch, 3)
+    st = _st(g)
+    assert st["in_force"] == 0 and "not 0, 1 or 2" in (st["refused"] or "")
+    assert g.hyperedges.expect_arrived() is None
+    assert any("REFUSED" in r.getMessage() for r in caplog.records)
+
+
+def test_each_graph_reports_its_own_state(monkeypatch):
+    g1 = _mind(monkeypatch, 1)
+    assert _st(g1)["in_force"] == 1
+    g0 = _mind(monkeypatch, 0)                                      # a second graph, asked for the rule as it was
+    assert _st(g0)["in_force"] == 0 and _st(g0)["asked"] == 0
+    st = _st(g1)
+    assert st["in_force"] == 1 and st["asked"] == 1 and st["refused"] is None
+
+
+def test_a_confirmation_at_the_ceiling_is_counted_and_raises_nothing(monkeypatch):
+    g = _mind(monkeypatch, 1)
+    assert _w(g) == 1.0
+    _occasion(g, "turn-a", then=[("tgt", "turn-a")])
+    assert _w(g) == 1.0
+    assert _st(g)["targets_confirmed_by_an_arrival"] == 1
+
+
+def _open(g, cause):
+    for nid in ("m1", "m2"):
+        cur = 2.0 * float(g.nodes[nid].threshold)
+        assert org.cc_cause_seed(g, [nid], [cur], source=cause, door="edge", hand="deposit") == 1
+        g.stimulate(nid, cur)
+    assert "h0" in list(g.step().fired_hyperedge_ids or [])
+
+
+def test_an_occasion_that_ends_while_what_arrived_cannot_be_read_is_dropped_not_settled(monkeypatch):
+    g = _mind(monkeypatch, 1)
+    w0 = _three_absences(g, "turn-a")
+    _open(g, "turn-b")
+    _arrive(g, "other", "turn-b")                                  # the experience went on
+    g.step()
+    _arrive(g, "tgt", "turn-b")                                    # and the target arrived: a confirmation in the making
+    monkeypatch.setattr(org, "_cc_expect_sync", lambda graph, m: True)
+    g.hyperedges.set_cause_mark(None)                              # the mark cannot be read from here on
+    for _ in range(9):
+        g.step()
+    assert _w(g) == w0                                             # (before the repair: lowered, the arrival unseen)
+    assert _st(g)["occasions_dropped_unread_or_group_replaced"] == 1
+
+
+def test_a_group_made_again_under_its_id_inherits_no_open_occasion(monkeypatch):
+    g = _mind(monkeypatch, 1)
+    _open(g, "turn-b")
+    _arrive(g, "other", "turn-b")                                  # an observed absence in the making, for the OLD group
+    del g.hyperedges["h0"]
+    h2 = g.create_hyperedge({"m1", "m2"}, output_targets=["tgt"], hyperedge_id="h0")
+    h2.activation_count = 100
+    for _ in range(9):
+        g.step()
+    assert _w(g) == 1.0                                            # (before the repair: the new group's target lowered)
+    st = _st(g)
+    assert st["targets_lowered_by_an_observed_absence"] == 0 and st["occasions_dropped_unread_or_group_replaced"] == 1
