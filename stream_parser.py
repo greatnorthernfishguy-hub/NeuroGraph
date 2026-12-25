@@ -20,6 +20,16 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-25 08:50] DudeMan CC (Claude Fable 5.2, laptop; SQ11; law check 16 condition 5) -- join 3: a kept turn's phrases
+#   What: when the graph offers the arrival line, _process_items hands a kept turn's phrases over as ONE piece
+#     (each cell once, its nudges added up), by the deposit's hand. No charge laid here, no observer, no completion
+#     pass, nothing in its place when the line declines (counted, said). With no line offered: as before.
+#   Why: the phrases are in rank order, a score; laying them out over steps would put a score into time. And the
+#     baseline must not have one path on the line and the other beside it.
+#   How: two differences from the old path (law check 17): a cell resting after firing is in the piece (the store
+#     treats it as the wiring does); cells sit in the piece in the order of the first phrase to answer each (a
+#     piece lands on one step). Counted per turn: the most phrases on one cell, summed current against the
+#     cell's firing point.
 # [2026-12-25 08:46] DudeMan CC (Claude Fable 5.2, laptop; SQ11; law check 16) -- join 1: a text is one arrival on the line
 #   What: when the graph offers the mind's arrival line (_arrive_hand_over), _process_text hands the whole text
 #     over once: chunks in text order, one piece each, all embedded first; a chunk nothing answers to is an empty
@@ -316,6 +326,15 @@ class StreamParser:
             "arrive_texts_nothing_recognised": getattr(self, "_arrive_texts_nothing_recognised", 0),
             "arrive_chunks_held_as_silent_steps": getattr(self, "_arrive_chunks_silent", 0),
             "arrive_chunks_not_embedded": getattr(self, "_arrive_chunks_not_embedded", 0),
+            # [2026-12-25, join 3] kept turns whose phrases went to the line as one piece
+            "arrive_turns_handed_over": getattr(self, "_arrive_turns_handed_over", 0),
+            "arrive_turn_cells_handed": getattr(self, "_arrive_turn_cells_handed", 0),
+            "arrive_turns_not_taken": getattr(self, "_arrive_turns_not_taken", 0),
+            "arrive_turn_most_phrases_on_one_cell": getattr(self, "_arrive_turn_most_phrases", 0),
+            "arrive_turn_current_share_of_firing_point_sum": getattr(self, "_arrive_turn_share_sum", 0.0),
+            "arrive_turn_current_share_of_firing_point_cells": getattr(self, "_arrive_turn_share_n", 0),
+            "arrive_turn_current_share_of_firing_point_largest": getattr(self, "_arrive_turn_share_max", 0.0),
+            "arrive_turns_nothing_recognised": getattr(self, "_arrive_turns_nothing_recognised", 0),
             "queue_depth": self._queue.qsize(),
             "is_running": self.is_running,
             "embedder": "ng_embed" if self._fallback_embedder is not None else "none",
@@ -440,8 +459,81 @@ class StreamParser:
                            "the mind by this path (no nudge is laid in its place); texts not taken so far: %d",
                            len(chunks), _n)
 
+    def _hand_items_over(self, pairs: List[Tuple[str, Any]], exclude: Any, hand_over: Any) -> None:
+        """[2026-12-25, join 3] A kept turn's own phrases, handed on, are ONE piece of one arrival: the phrases
+        come in the extractor's rank order, which is a score and not the order of the text, so nothing here lays
+        them out in time. Every cell any phrase answers to is in the piece once, with the current this parser's
+        nudges would have added up to for it (no ceiling here: the store lays it). Otherwise as _hand_text_over:
+        no charge laid here, no observer, no completion pass, and nothing in its place when the line declines."""
+        found: List[List[Tuple[str, float]]] = []
+        for _text, vec in pairs:
+            try:
+                vec = np.asarray(vec, dtype=np.float32)
+                norm = float(np.linalg.norm(vec))
+            except Exception as exc:
+                logger.debug("Stream parser item vector unusable: %s", exc)
+                continue
+            if norm <= 0:
+                continue
+            found.append(list(self._find_similar(vec / norm, exclude) or []))
+            self._chunks_processed += 1
+        _frac = float(getattr(self._cfg, "nudge_threshold_fraction", 0.0) or 0.0)
+        summed: Dict[str, float] = {}
+        reached: Dict[str, int] = {}      # phrases that answered to each cell
+        point: Dict[str, float] = {}      # its firing point when read
+        taken: Any = None
+        _step_lock = getattr(self._graph, "_step_lock", None)
+        if _step_lock is not None:
+            _step_lock.acquire()
+        try:
+            for similar in found:
+                for node_id, similarity in similar:
+                    node = self._graph.nodes.get(node_id)
+                    if node is None:
+                        continue
+                    reached[node_id] = reached.get(node_id, 0) + 1
+                    point[node_id] = float(node.threshold)
+                    summed[node_id] = summed.get(node_id, 0.0) + float(
+                        _frac * node.threshold if _frac > 0.0 else similarity * self._cfg.nudge_strength)
+            if summed:
+                try:
+                    taken = hand_over([list(summed.items())], getattr(self, "_cur_source", None),
+                                      getattr(self, "_cur_hand", None))
+                except Exception as exc:  # noqa: BLE001 -- counted below as not taken
+                    taken = 0
+                    logger.warning("Stream parser: the arrival line raised (%s: %s)", type(exc).__name__, exc)
+        finally:
+            if _step_lock is not None:
+                _step_lock.release()
+        if not summed:
+            self._arrive_turns_nothing_recognised = getattr(self, "_arrive_turns_nothing_recognised", 0) + 1
+            return
+        if isinstance(taken, int) and not isinstance(taken, bool) and taken > 0:
+            self._arrive_turns_handed_over = getattr(self, "_arrive_turns_handed_over", 0) + 1
+            self._arrive_turn_cells_handed = getattr(self, "_arrive_turn_cells_handed", 0) + len(summed)
+            # [law check 17, condition 1] whether common cells dominate a turn's piece: the most phrases on one
+            # cell, and the summed current against that cell's own firing point (sum for the mean, and largest)
+            self._arrive_turn_most_phrases = max(getattr(self, "_arrive_turn_most_phrases", 0), max(reached.values()))
+            _sh = [summed[i] / point[i] for i in summed if point[i] > 0.0]
+            if _sh:
+                self._arrive_turn_share_sum = getattr(self, "_arrive_turn_share_sum", 0.0) + sum(_sh)
+                self._arrive_turn_share_n = getattr(self, "_arrive_turn_share_n", 0) + len(_sh)
+                self._arrive_turn_share_max = max(getattr(self, "_arrive_turn_share_max", 0.0), max(_sh))
+            return
+        _n = self._arrive_turns_not_taken = getattr(self, "_arrive_turns_not_taken", 0) + 1
+        if _n == 1 or _n % 100 == 0:
+            logger.warning("Stream parser: the arrival line did not take a kept turn's %d phrases; NOTHING of them "
+                           "reached the mind by this path (no nudge is laid in their place); turns not taken so "
+                           "far: %d", len(pairs), _n)
+
     def _process_items(self, pairs: List[Tuple[str, Any]], exclude: Any) -> None:
         """[2026-12-01] feed_items: one nudge pass per already-embedded piece."""
+        # [2026-12-25, join 3] with the mind's arrival line offered, the turn's phrases are one piece on it
+        _gd = getattr(self._graph, "__dict__", None)
+        _hand_over = _gd.get("_arrive_hand_over") if isinstance(_gd, dict) else None
+        if _hand_over is not None:
+            self._hand_items_over(pairs, exclude, _hand_over)
+            return
         for _text, vec in pairs:
             try:
                 vec = np.asarray(vec, dtype=np.float32)
