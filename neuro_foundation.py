@@ -1,3 +1,12 @@
+# [2026-12-25 12:58] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the cause record is saved with the mind
+# What: a checkpoint carries "cause_record" (the cause mark's records by name and the caused currents in flight,
+#       ng_tract SynapseStore.lived_export, taken in the SAME call as the arrival line's rows); the restore hands
+#       both to lived_import. A wheel without lived_export: exactly as before (arrive_export / arrive_import).
+# Why:  go-live conditions of the door and act record: the act record saved with the mind (Josh 12-25), the causes
+#       of currents in flight saved and counted (what-arrived design s25), the firing ring and live marks saved by
+#       name through one map with the line (law review 12 condition 6).
+# How:  _lived_rows is the one capture for both serializers (plain rows; the key only when something is held, in an
+#       incremental always); _cause_record_in turns the rows back into what the wheel takes. No rule is added here.
 # [2026-12-25 11:53] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the Python copy of the pending-pair count is REMOVED
 # What: _cofire_tally_update_python and the graph's own `_cofire_tally` table are gone. _sprout_tally_feed feeds the
 #       native count or RAISES; cofire_tally_state answers [] on a store without the native count; the sleep's
@@ -10823,7 +10832,7 @@ class Graph:
             _delay_buf = list(_dq.items())
         _recent_spk = None if _pb_packed else [(nid, spikes) for nid, spikes, _cap in self._pb.spike_items(True)]
         # [2026-12-25] the arrival line's waiting pieces (ng_tract SynapseStore.arrive_export; [] = nothing waits)
-        _arr_line = self._arrival_line_rows()
+        _arr_line, _cause_rec = self._lived_rows()
         # The native backend creates this packed payload for the capture. It does
         # not borrow live state, and bytearray is intentionally not deep-copied:
         # that would duplicate the largest capture allocation inside _step_lock.
@@ -10966,6 +10975,8 @@ class Graph:
             **({"interneurons": _il_packed} if _il_packed is not None else {}),
             # [2026-12-25] experience still arriving (only when pieces wait: otherwise the key set above, unchanged)
             **({"arrival_line": _arr_line} if _arr_line else {}),
+            # [2026-12-25 12:58] the cause record (only when it holds something: otherwise the key set above)
+            **({"cause_record": _cause_rec} if _cause_rec is not None and self._cause_record_holds(_cause_rec) else {}),
         }
 
     def _arrival_line_rows(self) -> list:
@@ -10978,10 +10989,58 @@ class Graph:
         return [[int(a[0]), int(a[1]), int(a[2]), float(a[3]),
                  [[[str(n), float(c)] for n, c in piece] for piece in a[4]]] for a in fn()]
 
+    @staticmethod
+    def _plain_rows(x):
+        """[2026-12-25 12:58] Tuples to lists, all the way down (a checkpoint holds plain rows)."""
+        if isinstance(x, (tuple, list)):
+            return [Graph._plain_rows(v) for v in x]
+        return x
+
+    @staticmethod
+    def _cause_record_holds(rec) -> bool:
+        """[2026-12-25 12:58] Does a captured cause record hold anything (a mark, a firing, an event, an act, a current)?"""
+        m = rec.get("mark") or []
+        return bool(rec.get("flight")) or any(bool(part) for part in m[2:])
+
+    def _lived_rows(self):
+        """[2026-12-25 12:58] ONE capture for a checkpoint: (the arrival line's waiting pieces as _arrival_line_rows
+        gives them, the cause record as plain rows or None). The record is ng_tract SynapseStore.lived_export's:
+        the cause mark's records by name and the caused currents in flight, written with the same table of
+        unnamed causes as the line. A store without it, or one that cannot give it now (said): the line alone."""
+        fn = getattr(self.synapses, "lived_export", None)
+        if fn is None or not isinstance(self.nodes, getattr(ng_tract, "NodeStore", ())):
+            return self._arrival_line_rows(), None
+        try:
+            line, mark, flight = fn(self.nodes, int(self.timestep))
+        except Exception as exc:  # noqa: BLE001  a save is never failed by this record
+            self.__dict__["_cause_record_not_saved"] = int(self.__dict__.get("_cause_record_not_saved", 0)) + 1
+            logger.error("save: the cause record could not be captured (%s: %s): this checkpoint carries the "
+                         "arrival line only", type(exc).__name__, exc)
+            return self._arrival_line_rows(), None
+        rows = [[int(a[0]), int(a[1]), int(a[2]), float(a[3]),
+                 [[[str(n), float(c)] for n, c in piece] for piece in a[4]]] for a in line]
+        return rows, {"mark": self._plain_rows(mark), "flight": self._plain_rows(flight)}
+
+    @staticmethod
+    def _cause_record_in(rec):
+        """[2026-12-25 12:58] A checkpoint's "cause_record" as ng_tract SynapseStore.lived_import takes it: (mark, flight)."""
+        m = list(rec.get("mark") or [None, None, [], [], [], [], [], []])
+        t = tuple
+        mark = (m[0], m[1], [t(x) for x in m[2]], [t(x) for x in m[3]],
+                [(float(r[0]), [t(e) for e in r[1]]) for r in m[4]], [t(x) for x in m[5]],
+                [(a[0], a[1], a[2], a[3], [str(i) for i in a[4]]) for a in m[6]],
+                [(a[0], a[1], a[2], bool(a[3]), [str(i) for i in a[4]]) for a in m[7]])
+        flight = [(int(f[0]), [(str(e[0]), float(e[1]), None if e[2] is None else t(e[2])) for e in f[1]])
+                  for f in (rec.get("flight") or [])]
+        return mark, flight
+
     def _serialize_incremental(self, *, _memo: Optional[dict] = None) -> Dict[str, Any]:
+        _arr_line, _cause_rec = self._lived_rows()
         return {
             # [2026-12-25] experience still arriving: always said in an incremental ([] = nothing waits)
-            "arrival_line": self._arrival_line_rows(),
+            "arrival_line": _arr_line,
+            # [2026-12-25 12:58] the cause record: always said by a store that keeps one
+            **({"cause_record": _cause_rec} if _cause_rec is not None else {}),
             "version": "0.1.0",
             "incremental": True,
             "timestep": self.timestep,
@@ -11485,12 +11544,41 @@ class Graph:
         _arr_in = (getattr(self.synapses, "arrive_import", None)
                    if hasattr(self.synapses, "arrive_set_on") else None)
         _arr_rows = data.get("arrival_line") or []
-        if _arr_in is not None and ("arrival_line" in data or not data.get("incremental")):
+        # [2026-12-25 12:58] the cause record comes back in the SAME call as the line (one map of unnamed causes). A
+        # full checkpoint without the key held none: the record is replaced by nothing. An incremental without it
+        # says nothing: left as it is. A record this store cannot take back is said and counted.
+        _lived_in = getattr(self.synapses, "lived_import", None)
+        if not isinstance(self.nodes, getattr(ng_tract, "NodeStore", ())):
+            _lived_in = None
+        _rec = data.get("cause_record")
+        _line_said = "arrival_line" in data or not data.get("incremental")
+        _rec_said = _rec is not None or not data.get("incremental")
+        if _lived_in is not None and _rec_said:
+            import time as _time   # local: the module namespace stays as it was
+            _mark, _flight = self._cause_record_in(_rec or {})
+            _line = ([(int(a[0]), int(a[1]), int(a[2]), float(a[3]),
+                       [[(str(n), float(c)) for n, c in piece] for piece in a[4]]) for a in _arr_rows]
+                     if (_arr_in is not None and _line_said) else None)
+            try:
+                _lived_in(self.nodes, _line, _mark, _flight, _time.monotonic())
+            except Exception as exc:  # noqa: BLE001
+                self.__dict__["_cause_record_dropped_at_restore"] = (
+                    int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
+                logger.error("restore: the checkpoint's cause record could not be put back (%s: %s); the arrival "
+                             "line is restored by itself", type(exc).__name__, exc)
+                if _line is not None:
+                    _arr_in(_line, _time.monotonic())
+        elif _arr_in is not None and _line_said:
             import time as _time   # local: the module namespace stays as it was
             _arr_in([(int(a[0]), int(a[1]), int(a[2]), float(a[3]),
                       [[(str(n), float(c)) for n, c in piece] for piece in a[4]])
                      for a in _arr_rows], _time.monotonic())
-        elif _arr_in is None and _arr_rows:
+            if _rec is not None and self._cause_record_holds(_rec):
+                self.__dict__["_cause_record_dropped_at_restore"] = (
+                    int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
+                logger.error("restore: the checkpoint carries a cause record and this synapse store cannot take "
+                             "one back: it is LOST")
+        if _arr_in is None and _arr_rows:
             # [law review 12, 4] this store has no line: the saved pieces cannot come back. Said and counted.
             _lost = sum(len(a[4]) for a in _arr_rows)
             self.__dict__["_arrival_line_dropped_at_restore"] = (
