@@ -5354,6 +5354,7 @@ def cc_cause_stats(graph) -> dict:
              out["act_events_aged_out"]) = (int(x) for x in _as())
         for _k in _CC_ACT_SLOTS:
             out["act_said_" + _k] = int(_CC_ACTS[_k])
+        out["act_said_cue_not_stated"] = int(_CC_ACT_NO_CUE[0])
         # [2026-12-23 12:48] sightings of a pending-pair name whose node had been made again since it was last seen.
         # Nothing is forgotten for it (Josh 12-23: a removed and re-made node is the same memory); this says how often
         _tr = getattr(getattr(graph, "synapses", None), "cofire_tally_nodes_replaced", None)
@@ -5587,6 +5588,7 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None) 
 # lock was busy / the call failed / nothing was put out.
 _CC_ACT_SLOTS = ("recorded", "composed_not_returned", "mark_off", "no_function", "lock_busy", "failed", "empty")
 _CC_ACTS = {k: 0 for k in _CC_ACT_SLOTS}
+_CC_ACT_NO_CUE = [0]    # acts recorded with no cue stated (law review 4: counted; should stay 0 on a running mind)
 
 
 def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=None) -> int:
@@ -5622,6 +5624,8 @@ def cc_act_said(graph, node_ids, cue_cause=None, returned=False, lock_wait_s=Non
                                      int(cue_cause) if cue_cause is not None else None,
                                      int(present) if isinstance(present, int) else None)
                     k, slot = int(k), "recorded"
+                    if cue_cause is None:
+                        _CC_ACT_NO_CUE[0] += 1
                 finally:
                     if lock is not None:
                         lock.release()

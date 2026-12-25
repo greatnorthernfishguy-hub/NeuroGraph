@@ -1043,6 +1043,7 @@ def test_an_act_returned_is_one_event_and_an_act_only_composed_is_a_count(door_m
     cause are handed on as they stand; nothing is stimulated."""
     g, m = door_mark
     monkeypatch.setattr(org, "_CC_ACTS", {k: 0 for k in org._CC_ACT_SLOTS})
+    monkeypatch.setattr(org, "_CC_ACT_NO_CUE", [0])
     assert org.cc_act_said(g, ["a", "b"], cue_cause=77) == 0                  # composed, not returned
     assert "acts_said" not in m.__dict__ and org._CC_ACTS["composed_not_returned"] == 1
     g.__dict__["_surfacing_cause"] = 5
@@ -1056,6 +1057,7 @@ def test_an_act_returned_is_one_event_and_an_act_only_composed_is_a_count(door_m
     assert out["act_record"] is True and (out["act_events"], out["act_nodes"], out["act_unknown_ids"],
                                            out["act_events_held"], out["act_events_aged_out"]) == (2, 9, 1, 2, 5)
     assert (out["act_said_recorded"], out["act_said_composed_not_returned"], out["act_said_empty"]) == (2, 1, 1)
+    assert out["act_said_cue_not_stated"] == 1                                 # the one recorded with no cue
 
 
 def test_an_act_that_cannot_be_recorded_is_counted_and_said(fake_mark, monkeypatch, caplog):
