@@ -1,11 +1,14 @@
 # ---- Changelog ----
-# [2026-12-25 00:50] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE: the section 5 rig of the what-arrived design
+# [2026-12-25 00:35] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE: the section 5 rig of the what-arrived design
 # What: on the real native stores and the normal step, one hand-made group over m1 and m2 with the target tgt: what
 #       moves the target's weight when CC_NG_HE_EXPECT_ARRIVED is on, case by case (design 3.2's table), and that
 #       the rule is refused, said and counted where it cannot be honoured.
 # Why:  Josh 2026-12-24 "Yes, please do"; 2026-12-23 "Yes, build section 3.2". Design: docs superpowers/specs/
 #       2026-12-24-what-arrived-and-what-the-mind-made-design.md 3.2 and 5 (every new test fails on the parent wheel).
 # How:  no skip on a wheel without the rule: there the engine refuses and these tests FAIL, as they must.
+# [2026-12-25 00:41] DudeMan CC -- design 3.3, the old brake: a group whose targets are its own members, kicked once or
+#       stimulated for a while from the thread's door, then left alone. With group habituation the group stops after 3
+#       firings under either rule; the rule is refused where habituation is off (there only the regulator would end it).
 # -------------------
 import pytest
 
@@ -28,7 +31,7 @@ def _mind(monkeypatch, mode, groups="1"):
     cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
            "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True,
            "he_target_unlearn_enabled": True, "he_target_unlearn_d": D, "he_target_unlearn_p": P,
-           "he_target_unlearn_floor": 0.1}
+           "he_target_unlearn_floor": 0.1, "he_habituation_enabled": True}
     g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
     for nid in ("m1", "m2", "tgt", "other"):
         g.create_node(node_id=nid)
@@ -186,3 +189,97 @@ def test_without_the_mark_through_groups_it_is_refused_and_said(monkeypatch, cap
     assert g.hyperedges.expect_arrived() is None
     _occasion(g, "turn-a")
     assert _w(g) == round(1.0 - D, 4)                               # the rule as it was: the firing lowered it
+
+
+# ---- design 3.3: the old brake ("every firing lowers the target weights") and what holds its job ----
+
+def _self_refiring(monkeypatch, mode, hab=True):
+    """A group over four cells whose targets are those same cells (the fixture of test_stability_s `_two_assemblies`,
+    on the native stores with the cause mark). Returns the mind and its cells."""
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    monkeypatch.setenv("CC_NG_CAUSE_GROUPS", "1")
+    monkeypatch.setenv("CC_NG_HE_EXPECT_ARRIVED", str(mode))
+    monkeypatch.setattr(org, "_CC_EXPECT", {"asked": 0, "in_force": 0, "refused": None, "warned": None})
+    cfg = {"native_propagation_enabled": True, "node_homeo_evidence_enabled": True,
+           "node_homeo_input_evidence_enabled": True, "syn_scale_evidence_enabled": True,
+           "he_target_unlearn_enabled": True, "he_target_unlearn_d": D, "he_target_unlearn_p": P,
+           "he_target_unlearn_floor": 0.1, "he_habituation_enabled": hab, "he_experience_threshold": 1,
+           "decay_rate": 0.97, "default_threshold": 0.85, "three_factor_enabled": False}
+    g = Graph(config=cfg, native_node_store=True, native_hyperedge_store=True)
+    cells = ["L%d" % i for i in range(4)]
+    for nid in cells:
+        g.create_node(node_id=nid)
+    g.create_node(node_id="anchor")
+    for nid in cells:
+        g.create_synapse("anchor", nid, weight=0.05, delay=1)
+    he = g.create_hyperedge(set(cells), activation_threshold=0.5, output_targets=list(cells), output_weight=1.0,
+                            hyperedge_id="h0")
+    he.is_learnable = False
+    he.activation_count = 10
+    he.pattern_completion_strength = 0.6
+    if not (getattr(g, "_native_nodes", False) and getattr(g, "_native_he", False) and g._prop_native()
+            and hasattr(g.hyperedges, "set_cause_mark")):
+        pytest.skip("this build does not run the native step with a native hyperedge store")
+    assert org.cc_enable_cause(g) is True
+    g.step()
+    g.step()
+    return g, cells
+
+
+def _drive(g, cells, steps, stim_at, door="thread"):
+    """Run `steps` steps, stimulating every cell (through `door`) before each step named in `stim_at`. Returns the
+    group's firing (0 or 1) per step."""
+    fired = []
+    for k in range(steps):
+        if k in stim_at:
+            for nid in cells:
+                cur = 2.0 * float(g.nodes[nid].threshold)
+                assert org.cc_cause_seed(g, [nid], [cur], source="tonic", door=door,
+                                         hand="deposit" if door == "edge" else None) == 1
+                g.stimulate(nid, cur)
+        fired.append(1 if "h0" in list(g.step().fired_hyperedge_ids or []) else 0)
+    return fired
+
+
+def _ws(g):
+    _, ws = g.hyperedges.target_weights_all()
+    return [round(float(w), 4) for w in ws]
+
+
+@pytest.mark.parametrize("door", ["thread", "edge"])
+def test_brake_one_kick_a_self_refiring_group_stops_by_habituation_with_the_rule_on(monkeypatch, door):
+    g, cells = _self_refiring(monkeypatch, 1)
+    assert _st(g)["in_force"] == 1
+    fired = _drive(g, cells, 300, {0}, door=door)
+    assert 1 <= sum(fired) <= 5 and sum(fired[20:]) == 0          # measured 3; the old lowering alone gave 7
+    assert all(w == 1.0 for w in _ws(g))                          # nothing arrived: no expectation moved
+
+
+def test_brake_sustained_stimulation_from_the_thread_then_rest_stops_and_moves_no_weight(monkeypatch):
+    g, cells = _self_refiring(monkeypatch, 1)
+    fired = _drive(g, cells, 300, set(range(0, 60, 3)))
+    assert sum(fired[:60]) == 20                                  # it fires with each stimulation and not between
+    assert sum(fired[60:]) == 0                                   # and stops when the stimulation stops
+    assert all(w == 1.0 for w in _ws(g))
+    st = _st(g)
+    assert st["fired_from_the_thread"] == 20 and st["targets_lowered_by_an_observed_absence"] == 0
+
+
+def test_brake_the_rule_is_as_fast_to_stop_as_the_rule_as_it_was(monkeypatch):
+    counts = {}
+    for mode in (0, 1):
+        g, cells = _self_refiring(monkeypatch, mode)
+        counts[mode] = sum(_drive(g, cells, 300, {0}))
+    assert counts[1] <= counts[0] and counts[0] >= 1
+
+
+def test_brake_without_group_habituation_the_rule_is_refused_and_the_old_lowering_brakes(monkeypatch, caplog):
+    import logging
+    with caplog.at_level(logging.ERROR, logger=org.logger.name):
+        g, cells = _self_refiring(monkeypatch, 1, hab=False)
+    st = _st(g)
+    assert st["in_force"] == 0 and "habituation" in (st["refused"] or "")
+    assert any("REFUSED" in r.getMessage() for r in caplog.records)
+    fired = _drive(g, cells, 300, {0})
+    assert sum(fired) <= 10 and sum(fired[40:]) == 0              # measured 7: the old lowering holds it
+    assert all(w < 1.0 for w in _ws(g))

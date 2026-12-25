@@ -3,7 +3,13 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
-# [2026-12-25 00:40] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a group's expectation answers to what arrived (CC_NG_HE_EXPECT_ARRIVED, off)
+# [2026-12-25 00:41] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CC_NG_HE_EXPECT_ARRIVED is refused without group habituation
+# What: _cc_expect_sync refuses the rule (logged ERROR, status reason) where he_habituation_enabled is off.
+# Why:  design 3.3 of docs superpowers/specs/2026-12-24-what-arrived-and-what-the-mind-made-design.md: the old "every
+#       firing lowers" was the brake on a group re-firing itself through its own targets. Measured on the small circuit:
+#       habituation stops it after 3 firings, the old lowering alone after 7, neither = 81 firings until the regulator.
+# How:  one more condition beside the existing ones; tests/test_small_circuit_expect_arrived.py (the brake cases).
+# [2026-12-25 00:35] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- a group's expectation answers to what arrived (CC_NG_HE_EXPECT_ARRIVED, off)
 # What: cc_expect_params() / _cc_expect_sync(graph, mark): 1 (any stimulation through the edge is an arrival) or 2
 #       (first contact only) sets HyperedgeStore.set_expect_arrived; synced wherever the follow rule is. It is
 #       REFUSED, said once and shown in the status, without a wheel that has the rule, the target-weight rule (C3,
@@ -5084,6 +5090,12 @@ def _cc_expect_sync(graph, mark) -> bool:
                 why = "the mark does not pass through groups (CC_NG_CAUSE_GROUPS): a group's firing has no door"
             elif not hasattr(mark, "act"):
                 why = "the installed ng_tract's mark does not carry the door"
+            elif not cfg.get("he_habituation_enabled"):
+                # [2026-12-25 00:41] design 3.3, measured (tests/test_small_circuit_expect_arrived.py): a group that
+                # re-fires itself through its own targets stops after 3 firings with group habituation, after 7 by
+                # the old lowering alone, and with neither only the regulator ends it (81 firings, 240 steps)
+                why = ("group habituation is off (he_habituation_enabled): nothing else brakes a group that "
+                       "re-fires itself through its own targets")
         want = mode if (mode and why is None) else None
         _CC_EXPECT["refused"] = why
         if why is not None and _CC_EXPECT["warned"] != why:
