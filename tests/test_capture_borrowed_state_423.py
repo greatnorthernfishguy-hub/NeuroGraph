@@ -1,5 +1,9 @@
 """Detached canonical serializers preserve learned and temporal state without Graph startup."""
 # ---- Changelog ----
+# [2026-12-25 13:20] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the method list names the serializers' capture of
+#   the arrival line and the cause record (_arrival_line_rows since 12-25 04:14 left all 17 cases failing on a
+#   missing attribute; _lived_rows and its two helpers since today). The stand-in store has neither: both answer
+#   "nothing held". Assertions unchanged.
 # [2026-11-14] DudeMan CC — #1221 review minors: the dead _serialize_prediction is gone from the engine; the method
 #   list names its successor _serialize_prediction_row.
 # [2026-09-11] Codex — audit #423 borrowed-state detachment in every checkpoint mode.
@@ -32,7 +36,8 @@ import pytest
 SOURCE = Path(__file__).parents[1] / 'neuro_foundation.py'
 METHODS = {'capture_checkpoint', '_serialize_full', '_serialize_incremental',
            '_serialize_node', '_serialize_hyperedge', '_serialize_prediction_row',
-           '_serialize_prediction_state', 'write_checkpoint', '_he_ps_native', '_stab_s8_bound'}
+           '_serialize_prediction_state', 'write_checkpoint', '_he_ps_native', '_stab_s8_bound',
+           '_arrival_line_rows', '_lived_rows', '_cause_record_holds', '_plain_rows'}
 # Module-level helpers the extracted serializers call (edb08a6); taken from the real source, not faked.
 MODULE_HELPERS = {'_ckpt_id_list'}
 
