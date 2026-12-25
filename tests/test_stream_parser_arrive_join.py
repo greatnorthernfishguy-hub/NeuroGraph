@@ -202,3 +202,74 @@ def test_on_a_real_mind_a_nudge_sized_text_is_ordered_charge_and_fires_nothing(m
         assert not [n for n in (r.fired_node_ids or []) if n in CELLS]
         rose.append((float(g.nodes["a"].voltage) > 0.0, float(g.nodes["b"].voltage) > 0.0))
     assert rose[0] == (True, False) and rose[1] == (True, True)                 # a's charge a step before b's
+
+
+# ---- [2026-12-25 08:51] join 3: a kept turn's phrases handed on are ONE piece (law check 17) ----
+def _items(*numbers):
+    out = []
+    for i in numbers:
+        v = np.zeros(4, dtype=np.float32)
+        v[0], v[1] = i / 100.0, 1.0
+        out.append(("phrase %d" % i, v))
+    return out
+
+
+def _items_parser(nodes, by_chunk, **kw):
+    p, g, done = _parser(nodes, by_chunk, **kw)
+    p._cur_hand = "deposit"
+    for name in ("_hand_items_over", "_process_items"):
+        if hasattr(StreamParser, name):
+            setattr(p, name, types.MethodType(getattr(StreamParser, name), p))
+    return p, g, done
+
+
+def test_a_kept_turn_s_phrases_are_one_piece_each_cell_once_with_its_nudges_added_up():
+    got, seen = [], []
+    nodes = {"a": _N(1.0), "b": _N(2.0), "own": _N(1.0), "r": _N(1.0, refr=2)}
+    by = {1: [("a", 0.9), ("own", 0.9)], 2: [("b", 0.8), ("a", 0.7)], 3: [("a", 0.6), ("r", 0.6), ("gone", 0.9)]}
+    p, g, done = _items_parser(nodes, by, complete=True,
+                               hand_over=lambda pieces, source=None, hand=None: (got.append((pieces, source, hand)), 1)[1],
+                               observer=lambda ids, currents=None, presented=None: seen.append(ids))
+    p._process_items(_items(1, 2, 3), frozenset({"own"}))
+    assert got == [([[("a", 0.75), ("b", 0.5), ("r", 0.25)]], "turn-1", "deposit")]   # the turn's own node left out
+    assert all(n.voltage == 0.0 for n in nodes.values()) and seen == [] and done == [] and p._nudges_applied == 0
+    assert (p._arrive_turns_handed_over, p._arrive_turn_cells_handed, p._arrive_turn_most_phrases) == (1, 3, 3)
+    assert p._arrive_turn_share_max == 0.75 and p._arrive_turn_share_n == 3
+    assert abs(p._arrive_turn_share_sum - 1.25) < 1e-9
+
+
+def test_a_kept_turn_the_line_does_not_take_gets_no_nudge_in_its_place(caplog):
+    nodes = {"a": _N()}
+    p, g, done = _items_parser(nodes, {1: [("a", 0.9)]}, hand_over=lambda pieces, source=None, hand=None: 0)
+    with caplog.at_level(logging.WARNING, logger="neurograph.ces.stream"):
+        p._process_items(_items(1), frozenset())
+    assert nodes["a"].voltage == 0.0 and p._arrive_turns_not_taken == 1
+    assert len([r for r in caplog.records if "did not take a kept turn" in r.getMessage()]) == 1
+    p2, g2, d2 = _items_parser(nodes, {}, hand_over=lambda pieces, source=None, hand=None: 1)
+    p2._process_items(_items(1), frozenset())
+    assert p2._arrive_turns_nothing_recognised == 1
+
+
+def test_with_no_line_offered_a_kept_turn_s_phrases_are_nudged_as_before():
+    """The control: passes on the parent too."""
+    nodes = {"a": _N(1.0), "b": _N(2.0)}
+    p, g, done = _items_parser(nodes, {1: [("a", 0.9)], 2: [("b", 0.8), ("a", 0.7)]})
+    p._process_items(_items(1, 2), frozenset())
+    assert (nodes["a"].voltage, nodes["b"].voltage) == (0.5, 0.5) and p._nudges_applied == 3
+
+
+def test_on_a_real_mind_a_kept_turn_s_cells_land_together_on_one_step_by_the_deposit_s_hand(monkeypatch):
+    g = _mind(monkeypatch)
+    t0 = int(g.timestep)
+    p, _g, done = _items_parser(g.nodes, {1: [("a", 0.9)], 2: [("b", 0.9), ("a", 0.9)], 3: [("c", 0.9)]}, frac=0.9)
+    p._graph = g
+    p._process_items(_items(1, 2, 3), frozenset())
+    fired = {}
+    for _ in range(3):
+        r = g.step()
+        for nid in (r.fired_node_ids or []):
+            if nid in CELLS:
+                fired.setdefault(nid, []).append(int(g.timestep))
+    assert fired == {"a": [t0 + 1]}                    # two phrases met on a: 1.8 of its firing point; b and c 0.9
+    s = {k[7:]: v for k, v in org.cc_cause_stats(g).items() if k.startswith("arrive_")}
+    assert (s["arrivals_handed_over"], s["pieces_released"], s["items_landed"], s["pieces_by_deposit"]) == (1, 1, 3, 1)
