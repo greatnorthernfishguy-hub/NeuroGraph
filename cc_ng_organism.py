@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 06:05] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- law review 11 condition 5: the cause status says what each record
+#   lost when every mark was let go with events held (door_events_lost_when_the_marks_were_let_go, act_events_lost_...,
+#   times_the_marks_were_let_go_with_events_held), from the mark's ring_emptied(); absent on a wheel without the read.
 # [2026-12-25 05:48] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the door set after its fourth outside review (law review 11)
 # What: cc_act_said's `returned` is `written_back` (the host wrote it; the hook may not have read it), slots and
 #       status keys with it (recorded_not_written_back, composed_not_written_back, act_events_*written_back_held,
@@ -5380,6 +5383,12 @@ def cc_cause_stats(graph) -> dict:
             _sm, _da, _dc, _cap = _rs()
             out["door_seeds_made_a_mark_mixed"] = int(_sm)
             out["door_events_let_go_ring_full"], out["act_events_let_go_ring_full"] = int(_da), int(_dc)
+        # [2026-12-25, law review 11 condition 5] what each record lost when every mark was let go with events still
+        # held (the mind emptied or loaded again): said, never silent. Absent on a wheel without the read.
+        _re = getattr(_mk, "ring_emptied", None)
+        if _re is not None:
+            (out["door_events_lost_when_the_marks_were_let_go"], out["act_events_lost_when_the_marks_were_let_go"],
+             out["times_the_marks_were_let_go_with_events_held"]) = (int(_x) for _x in _re())
         for _k, _v in _CC_DOOR_COUNTS.items():
             out["door_" + _k] = int(_v)
         # [19:08, review finding 2] the Tonic's drives pass the seed (and so reach the record) only as real steps

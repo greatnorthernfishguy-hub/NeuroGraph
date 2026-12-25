@@ -1,6 +1,7 @@
 """Regulation follows cause (TRIAL, CC_NG_HOMEO_CAUSE): the engine side.
 
 # ---- Changelog ----
+# [2026-12-25 06:05] DudeMan CC -- law review 11 condition 5: the real-wheel act test reads what a clear lost (wheel_door7).
 # [2026-12-25 05:55] DudeMan CC (Claude Fable 5.2, laptop; SQ11; door set, law review 11 conditions 3 and 4, the rename) -- the
 #   act kind is named written_back (it was returned); cc_act_said says what became of the act through outcome; each ring's
 #   first overflow is said by itself (the acts ring was silent when the stimulations ring had already warned).
@@ -1256,6 +1257,13 @@ def test_on_the_real_wheel_an_act_is_an_event_of_its_own_and_stimulates_nothing(
         (2, 3, 1, 2) if _two else (1, 2, 1, 1))
     # kept as an event of its own kind it is no longer "composed only, a count" (that slot is for an older wheel)
     assert (st["act_said_recorded"], st["act_said_composed_not_written_back"]) == ((1, 0) if _two else (1, 1))
+    if hasattr(m, "ring_emptied"):
+        # [2026-12-25, law review 11 condition 5] letting every mark go with events held says what each record lost
+        assert (st["act_events_lost_when_the_marks_were_let_go"], st["times_the_marks_were_let_go_with_events_held"]) == (0, 0)
+        m.clear()
+        st3 = org.cc_cause_stats(g)
+        assert (st3["act_events_lost_when_the_marks_were_let_go"], st3["door_events_lost_when_the_marks_were_let_go"],
+                st3["times_the_marks_were_let_go_with_events_held"], st3["act_events_held"]) == (2, 0, 1, 0)
 
 
 def _group_door_run(g, door, source="turn-9", again=None, door2=None):
