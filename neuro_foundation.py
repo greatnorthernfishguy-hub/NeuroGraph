@@ -257,6 +257,19 @@ Design principles (PRD §2.1):
     - Persistence-native: all state is serializable
 
 # ---- Changelog ----
+# [2026-12-25 04:00] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the arrival line's waiting pieces in an INCREMENTAL checkpoint
+# What: _serialize_incremental writes "arrival_line" too, always (an empty list = nothing waits). The restore replaces
+#       the line when the key is there or the checkpoint is a full one; an incremental without the key (written
+#       before this) leaves the line as it is. A checkpoint that carries waiting pieces, restored on a store without
+#       the line, says so (ERROR) and counts them (_arrival_line_dropped_at_restore): before they went in silence.
+# Why:  outside review of the line (finding 6: an incremental checkpoint with pieces waiting restored to an empty
+#       line) and law review 12 (condition 4). Design: docs
+#       superpowers/specs/2026-12-25-experience-arriving-in-order-design.md section 13. The step is not changed.
+# How:  one helper, _arrival_line_rows, shared by both serializers.
+#       Also: _sprout_tally_feed takes the candidates' steps (how long ago each fired) and states them to the
+#       native count (cofire_tally_offer), as the native feed does: the count draws a cell's places among partners
+#       of ONE step, and the two feeds must place by the one rule (outside the step itself nothing changes; a store
+#       without the function is fed as before and the count says so, feeds_without_steps).
 # [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1201; Josh 2026-11-28 "you ... have my \"proceed\"")
 # What: with checkpoint_snapshot_stores on and a node store that has checkpoint_snapshot(), _serialize_full captures
 #       the node store as a snapshot (small values packed, the long texts and the directions held by handle) and
@@ -2565,6 +2578,13 @@ def node_poincare_dir(node: Any) -> Optional["np.ndarray"]:
 def _cofire_tally_native(store):
     """The native tally entry point of `store`, or None (older wheel). Module-level so a test can force the fallback."""
     return getattr(store, "cofire_tally_update", None)
+
+
+def _cofire_tally_offer_native(store):
+    """[2026-12-25] The native count's way to be told how many steps ago each candidate fired (cofire_tally_offer),
+    or None (an older wheel: the given order holds, and the count says so). Module-level so a test can withhold the
+    steps: the Python tally above is the given-order rule, and bit-identity with it is tested in that order."""
+    return getattr(store, "cofire_tally_offer", None)
 
 
 def _cofire_surprise_native(store):
@@ -8815,12 +8835,18 @@ class Graph:
             raise ValueError("sprout tally: config co_activation_window must be an int >= 0 (got %r)" % (gap,))
         return {"k": K, "theta": float(th), "lam": math.exp(-1.0 / float(H)), "floor": math.exp(-1.0), "gap": gap}
 
-    def _sprout_tally_feed(self, fired: List[str], cands: List[str], prm: Dict[str, Any]) -> List[Tuple[str, str]]:
+    def _sprout_tally_feed(self, fired: List[str], cands: List[str], prm: Dict[str, Any],
+                           steps: Optional[List[int]] = None) -> List[Tuple[str, str]]:
         """One tally call: native SynapseStore.cofire_tally_update when the installed ng_tract has it, else the
         bit-identical _cofire_tally_update_python over self._cofire_tally (connectedness from the graph's own
-        _outgoing / _incoming). Returns the crossings [(pre, post)] in order."""
+        _outgoing / _incoming). Returns the crossings [(pre, post)] in order. `steps` [2026-12-25]: how many steps
+        ago each candidate fired, stated to the native count for this call (it draws places among partners of one
+        step); the Python tally keeps the given order."""
         _native = _cofire_tally_native(self.synapses)
         if _native is not None:
+            _offer = _cofire_tally_offer_native(self.synapses)
+            if steps is not None and _offer is not None:
+                _offer(list(cands), [int(x) for x in steps])
             return [tuple(x) for x in _native(fired, cands, self.timestep, prm["k"], prm["theta"], prm["lam"],
                                               prm["floor"], prm["gap"])]
         tally = self.__dict__.get("_cofire_tally")
@@ -8880,7 +8906,8 @@ class Graph:
                 return 0
             recent.sort(key=lambda x: x[0])    # most recent first; stable within a step (dict order)
             st["calls"] += 1
-            crossings = self._sprout_tally_feed(list(fired_ids), [nid for _, nid in recent], prm)
+            crossings = self._sprout_tally_feed(list(fired_ids), [nid for _, nid in recent], prm,
+                                                steps=[dt for dt, _ in recent])
         # [2026-12-12] the cause each crossing's two ends shared (same order), when the native tally made this call
         # (either path above ends in the store's source-aware feed) and the installed ng_tract can say.
         # [review 2026-12-12, Codex] read after BOTH paths: the candidate-list path was left out at first.
@@ -10857,8 +10884,7 @@ class Graph:
             _delay_buf = list(_dq.items())
         _recent_spk = None if _pb_packed else [(nid, spikes) for nid, spikes, _cap in self._pb.spike_items(True)]
         # [2026-12-25] the arrival line's waiting pieces (ng_tract SynapseStore.arrive_export; [] = nothing waits)
-        _arr_fn = getattr(self.synapses, "arrive_export", None)
-        _arr_line = list(_arr_fn()) if _arr_fn is not None else []
+        _arr_line = self._arrival_line_rows()
         # The native backend creates this packed payload for the capture. It does
         # not borrow live state, and bytearray is intentionally not deep-copied:
         # that would duplicate the largest capture allocation inside _step_lock.
@@ -11000,13 +11026,23 @@ class Graph:
             **({"diffpc_receiver_reset_done": True} if self.__dict__.get("_diffpc_reset_done") else {}),
             **({"interneurons": _il_packed} if _il_packed is not None else {}),
             # [2026-12-25] experience still arriving (only when pieces wait: otherwise the key set above, unchanged)
-            **({"arrival_line": [[int(a[0]), int(a[1]), int(a[2]), float(a[3]),
-                                  [[[str(n), float(c)] for n, c in piece] for piece in a[4]]] for a in _arr_line]}
-               if _arr_line else {}),
+            **({"arrival_line": _arr_line} if _arr_line else {}),
         }
+
+    def _arrival_line_rows(self) -> list:
+        """[2026-12-25] The arrival line's waiting pieces as plain rows for a checkpoint (ng_tract
+        SynapseStore.arrive_export): [cause, door, hand, handed-over time, pieces]; [] = nothing waits, or a store
+        without the line."""
+        fn = getattr(self.synapses, "arrive_export", None)
+        if fn is None:
+            return []
+        return [[int(a[0]), int(a[1]), int(a[2]), float(a[3]),
+                 [[[str(n), float(c)] for n, c in piece] for piece in a[4]]] for a in fn()]
 
     def _serialize_incremental(self, *, _memo: Optional[dict] = None) -> Dict[str, Any]:
         return {
+            # [2026-12-25] experience still arriving: always said in an incremental ([] = nothing waits)
+            "arrival_line": self._arrival_line_rows(),
             "version": "0.1.0",
             "incremental": True,
             "timestep": self.timestep,
@@ -11505,12 +11541,22 @@ class Graph:
             self.__dict__.pop("_diffpc_reset_done", None)
         # [2026-12-25] the arrival line: the saved waiting pieces come back in their order and REPLACE the line (a
         # checkpoint without the key had nothing waiting). Their waiting age starts again from now.
+        # [2026-12-25 review 6] an INCREMENTAL checkpoint written before it carried the key says nothing about the
+        # line: the line is then left as it is.
         _arr_in = getattr(self.synapses, "arrive_import", None)
-        if _arr_in is not None:
+        _arr_rows = data.get("arrival_line") or []
+        if _arr_in is not None and ("arrival_line" in data or not data.get("incremental")):
             import time as _time   # local: the module namespace stays as it was
             _arr_in([(int(a[0]), int(a[1]), int(a[2]), float(a[3]),
                       [[(str(n), float(c)) for n, c in piece] for piece in a[4]])
-                     for a in (data.get("arrival_line") or [])], _time.monotonic())
+                     for a in _arr_rows], _time.monotonic())
+        elif _arr_in is None and _arr_rows:
+            # [law review 12, 4] this store has no line: the saved pieces cannot come back. Said and counted.
+            _lost = sum(len(a[4]) for a in _arr_rows)
+            self.__dict__["_arrival_line_dropped_at_restore"] = (
+                int(self.__dict__.get("_arrival_line_dropped_at_restore", 0)) + _lost)
+            logger.error("restore: the checkpoint carries %d waiting piece(s) of experience still arriving and this "
+                         "synapse store has no arrival line: they are LOST", _lost)
 
         self._dirty_nodes.clear()
         self._dirty_synapses.clear()
