@@ -1,3 +1,9 @@
+# [2026-12-26 01:22] DudeMan CC (Claude Fable 5.2, laptop; SQ11; brief addendum 4, law review 19d)
+# What: the restore hands the cause record's saved ENDS of occurrences (a ninth list of "mark", written by ng_tract
+#       lived_export) back to lived_import, when the wheel keeps them (EvokedMark.end_stats); a record saved
+#       before has none. Nothing else.
+# Why:  the arrival line states when an occurrence ends; the end is saved and restored with the record (design s32).
+# How:  _cause_record_in only. The step, the learning rules and the other sections are untouched.
 # [2026-12-26 00:13] DudeMan CC (Claude Fable 5.2, laptop; SQ11; the re-form, part A; brief addendum 2, law review 19c condition 5)
 # What: a checkpoint's "arrival_line" rows carry three more values when the store's line keeps them (channel,
 #       occurrence, begun), and an event row of the cause record its occurrence. _line_row_out / _line_row_in are
@@ -11124,12 +11130,15 @@ class Graph:
         section)."""
         m = list(rec.get("mark") or [None, None, [], [], [], [], [], []])
         t = tuple
+        # [2026-12-26] the ends of occurrences: a ninth list, only for a wheel that keeps them
+        ends = (([(float(e[0]), int(e[1]), bool(e[2])) for e in (m[8] if len(m) > 8 else [])],)
+                if hasattr(getattr(ng_tract, "EvokedMark", None), "end_stats") else ())
         mark = (m[0], m[1], [t(x) for x in m[2]], [t(x) for x in m[3]],
                 [(float(r[0]), [t(e) for e in r[1]]) for r in m[4]], [t(x) for x in m[5]],
                 # [2026-12-26 00:13] an event row keeps its occurrence as a sixth value when it was saved with one
                 [(a[0], a[1], a[2], a[3], [str(i) for i in a[4]]) + ((int(a[5]),) if len(a) > 5 else ())
                  for a in m[6]],
-                [(a[0], a[1], a[2], bool(a[3]), [str(i) for i in a[4]]) for a in m[7]])
+                [(a[0], a[1], a[2], bool(a[3]), [str(i) for i in a[4]]) for a in m[7]]) + ends
         return mark
 
     @staticmethod
