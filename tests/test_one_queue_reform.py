@@ -178,6 +178,9 @@ def test_a_status_read_touches_no_mark_while_another_thread_holds_the_step_lock(
         th.join()
     assert calls == [], calls
     assert out["mark_reads_skipped_step_lock_busy"] == 1 and out["mark_read_skipped_now"] is True
+    # what only the mark can say is left out of a skipped read, not answered "no"
+    assert not {"door_record", "act_record", "act_events_held", "cause_travels_with_the_spike",
+                "mark_through_groups"} & set(out) and out["mark_installed"] is True
     out = org.cc_cause_stats(g, lock_wait_s=0.05)
     assert calls and out["mark_read_skipped_now"] is False and out["mark_reads_skipped_step_lock_busy"] == 1
     assert out["door_record"] is True

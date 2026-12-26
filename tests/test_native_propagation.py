@@ -197,10 +197,11 @@ def test_the_checkpoint_carries_the_queue(tmp_path):
     g = S.graph_of(NF, "native")
     g.restore(path)
     kept = {t: v for t, v in before.items() if t > b.timestep}
-    assert kept and {t: sorted(v) for t, v in g._delay_buffer.items()} == kept
-    b.restore(path)                                    # in place: the store's queue is emptied, the field reloaded
-    assert not b.__dict__.get("_prop_is_native") and b.synapses.delay_len() == (0, 0)
-    assert {t: sorted(v) for t, v in b._delay_buffer.items()} == kept
+    # [2026-12-26, the re-form] one queue: a restore into a native mind puts the saved currents straight into the
+    # store's queue (before, into the Python field, moved over at the next step)
+    assert kept and _queue(g) == kept
+    b.restore(path)                                    # in place: the store's queue holds exactly what was saved
+    assert not b._delay_buffer and _queue(b) == kept
 
 
 def test_a_target_deleted_in_flight_is_dropped_at_delivery():

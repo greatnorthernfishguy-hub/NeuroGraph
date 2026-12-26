@@ -17,6 +17,16 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-26 00:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the re-form, part A: nobody says an arrival
+# What: the outcome's status names what the queue now counts: arrivals "begun" (was "said"), "continued" (a later
+#       piece of an open occurrence; "said_again" is gone with the refusal it counted), "lost", "presented_only",
+#       "no_occurrence" (a landing with a channel that the arrival line did not release: line off, no arrival),
+#       "interrupted", "steps_two_occurrences_shared_a_cause", "watches_held_longer". Each score carries arrivals,
+#       taken_part, arrivals_long, taken_part_long (read the score split short and long before any tuning reads
+#       it). usual_rate_per_arrival is chosen by sf_arrival_status (it was chosen by the deleted sf_arrival). The
+#       two reads of the cause mark made for a queue read are under the mind's step lock with a bounded wait.
+# Why:  law reviews 19, 19b, 19c; the brief's addenda 2 and 3; self-tuner outcome design section 32.
+# How:  tests/test_arrival_begins_where_it_lands.py.
 # [2026-12-25 17:22] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 2 REJECT) -- finding 4
 # What: a seventh void kind is read and said: void_cues_full (status key arrivals.void_cue_record_full).
 # Why:  the wheel now voids an open arrival told it is the cue of more nodes than its record keeps (it grew without end
@@ -293,6 +303,7 @@ from __future__ import annotations
 
 import heapq
 import logging
+import os
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -358,6 +369,24 @@ class SurfacingMonitor:
     _cause_in_force = _per_thread("cause", None)
     _one_place_in_force = _per_thread("one_place", False)
 
+    def _mark_lock_take(self) -> Any:
+        """[2026-12-26 00:11, brief addendum 3 / law review 19c] A read of the cause mark made OUTSIDE the step takes the mind's
+        step lock first, waiting at most CC_NG_MARK_READ_WAIT_S seconds (default 0.2): during a step the mark is
+        held only by the step, and it is the reader that yields. Returns the lock to give back (None: this graph
+        has none). Raises RuntimeError when the lock is busy: the caller's existing "the mark could not be asked"
+        path counts it and says it."""
+        lock = getattr(self._graph, "_step_lock", None)
+        if lock is None:
+            return None
+        try:
+            wait = float(os.environ.get("CC_NG_MARK_READ_WAIT_S", "") or 0.2)
+            wait = wait if wait >= 0.0 and wait == wait else 0.2
+        except ValueError:
+            wait = 0.2
+        if not lock.acquire(timeout=wait):
+            raise RuntimeError("the step lock is busy: the cause mark was not read")
+        return lock
+
     def _mark_ask_failed(self, what: str, exc: BaseException) -> None:
         """Count a failed question to the cause mark and say it: first and every 100th (no silent failure)."""
         with _MARK_ASK_LOCK:   # [2026-12-19 second review] reads run on several threads
@@ -366,7 +395,7 @@ class SurfacingMonitor:
         if n == 1 or n % 100 == 0:
             logger.warning("surfacing: the cause mark could not be asked for %s (%s); %d such failures so far. "
                            "The warm reading is %s for this read.", what, type(exc).__name__, n,
-                           "left out" if what == "depths" else "left in its own order")
+                           "left out" if what in ("depths", "the queue's scan") else "left in its own order")
 
     def __init__(
         self,
@@ -561,7 +590,8 @@ class SurfacingMonitor:
             n, old = c.get(k, 0), seen.get(k, 0)
             if n and (old == 0 or n // 100 > old // 100):
                 logger.warning("Self-tuning surfacing queue: %d arrival(s) so far were VOID because %s. A void "
-                               "arrival scores nobody; %d arrivals were said in all.", n, why, c["said"])
+                               "arrival scores nobody; %d arrivals began in all.", n, why,
+                               c["begun"] if "begun" in c else c.get("said", 0))
             if n < old or n:
                 seen[k] = n
 
@@ -711,14 +741,27 @@ class SurfacingMonitor:
                                      "counters cannot be read"}
         c, ts, mind = st
         void = sum(c.get(k, 0) for k in SurfacingMonitor._VOID_WHY)   # .get: a wheel before void_cues_full
+        begun = c["begun"] if "begun" in c else c["said"]             # a wheel before the re-form said arrivals
         return {
             "firings_reported": c["seen_fires"], "counted_later": c["counted_later"],
             "not_after_showing": c["out_before"], "cues_own_cause": c["out_cue"], "no_cause": c["out_unmarked"],
             "no_such_arrival": c["out_no_arrival"], "mark_read_to": (None if ts != ts else ts),
             "arrivals": {
-                "said": c["said"], "said_again": c["again"], "refused": c["refused"], "dropped_at_cap": c["dropped"],
+                # [2026-12-26 00:10] nobody says an arrival: it BEGINS where the first piece of a hand-over to the arrival
+                # line lands (its occurrence), and a later piece of that hand-over CONTINUES it
+                "begun": begun, "continued": c.get("continued", 0), "refused": c["refused"],
+                "dropped_at_cap": c["dropped"],
+                "lost": c.get("lost", 0), "presented_only": c.get("presented_only", 0),
+                # a landing with a channel that the arrival line did not release (the line is off): no arrival
+                "no_occurrence": c.get("no_occurrence", 0),
+                # pieces of an occurrence a restore interrupted (no arrival begins at a landing that is not its first)
+                "interrupted": c.get("interrupted", 0),
+                # queue steps on which two open occurrences shared a cause: their parts count for both
+                "steps_two_occurrences_shared_a_cause": c.get("steps_two_occurrences_shared_a_cause", 0),
+                # watches held open past one response from the first landing of an arrival they met (a long one)
+                "watches_held_longer": c.get("watches_held_longer", 0),
                 "open": c["open"], "settled": c["settled"], "void": void,
-                "void_share": (void / float(c["said"])) if c["said"] else None,
+                "void_share": (void / float(begun)) if begun else None,
                 "void_mark_left_a_gap": c["void_gap"], "void_no_report_in_a_queue_step": c["void_no_report"],
                 "void_checkpoint_loaded": c["void_load"], "void_queue_switched_off": c["void_off"],
                 "void_report_not_whole": c["void_partial"], "void_reader_changed": c["void_reader"],
@@ -805,10 +848,20 @@ class SurfacingMonitor:
             return []
         # [2026-12-22] on a wheel with the arrival outcome the fifth number is the node's usual rate of taking part
         # in an arrival (the mean over the arrivals the watch met); before, its firing rate when it was surfaced
-        key = "usual_rate_per_arrival" if hasattr(nodes, "sf_arrival") else "rate_when_surfaced"
-        return [{"node_id": nid, "excess": float(ex), "engagement": float(en), "fires": int(fires),
+        # [2026-12-26 00:10] asked by the status read that came with the arrival outcome (it was asked by sf_arrival, the
+        # saying function, which is deleted: the key would have flipped silently)
+        key = "usual_rate_per_arrival" if hasattr(nodes, "sf_arrival_status") else "rate_when_surfaced"
+        out = []
+        for row in nodes.sf_scores(bool(drain)):
+            nid, ex, en, fires, rate, cue, src = row[:7]
+            d = {"node_id": nid, "excess": float(ex), "engagement": float(en), "fires": int(fires),
                  key: float(rate), "cue": bool(cue), "source": "shown" if src == 1 else "queue"}
-                for nid, ex, en, fires, rate, cue, src in nodes.sf_scores(bool(drain))]
+            if len(row) >= 11:
+                # the arrivals this watch met and took part in; and, apart, the LONG ones among them (arrivals that
+                # went on arriving after their first landing: a far longer window to take part in)
+                d["arrivals"], d["taken_part"], d["arrivals_long"], d["taken_part_long"] = (int(x) for x in row[7:11])
+            out.append(d)
+        return out
 
     def _native_surfaced(self, max_items: int) -> Optional[List[Dict[str, Any]]]:
         """[2026-11-23] The queue read from the spike stamps (ng_tract.surfacing_scan). None = the key is off or the
@@ -929,11 +982,26 @@ class SurfacingMonitor:
                     if not caps:
                         caps = (2.0, 10.0)
         results: List[Dict[str, Any]] = []
+        _lk = None
         while True:
             try:
-                rows, skipped = scan(nodes, he_arg, int(getattr(self._graph, 'timestep', 0)), float(decay_rate),
-                                     float(min_confidence), w_v, w_e, w_h,
-                                     top_n, float(self._cfg.min_confidence), *caps, **rise, **mark_kw, **shape_kw)
+                # the scan READS the mark: under the step lock, for the length of the one call (law review 19c)
+                _lk = self._mark_lock_take() if mark_kw else None
+                try:
+                    rows, skipped = scan(nodes, he_arg, int(getattr(self._graph, 'timestep', 0)), float(decay_rate),
+                                         float(min_confidence), w_v, w_e, w_h,
+                                         top_n, float(self._cfg.min_confidence), *caps, **rise, **mark_kw, **shape_kw)
+                finally:
+                    if _lk is not None:
+                        _lk.release()
+                        _lk = None
+            except RuntimeError as exc:
+                if "step lock is busy" not in str(exc):
+                    raise
+                # the mark could not be read: nothing unmarked is shown in its place (counted, said)
+                self._mark_ask_failed("the queue's scan", exc)
+                self._native_scan_skipped = 0
+                return []
             except TypeError:
                 if not rise:
                     raise
@@ -1006,7 +1074,12 @@ class SurfacingMonitor:
         _mk = getattr(self, "_mark_in_force", None)
         if tuned is not None and native is not None and _mk is not None and tuned:
             try:
-                _d = _mk.depths(self._graph.nodes, [t["node_id"] for t in tuned], int(getattr(self._graph, "timestep", 0)))
+                _lk2 = self._mark_lock_take()
+                try:
+                    _d = _mk.depths(self._graph.nodes, [t["node_id"] for t in tuned], int(getattr(self._graph, "timestep", 0)))
+                finally:
+                    if _lk2 is not None:
+                        _lk2.release()
                 tuned = [t for t, d in zip(tuned, _d) if int(d) >= 1]
             except Exception as exc:  # noqa: BLE001 -- the mark is busy or the read failed: show nothing unmarked
                 self._mark_ask_failed("depths", exc)
@@ -1042,8 +1115,13 @@ class SurfacingMonitor:
                     warm.append(e)
                 if _cause is not None and _mk is not None and warm:
                     try:
-                        _s = _mk.sources(self._graph.nodes, [e["node_id"] for e in warm],
-                                         int(getattr(self._graph, "timestep", 0)))
+                        _lk3 = self._mark_lock_take()
+                        try:
+                            _s = _mk.sources(self._graph.nodes, [e["node_id"] for e in warm],
+                                             int(getattr(self._graph, "timestep", 0)))
+                        finally:
+                            if _lk3 is not None:
+                                _lk3.release()
                         warm = [e for e, x in zip(warm, _s) if int(x) == _cause] + \
                                [e for e, x in zip(warm, _s) if int(x) != _cause]
                     except Exception as exc:  # noqa: BLE001 -- the mark is busy: the warm order stands

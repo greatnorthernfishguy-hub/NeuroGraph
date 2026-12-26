@@ -243,31 +243,28 @@ def test_the_ledger_is_credited_with_the_rise_itself_whatever_the_cells_excitabi
     assert credited == pytest.approx({"a": 0.1, "hot": 0.1, "dull": 0.1})
 
 
-# ---- [2026-12-25, second outside review of the landing, finding 1] what a host says before a text's first contact ----
-def test_what_the_host_asks_for_before_a_text_is_called_on_the_worker_before_the_text_is_processed():
+# ---- [2026-12-26, the re-form] the way a text came in travels with it; nothing is said before its first contact ----
+# (the 12-25 `before` call is deleted: nobody says an arrival; the mind opens it where the text lands)
+def test_the_channel_a_host_states_for_a_text_is_the_fed_texts_own_while_it_is_processed_and_no_others():
     order = []
     p = types.SimpleNamespace(_stopped=False, _queue=queue.Queue(), _lock=__import__("threading").Lock(), _paused=False,
-                              _cur_source=None)
-    p._process_text = lambda t: order.append(("text", t, p._cur_source))
-
-    def bad():
-        order.append("bad said")
-        raise RuntimeError("the host's call failed")
-
-    assert StreamParser.feed(p, "first", "S1", before=lambda: order.append("said first")) is True
-    assert order == []                                  # feed() itself calls nothing and waits for nothing
-    assert StreamParser.feed(p, "second", None, before=bad) is True
-    assert StreamParser.feed(p, "third", "S3") is True
-    assert p._queue.queue[2] == ("text", "third", "S3")  # an entry without one is as before
+                              _cur_source=None, _cur_channel=None)
+    p._process_text = lambda t: order.append((t, p._cur_source, p._cur_channel))
+    assert StreamParser.feed(p, "first", "S1", channel="prompt") is True
+    assert StreamParser.feed(p, "second", "S2") is True
+    assert p._queue.queue[0] == ("text", "first", "S1", "prompt")
+    assert p._queue.queue[1] == ("text", "second", "S2")  # an entry without one is as before
     p._queue.put_nowait(None)
     StreamParser._process_loop(p)
-    assert order == ["said first", ("text", "first", "S1"), "bad said", ("text", "second", None), ("text", "third", "S3")]
-    assert p.__dict__["_before_failed"] == 1
+    assert order == [("first", "S1", "prompt"), ("second", "S2", None)]
+    assert p._cur_channel is None                       # nothing of it is left for whatever is processed next
+    with pytest.raises(TypeError):
+        StreamParser.feed(p, "third", before=lambda: None)
 
 
 def test_feed_says_whether_the_text_was_queued():
     p = types.SimpleNamespace(_stopped=False, _queue=queue.Queue(maxsize=1))
     assert StreamParser.feed(p, "a") is True
-    assert StreamParser.feed(p, "b", before=lambda: None) is False      # full: dropped, and its call will never run
+    assert StreamParser.feed(p, "b", channel="prompt") is False        # full: dropped
     p._stopped = True
     assert StreamParser.feed(p, "c") is False

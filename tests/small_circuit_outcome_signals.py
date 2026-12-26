@@ -1,4 +1,9 @@
 # ---- Changelog ----
+# [2026-12-26] DudeMan CC (the re-form, brief addenda 2 and 3) -- an outside experience arrives by ONE hand-over to the
+# What: mind's arrival line on the prompt's channel (the rig SAID the arrival to the store with NodeStore.sf_arrival,
+#       which is deleted, and seeded the mark beside it). The Tonic's stimulation is seeded as before: no arrival.
+# Why:  an arrival begins where an occurrence lands (self-tuner outcome design section 32); nothing says it.
+# How:  the line is switched on in the rig (with the regulator's cause ledger, which it needs).
 # [2026-12-22 16:03] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; law review #20575) -- a late score goes to ITS showing
 # What: a watch that met an arrival it took no part in is now scored when that response is over (up to 69 steps
 #       after its trace ran out), which is inside the NEXT period. The rig threw such a score away at the next
@@ -79,6 +84,8 @@ class Rig:
                 g.create_synapse(src, to, weight=2.0, delay=1)
         self.mark = NF.ng_tract.EvokedMark()
         g.synapses.set_cause_mark(self.mark)
+        g.nodes.set_cause_ledger(True)                  # [2026-12-26] the arrival line releases nothing without it
+        g.synapses.arrive_set_on(True)
         self.mon = SurfacingMonitor(g, _Vdb(), CESConfig())
         self.fired = []                 # fired[i] = set of node ids that fired in step i
         self.events = []                # (step, kind, cause): the kind's own node is brought up to fire in that step
@@ -108,12 +115,14 @@ class Rig:
         i = len(self.fired)
         for kind, cause in self.plan.pop(i, ()):
             node = self.g.nodes[kind]
-            if kind != "tonic" and cause not in self.said:      # an outside experience: the door says it arrived
+            if kind != "tonic" and cause not in self.said:      # an outside experience arrives: ONE hand-over to the line
                 self.said.add(cause)
-                fn = getattr(self.g.nodes, "sf_arrival", None)
-                if fn is not None and fn(cause, self.g.timestep):
+                # [2026-12-26] the line lays the mark itself when the piece lands (this step), and the arrival
+                # begins there; the current is next to nothing (the rig fires the node itself, below)
+                if self.g.synapses.arrive_hand([[(kind, 1e-6)]], cause, 1, 1, 0.0, 1) == 1:
                     self.arrivals_taken += 1
-            self.mark.seed(self.g.nodes, [kind], self.g.timestep, cause)
+            else:
+                self.mark.seed(self.g.nodes, [kind], self.g.timestep, cause)
             node.voltage = 1.60 * node.threshold
             self.events.append((i, kind, cause))
         self.fired.append(set(self.g.step().fired_node_ids))

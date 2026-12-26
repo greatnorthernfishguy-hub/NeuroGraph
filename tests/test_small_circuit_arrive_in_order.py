@@ -157,24 +157,25 @@ def test_nothing_lands_while_the_clock_does_not_step(monkeypatch):
     assert _st(g)["oldest_waiting_seconds"] >= 0.0
 
 
-def test_a_declined_step_releases_nothing_and_every_later_piece_moves_one_step(monkeypatch):
+def test_a_value_kept_outside_the_column_holds_no_step_of_the_line(monkeypatch):
+    """[2026-12-26, the re-form] The native delivery cannot decline any more (a value kept exactly, outside the
+    column, is held aside for that node alone). Before, such a step released nothing and every later piece moved
+    one step; now the pieces keep their steps, and the line shows no count of declined steps."""
     g = _mind(monkeypatch)
     t0 = int(g.timestep)
     assert org.cc_arrive(g, _pieces(g, "a", "b", "c"), source="turn-1", door="edge", hand="nudge") == 3
     fired = _run(g, 1)                              # a
     was = float(g.nodes["f"].intrinsic_excitability)
-    g.nodes["f"].intrinsic_excitability = 1         # an int: kept exactly, outside the column, so the native pass declines
-    before = _st(g)["steps_held_by_a_declined_step"]
+    g.nodes["f"].intrinsic_excitability = 1         # an int: kept exactly, outside the column
     for k, v in _run(g, 2).items():
         fired.setdefault(k, []).extend(v)
-    held = _st(g)["steps_held_by_a_declined_step"] - before
-    assert held == 2, "the rig did not make the delivery pass decline (held %d)" % held
     g.nodes["f"].intrinsic_excitability = was
     for k, v in _run(g, 4).items():
         fired.setdefault(k, []).extend(v)
-    assert fired == {"a": [t0 + 1], "b": [t0 + 4], "c": [t0 + 5]}      # never two pieces on one step
+    assert fired == {"a": [t0 + 1], "b": [t0 + 2], "c": [t0 + 3]}      # never two pieces on one step, none held
     s = _st(g)
     assert (s["pieces_released"], s["items_landed"], s["pieces_waiting"]) == (3, 3, 0)
+    assert "steps_held_by_a_declined_step" not in s and "steps_held_mark_busy" not in s
 
 
 def test_a_gone_node_receives_nothing_and_a_node_made_again_under_its_name_receives(monkeypatch):
@@ -661,5 +662,5 @@ def test_a_restore_counts_the_items_it_leaves_out(monkeypatch):
     st = ng_tract.SynapseStore()
     st.arrive_set_on(True)
     before = st.arrive_stats(0.0)[0][21]
-    assert st.arrive_import([(7, 1, 1, 0.0, [[("a", 1.0), ("b", float("nan"))], [("c", -1.0)]])], 0.0) == 1
+    assert st.arrive_import([(7, 1, 1, 0.0, [[("a", 1.0), ("b", float("nan"))], [("c", -1.0)]], 0, 0, False)], 0.0) == 1
     assert st.arrive_stats(0.0)[0][21] == before + 2

@@ -1,4 +1,9 @@
 # ---- Changelog ----
+# [2026-12-25 23:35] DudeMan CC (the re-form, part B; law review 19 and 19b) -- moved onto the one section: the
+#       currents in flight are the checkpoint's "in_flight" (the cause record holds the mark's records only); a
+#       record that cannot be read no longer takes readable currents with it, and unreadable currents are dropped
+#       and counted by themselves; the step whose delivery "declined" does not decline any more (the test keeps its
+#       outcome and now holds that the step stays native). New cases: tests/test_one_queue_reform.py.
 # [2026-12-25 12:58] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE: the cause record is saved with the mind
 # What: on the real native stores and the normal step: an act said before a save is still in the record after a
 #       restore (the mark in force before the restore, and the mark made after it); a current in flight at a save
@@ -180,8 +185,9 @@ def test_a_waiting_piece_and_the_mark_its_earlier_piece_laid_are_one_cause_after
 def test_a_save_with_nothing_held_writes_no_key_and_an_incremental_always_says(monkeypatch):
     g = _mind(monkeypatch)
     assert "cause_record" not in g._serialize_full()
-    inc = g._serialize_incremental()["cause_record"]
-    assert inc["flight"] == [] and inc["mark"][2:] == [[], [], [], [], [], []]
+    said = g._serialize_incremental()
+    inc = said["cause_record"]
+    assert said["in_flight"] == [] and "flight" not in inc and inc["mark"][2:] == [[], [], [], [], [], []]
     assert org.cc_act_said(g, ["a"], cue_cause=4, written_back=True, present_cause=None) == 1
     full = g._serialize_full()["cause_record"]
     assert [a[4] for a in full["mark"][7]] == [["a"]]
@@ -227,9 +233,9 @@ def test_a_step_the_native_delivery_declines_keeps_the_causes_of_currents_still_
     _fire_a(g, "turn-1")
     got = _run_on(g, 1)
     before = int(g.__dict__.get("_prop_is_native", False))
-    g.nodes["c"].intrinsic_excitability = 1         # an int: held aside, and this step's delivery is declined
+    g.nodes["c"].intrinsic_excitability = 1         # an int: held aside. [23:35] The delivery does not decline for it
     got += _run_on(g, 1)
-    assert before == 1 and not g.__dict__.get("_prop_is_native"), "the rig: this step's delivery must be declined"
+    assert before == 1 and g.__dict__.get("_prop_is_native"), "the step must stay native"
     g.nodes["c"].intrinsic_excitability = 1.0
     got += _run_on(g, 6)
     assert [(r[1][1], r[2][1], r[4]) for r in got] == [(r[1][1], r[2][1], r[4]) for r in want]
@@ -249,21 +255,24 @@ def test_a_cause_record_that_cannot_be_read_does_not_fail_the_restore(monkeypatc
     with open(path, "rb") as f:
         data = msgpack.unpackb(f.read(), raw=False, strict_map_key=False)
     rec = data["cause_record"]
-    assert rec["flight"], "the rig: a current must be in flight"
+    assert data["in_flight"], "the rig: a current must be in flight"
     if what == "short mark row":
         rec["mark"][6] = [[1.0, 2]]
     elif what == "current not a number":
-        rec["flight"][0][1][0][1] = "much"
+        data["in_flight"][0][1][0][1] = "much"
     else:
-        data["cause_record"] = {"mark": 7, "flight": 3}
+        data["cause_record"] = {"mark": 7}
+        data["in_flight"] = 3
     with open(path, "wb") as f:
         f.write(msgpack.packb(data, use_bin_type=True))
     h = _bare()
     assert org.cc_enable_cause(h) is True
     h.restore(path)
-    assert h.__dict__.get("_cause_record_dropped_at_restore") == 1
+    assert h.__dict__.get("_cause_record_dropped_at_restore", 0) == (0 if what == "current not a number" else 1)
+    assert h.__dict__.get("_in_flight_dropped_at_restore", 0) == (0 if what == "short mark row" else 1)
     assert int(h.timestep) == int(g.timestep)
-    assert h.synapses.lived_stats()[12] == 0        # nothing of the bad record was put back
+    # nothing of what could not be read was put back; a readable current beside an unreadable record is
+    assert h.synapses.lived_stats()[12] == (1 if what == "short mark row" else 0)
     for _ in range(4):
         h.step()                                    # and the mind steps on
 
@@ -423,6 +432,44 @@ def test_a_saved_reading_that_stands_ahead_of_the_clock_does_not_stop_the_cause_
     assert any(r[1][1] == src and r[2][1] == 1 for r in got), got
     assert org.cc_cause_mark(h).restored_clock_ahead() == 1
     assert org.cc_cause_stats(h).get("restores_whose_saved_clock_stood_ahead") == 1
+
+
+def test_a_saved_newest_step_far_ahead_does_not_age_the_restored_events_away(monkeypatch, tmp_path):
+    """[2026-12-26, third outside review of the landing, LOW item 1] The restore installed the save's "newest step
+    the events were told of" BEFORE putting the saved events back; each event was then aged against it as it went
+    in. A malformed one far ahead of the clock threw every restored event away before the mark's first step could
+    put the clock back. The events are all there after the restore, before any step and after one, and a seed laid
+    before the first step ages none of them either."""
+    g = _mind(monkeypatch)
+    _fire_a(g, "turn-1")
+    _run_on(g, 2)
+    import msgpack
+    path = str(tmp_path / "m.msgpack")
+    g.checkpoint(path, CheckpointMode.FULL)
+    with open(path, "rb") as f:
+        data = msgpack.unpackb(f.read(), raw=False, strict_map_key=False)
+    rec = data["cause_record"]
+    saved = len(rec["mark"][6])
+    assert saved >= 1, "the rig: the save must hold at least one stimulation event"
+    rec["mark"][1] = 1.0e9                               # only the events' newest step; the reading clock is sound
+    with open(path, "wb") as f:
+        f.write(msgpack.packb(data, use_bin_type=True))
+
+    def events(mind, name):
+        again = str(tmp_path / name)
+        mind.checkpoint(again, CheckpointMode.FULL)
+        with open(again, "rb") as f:
+            return len(msgpack.unpackb(f.read(), raw=False, strict_map_key=False)["cause_record"]["mark"][6])
+
+    h = _bare()
+    assert org.cc_enable_cause(h) is True
+    h.restore(path)
+    assert events(h, "before_any_step.msgpack") == saved
+    assert org.cc_cause_seed(h, ["b"], source="turn-2") == 1          # an event kept before the mark's first step
+    assert events(h, "after_a_seed.msgpack") == saved + 1
+    h.step()
+    assert events(h, "after_one_step.msgpack") == saved + 1
+    assert org.cc_cause_mark(h).restored_clock_ahead() == 1
 
 
 def test_a_waiting_piece_is_not_one_cause_with_what_another_mark_numbered_the_same(monkeypatch, tmp_path):

@@ -158,7 +158,7 @@ def test_one_long_prompt_with_a_pause_longer_than_a_response_is_one_arrival():
     a = _arr(mon)
     assert (a["begun"], a["continued"], a["settled"], a["open"]) == (1, 1, 1, 0)
     out = mon.tuning_stats()["outcome"]
-    assert out["counted_later"] == 1 and out["arrivals"]["parts_after_response"] == 0
+    assert out["counted_later"] == 1 and out["arrivals"]["parts_after_the_response"] == 0
     by = {s["node_id"]: s for s in mon.engagement_scores()}
     assert by["n05"]["excess"] > 0.8
     # law review 19b condition 3: the score says which of its arrivals were long ones, to be read apart
@@ -174,12 +174,14 @@ def test_a_retry_is_another_occurrence():
     g.step()
     assert _hand(g, [["n06"]], 705) == 1
     T._steps(g, LIFE + 11)
+    assert mon.note_shown(["n05"], learn=False) == 1     # the first showing's watch is over: shown again for the retry
+    g.step()
     assert _hand(g, [["n07"]], 705) == 1
     T._steps(g, LIFE + 11)
     a = _arr(mon)
     assert (a["begun"], a["continued"], a["settled"], a["steps_two_occurrences_shared_a_cause"]) == (2, 0, 2, 0)
-    by = {s["node_id"]: s for s in mon.engagement_scores()}
-    assert (by["n05"]["arrivals"], by["n05"]["arrivals_long"]) == (2, 0)
+    rows = [s for s in mon.engagement_scores() if s["node_id"] == "n05"]      # one row for each showing
+    assert [(s["arrivals"], s["arrivals_long"]) for s in rows] == [(1, 0), (1, 0)]
 
 
 def test_a_landing_that_leaves_the_marks_record_before_the_queue_is_told_is_a_lost_arrival():
@@ -193,7 +195,10 @@ def test_a_landing_that_leaves_the_marks_record_before_the_queue_is_told_is_a_lo
         assert g.synapses.arrive_hand([[("n06", cur)]], 800 + i, 1, 1, 0.0, PROMPT) == 1
     T._steps(g, 2)
     a = _arr(mon)
-    assert a["lost"] == 3, (a, mark.ring_stats())
+    # two bounds, both counted as lost: the mark's record let 3 go untold, and of the 65536 it told on that one step
+    # the queue's inbox keeps 4096 landings (SF_LANDINGS_MAX)
+    assert a["lost"] == 3 + cap - 4096, (a, mark.ring_stats())
+    assert a["begun"] + a["dropped_at_cap"] == 4096
 
 
 def test_a_record_saved_after_it_began_comes_back_interrupted_under_a_number_never_given_before():
@@ -253,3 +258,36 @@ def test_the_engines_seed_carries_the_channel_to_the_mark(monkeypatch):
     assert (seen["prompt"], seen["none"]) == (1, 1) and m is org.cc_cause_mark(g)
     with pytest.raises(ValueError):
         org.cc_cause_seed(g, ["a"], [1.0], source="turn-1", door="edge", hand="nudge", channel="self")
+
+
+def test_events_put_back_by_a_restore_are_not_told_to_the_queue_as_new_landings(tmp_path):
+    """Law review 19b: a restored event is a record of what happened before the save. The mark does not tell the
+    queue of it again: no arrival begins from it, and it is not counted lost or as a landing with no occurrence."""
+    import cc_ng_organism as org
+    g, mark, mon = _line_mind()
+    g.step()
+    assert _hand(g, [["n06"]], 990) == 1
+    T._steps(g, 3)
+    assert _arr(mon)["begun"] == 1
+    path = str(tmp_path / "m.msgpack")
+    g.checkpoint(path)
+    import msgpack
+    with open(path, "rb") as f:
+        rec = msgpack.unpackb(f.read(), raw=False, strict_map_key=False).get("cause_record")
+    if not rec or not rec["mark"][6]:
+        import pytest
+        pytest.skip("this rig's save holds no stimulation event (the cause record is saved by the organism's switch)")
+    h, mark2, mon2 = _line_mind()
+    h.restore(path)
+    h.nodes.set_cause_ledger(True)
+    h.synapses.arrive_set_on(True)
+    mon2 = T._mon(h)                                     # the queue is switched on again on the restored mind
+    again = str(tmp_path / "n.msgpack")
+    h.checkpoint(again)
+    with open(again, "rb") as f:
+        back = msgpack.unpackb(f.read(), raw=False, strict_map_key=False)["cause_record"]["mark"][6]
+    assert len(back) == len(rec["mark"][6]) and back[0][5] > 0, "the rig: the restored mind must hold the saved event"
+    before = _arr(mon2)
+    T._steps(h, 5)
+    after = _arr(mon2)
+    assert (after["begun"], after["lost"], after["no_occurrence"]) == (before["begun"], before["lost"], before["no_occurrence"])

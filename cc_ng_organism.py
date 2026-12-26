@@ -3,6 +3,22 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-26 00:09] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the re-form after the landing's third outside REJECT
+# What: PART A. Nobody says an arrival: cc_surfacing_arrived, _cc_say_arrival, _CC_ARRIVALS and the arrivals_* status
+#       keys are DELETED (the queue's own counts are in the surfacing monitor's status). A CHANNEL travels with a
+#       piece of text (which door's hook gave it; today only "prompt"): cc_cause_seed(..., channel=) and
+#       cc_arrive(..., channel=), stated by the caller or left on the graph as "_evoked_channel" beside door and hand;
+#       it goes to the mark's seed / the line's record and nowhere else. No occurrence can be stated here: the line
+#       makes it. PART B. Every reader of the cause mark outside the step takes the mind's step lock:
+#       cc_cause_stats(graph, lock_wait_s=None) with a bounded wait (CC_NG_MARK_READ_WAIT_S, default 0.2 s), skipped
+#       and counted when the lock is busy (mark_reads_skipped_step_lock_busy, mark_read_skipped_now);
+#       cc_cause_carries the same (it raises, its caller counts); cc_cause_seed takes the lock as cc_arrive does.
+#       New status keys from the store's delivery_stats (delivery_*).
+# Why:  Josh 12-25: "Reform. Brain-like and not database shaped."; law reviews 19, 19b, 19c and the brief's addenda 2
+#       and 3 (~/.cache/he-store/land1225/reform_brief.md); self-tuner outcome design section 32. A status read on
+#       its own thread held the mark while a step needed it; the step then declined to Python and a current lost
+#       its cause. The reader yields now, never the step.
+# How:  tests/test_arrival_begins_where_it_lands.py, tests/test_one_queue_reform.py.
 # [2026-12-25 17:22] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 2 REJECT) -- finding 8:
 #   What: cc_cause_stats says restores_whose_saved_clock_stood_ahead (the mark's restored_clock_ahead; absent on an older wheel).
 #   Why: a saved reading ahead of the graph's step stopped the cause record in silence; the mark now puts it back, and says so.
@@ -5589,24 +5605,49 @@ def cc_cue_cause(text) -> int:
 
 def cc_cause_carries(graph, mark, ids, source) -> list:
     """[2026-12-13] One bool per id: does the node carry the cause `source` ("tonic" or a turn id) at this step.
-    Raises on failure: the caller (the Tonic's read) counts it and logs it, and goes on without narrowing."""
+    Raises on failure: the caller (the Tonic's read) counts it and logs it, and goes on without narrowing.
+    [2026-12-26 00:09, brief addendum 3] Under the mind's step lock (re-entrant: free to a caller that holds it), waited for
+    at most cc_mark_read_wait(); busy = a failure like any other (counted here too)."""
     ids = list(ids)
     want = _cc_source_id(source)
-    return [int(sv) == want for sv in mark.sources(graph.nodes, ids, int(graph.timestep))]
+    lock = getattr(graph, "_step_lock", None)
+    if lock is not None and not lock.acquire(timeout=cc_mark_read_wait()):
+        with _CC_COUNT_LOCK:
+            _CC_MARK_READS_SKIPPED[0] += 1
+        raise RuntimeError("cc_cause_carries: the step lock is busy; the mark was not read")
+    try:
+        return [int(sv) == want for sv in mark.sources(graph.nodes, ids, int(graph.timestep))]
+    finally:
+        if lock is not None:
+            lock.release()
 
 
 _CC_PRESENT_FAILED = [0]   # [2026-12-19] failed writes of the present cause since this process started
 _CC_REVISIT_FAILED = [0]   # [2026-12-19] failed queueings of a replay-tag revisit since this process started
+_CC_MARK_READS_SKIPPED = [0]   # [2026-12-26 00:09] reads of the mark outside the step skipped because the step lock was busy
 _CC_COUNT_LOCK = threading.Lock()   # [2026-12-19 second review] two deposit threads count here: one short lock for both
 
 
-def cc_cause_stats(graph) -> dict:
+def cc_mark_read_wait() -> float:
+    """[2026-12-26 00:09] How long a reader of the cause mark OUTSIDE the step waits for the mind's step lock before it
+    gives the read up (seconds): CC_NG_MARK_READ_WAIT_S, default 0.2. A value that is no number, or negative, is
+    the default."""
+    try:
+        v = float(os.environ.get("CC_NG_MARK_READ_WAIT_S", "") or 0.2)
+        return v if v >= 0.0 and v == v else 0.2
+    except ValueError:
+        return 0.2
+
+
+def cc_cause_stats(graph, lock_wait_s=None) -> dict:
     """[2026-12-19] Read-only counters of the cause mark's work since this process started, for the host's status
     (review: every gate gets a counter that can be read on the live mind). A store without a counter is left out;
-    a read that fails is reported under its own key, never hidden. Never raises."""
-    out: dict = {"present_cause_failed": _CC_PRESENT_FAILED[0],
-                 # [2026-12-22] what the door told the self-tuning queue of arrivals (cc_surfacing_present)
-                 **{"arrivals_" + k: _CC_ARRIVALS[k] for k in _CC_ARRIVAL_SLOTS}}
+    a read that fails is reported under its own key, never hidden. Never raises.
+    [2026-12-26 00:09, brief addendum 3] The MARK is read under the mind's step lock, waited for at most `lock_wait_s` seconds
+    (None: cc_mark_read_wait()). When the lock is busy the mark is not touched at all: its keys are left out,
+    "mark_read_skipped_now" says so and the skip is counted. The reader yields, never the step."""
+    out: dict = {"present_cause_failed": _CC_PRESENT_FAILED[0]}
+    _lk = None
     try:
         hes = getattr(graph, "hyperedges", None)
         if hasattr(hes, "cause_counts"):
@@ -5620,9 +5661,21 @@ def cc_cause_stats(graph) -> dict:
         # READ ONLY: the mark is taken from where cc_cause_mark keeps it. cc_cause_mark itself is never called here: it
         # puts settings back on the stores, and a status read runs on its own thread without the mind's lock.
         _st = getattr(graph, "__dict__", {}).get("_cc_cause_state")
-        _mk = _st[1] if isinstance(_st, (tuple, list)) and len(_st) > 1 else None
+        _mk_there = _st[1] if isinstance(_st, (tuple, list)) and len(_st) > 1 else None
+        _mk = None
+        if _mk_there is not None:
+            _l = getattr(graph, "_step_lock", None)
+            if _l is None:
+                _mk = _mk_there
+            elif _l.acquire(timeout=float(cc_mark_read_wait() if lock_wait_s is None else lock_wait_s)):
+                _lk, _mk = _l, _mk_there
+            else:
+                with _CC_COUNT_LOCK:
+                    _CC_MARK_READS_SKIPPED[0] += 1
+        out["mark_read_skipped_now"] = _mk_there is not None and _mk is None
+        out["mark_reads_skipped_step_lock_busy"] = int(_CC_MARK_READS_SKIPPED[0])
         _tg = getattr(_mk, "through_groups_on", None)
-        out["mark_installed"] = _mk is not None
+        out["mark_installed"] = _mk_there is not None
         out["mark_through_groups"] = (bool(_tg()) if _tg is not None else None) if _mk is not None else False
         # [2026-12-22 23:10] the mark is kept by the node itself (ng-tract-rs evoked.rs): a repack of the store's
         # rows moves nothing, so there is nothing to follow and nothing to count there. What IS forgotten is what
@@ -5712,6 +5765,20 @@ def cc_cause_stats(graph) -> dict:
         if _ak is not None:
             (out["act_events_written_back_held"], out["act_events_not_written_back_held"],
              out["act_said_as_written_back"], out["act_said_as_not_written_back"]) = (int(x) for x in _ak())
+        if out["mark_read_skipped_now"]:
+            # [2026-12-26] a mark that IS installed and was not read (the step held the lock): what the mark alone can
+            # say is LEFT OUT, not answered "no". A reader finds the key absent beside mark_read_skipped_now.
+            for _k in ("mark_through_groups", "door_record", "cause_travels_with_the_spike", "act_record",
+                       "act_record_keeps_undelivered"):
+                out.pop(_k, None)
+        if _lk is not None:
+            _lk.release()
+            _lk = None
+        # [2026-12-26 00:09] what the native delivery and sending handled themselves; mark_busy_raised should stay 0
+        _dv = getattr(getattr(graph, "synapses", None), "delivery_stats", None)
+        if _dv is not None:
+            for _k, _v in dict(_dv()).items():
+                out["delivery_" + str(_k)] = int(_v)
         # [2026-12-23 12:48] sightings of a pending-pair name whose node had been made again since it was last seen.
         # Nothing is forgotten for it (Josh 12-23: a removed and re-made node is the same memory); this says how often
         _tr = getattr(getattr(graph, "synapses", None), "cofire_tally_nodes_replaced", None)
@@ -5750,7 +5817,8 @@ def cc_cause_stats(graph) -> dict:
         if _af is not None:
             _n, _bd, _bh, _wp, _wa, _age, _agemax = _af(time.monotonic())
             for _k, _v in zip(_CC_ARRIVE_KEYS, _n):
-                out["arrive_" + _k] = int(_v)
+                if _k is not None:
+                    out["arrive_" + _k] = int(_v)
             (out["arrive_pieces_door_unstated"], out["arrive_pieces_from_the_edge"],
              out["arrive_pieces_from_the_thread"], out["arrive_pieces_relived"]) = (int(x) for x in _bd)
             (out["arrive_pieces_hand_none"], out["arrive_pieces_by_nudge"],
@@ -5788,6 +5856,9 @@ def cc_cause_stats(graph) -> dict:
         out["present_cause"] = mon if isinstance(mon, int) else None
     except Exception as exc:  # noqa: BLE001 -- a status read must not break the host; said in the answer itself
         out["error"] = type(exc).__name__
+    finally:
+        if _lk is not None:
+            _lk.release()
     return out
 
 
@@ -5797,8 +5868,8 @@ def cc_surfacing_present(graph, turn_id) -> int:
     brought to mind first; docs superpowers/specs/2026-12-08-queue-reads-by-cause-design.md). The number is the one
     the turn's recognition, hand-off and replay seed the mark with (_cc_source_id). None / empty clears it. Costs
     nothing when the switch is off. Never raises. Returns the number (0 = cleared).
-    It says nothing of an ARRIVAL (cc_surfacing_arrived does): deposits include the mind's own replies, which are
-    not experiences from outside."""
+    It says nothing of an ARRIVAL, and nothing else does either ([2026-12-26 00:09]): an arrival begins where a piece handed
+    to the arrival line with a channel lands (ng-tract-rs; design 2026-12-21 self-tuner outcome, section 32)."""
     try:
         if not turn_id:
             graph.__dict__.pop("_surfacing_cause", None)
@@ -5816,95 +5887,6 @@ def cc_surfacing_present(graph, turn_id) -> int:
         return 0
 
 
-def cc_surfacing_arrived(graph, turn_id, lock_wait_s=None) -> int:
-    """[2026-12-22] An experience from OUTSIDE has just reached the mind and is not deposited yet (a prompt's first
-    contact, its nudge). The self-tuning queue is told it ARRIVED, with the step (NodeStore.sf_arrival): what a
-    shown node is scored by is whether it takes part in the arrivals that follow its showing. The queue's present
-    cause is not touched (cc_surfacing_present names KEPT turns). `lock_wait_s`: how long to wait for the step
-    lock (None = until it is free); a busy lock is counted and the arrival is not said. Never raises. Returns the
-    cause number the turn's text gives (0 = no turn id, nothing said).
-    Its own function since Josh's ruling 12-22 ("I'm good with splitting cc surfacing present"): it had been a
-    flag on cc_surfacing_present whose two halves did nothing in common."""
-    try:
-        if not turn_id:
-            return 0
-        k = _cc_source_id(str(turn_id))
-        _cc_say_arrival(graph, k, lock_wait_s)
-        return k
-    except Exception as exc:  # noqa: BLE001 -- saying an arrival must never break a nudge
-        with _CC_COUNT_LOCK:
-            _CC_ARRIVALS["failed"] = _CC_ARRIVALS["failed"] + 1
-        logger.debug("cc_surfacing_arrived failed: %r", exc)
-        return 0
-
-
-# [2026-12-22] what became of each arrival the door said: taken as new / said again inside its own response /
-# the queue is off / the step lock was busy / the call failed / this wheel has no such function
-# [17:30] and: not taken because the queue already follows as many arrivals as it holds / because it had no cause
-# [21:40] and: not taken, and the queue could not say why (a wheel without the named status read)
-_CC_ARRIVAL_SLOTS = ("taken", "said_again", "queue_off", "lock_busy", "failed", "no_function", "at_cap", "refused",
-                     "not_taken_unknown")
-_CC_ARRIVALS = {k: 0 for k in _CC_ARRIVAL_SLOTS}
-
-
-def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
-    """[2026-12-22] Tell the self-tuning queue an experience arrived under cause number `k` at this step. Under the
-    graph's step lock (the queue's state is the node store's; a step in another thread holds it), waited for at
-    most `lock_wait_s` seconds when given. Every way it can come to nothing has its own counter (cc_cause_stats);
-    a busy lock, a failure and a wheel without the function are also said, first and every 100th. Never raises."""
-    slot = "failed"
-    try:
-        nodes = getattr(graph, "nodes", None)
-        fn = getattr(nodes, "sf_arrival", None)
-        if fn is None:
-            slot = "no_function"
-        else:
-            # [outside review 12-22 16:10] whether the queue is on is read INSIDE the lock the call is made under:
-            # read before it, a queue switched off during the wait was counted as "said again"
-            def _say():
-                if not nodes.sf_stats()[0]:
-                    return "queue_off"
-                # [17:30] not taken: the queue's own counters, read on both sides of the call inside this lock, say
-                # which it was (the same cause inside its response / no cause or step / at the cap). They were all
-                # counted here as "said again".
-                # [21:40] by name, from the one status read (asked without the mind's rate: no scan of the rows)
-                read = getattr(nodes, "sf_arrival_status", None)
-
-                def _counts():
-                    return {str(a): int(b) for a, b in read()[0]}
-                before = _counts() if read is not None else None
-                if fn(int(k), int(graph.timestep)):
-                    return "taken"
-                if before is not None:
-                    after = _counts()
-                    for name, slot_ in (("dropped", "at_cap"), ("refused", "refused"), ("again", "said_again")):
-                        if after[name] > before[name]:
-                            return slot_
-                return "not_taken_unknown"
-            lock = getattr(graph, "_step_lock", None)
-            if lock is None:
-                slot = _say()
-            elif not (lock.acquire() if lock_wait_s is None else lock.acquire(timeout=float(lock_wait_s))):
-                slot = "lock_busy"
-            else:
-                try:
-                    slot = _say()
-                finally:
-                    lock.release()
-    except Exception as exc:  # noqa: BLE001 -- saying an arrival must never break a nudge
-        logger.debug("cc arrival not said: %r", exc)
-    with _CC_COUNT_LOCK:
-        _n = _CC_ARRIVALS[slot] = _CC_ARRIVALS[slot] + 1
-    if slot in ("lock_busy", "failed", "no_function", "at_cap", "refused", "not_taken_unknown") and (_n == 1 or _n % 100 == 0):
-        logger.warning("The self-tuning surfacing queue was NOT told an experience arrived (%s): the nodes it is "
-                       "watching are not scored by it. %d such so far.",
-                       {"lock_busy": "the step lock was busy", "failed": "the call failed",
-                        "no_function": "this ng_tract wheel has no sf_arrival",
-                        "at_cap": "it already follows as many arrivals as it holds",
-                        "refused": "it had no cause or no step",
-                        "not_taken_unknown": "the queue did not take it and this ng_tract wheel cannot say why"}[slot], _n)
-
-
 # [2026-12-24] The door a stimulation comes through, said by whoever stimulates (design 2026-12-24 "what arrived, and
 # what the mind made" 3.1). The names are which CALLER it was, nothing about content: "edge" = it arrived from outside
 # (a prompt's or tool call's nudge, a turn laid down); "thread" = the mind's own thread drove it (the Tonic; the
@@ -5913,8 +5895,23 @@ def _cc_say_arrival(graph, k, lock_wait_s=None) -> None:
 # turn laid down. A caller that cannot pass arguments (it goes through the graph's seed hook) leaves both on the
 # graph as "_evoked_door" / "_evoked_hand" beside "_evoked_source", under the same hold of the step lock.
 _CC_DOORS = {"edge": 1, "thread": 2, "relived": 3}
+# [2026-12-26 00:09] The CHANNEL: which door's hook gave the text a stimulation is a piece of. A given wire, stated by the
+# caller like door and hand, never inferred from content, and not named self or other. Today one: the prompt hook.
+# None = no hook's text. Nothing inside the step reads it; only the self-tuning queue is told, by the mark.
+_CC_CHANNELS = {"prompt": 1}
+
+
+def _cc_channel(graph, channel) -> int:
+    """The channel's number: the caller's, else what the driver left on the graph ("_evoked_channel"), else 0. A name
+    that is no channel is a caller's error: ValueError (never bent to the nearest one)."""
+    name = channel if channel is not None else getattr(graph, "__dict__", {}).get("_evoked_channel")
+    if name is None:
+        return 0
+    if name not in _CC_CHANNELS:
+        raise ValueError("unknown channel %r (known: %s)" % (name, ", ".join(sorted(_CC_CHANNELS))))
+    return _CC_CHANNELS[name]
 _CC_HANDS = {"nudge": 1, "deposit": 2}
-_CC_DOOR_COUNTS = {"presented_not_recorded_this_wheel": 0, "unknown_door_name": 0, "unknown_hand_name": 0, "wheel_without_doors": 0,
+_CC_DOOR_COUNTS = {"channel_not_recorded_this_wheel": 0, "presented_not_recorded_this_wheel": 0, "unknown_door_name": 0, "unknown_hand_name": 0, "wheel_without_doors": 0,
                    "hand_not_at_the_edge": 0, "seed_failed": 0}
 # [a name this code does not know, a wheel that cannot record doors, a stated hand at a door that is not the edge,
 #  a mark installed on a mind whose Tonic drives do not pass the seed]
@@ -5992,7 +5989,7 @@ def _cc_seed_takes_presented(mark) -> bool:
     return hasattr(mark, "presented_stats")
 
 
-def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None, presented=None) -> int:
+def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None, presented=None, channel=None) -> int:
     """The mind stimulates these nodes on purpose at this step: mark them as a cause and note the stimulation in the
     regulator's ledger. `currents` (one per id) = what each is about to be given; an id with a current of 0 or less
     is left out (nothing stimulates it), and the ledger gets current x excitability, so a stimulus too small to be
@@ -6005,7 +6002,16 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None, 
     follows the presentation: `presented` = cells this stimulation was presented to whose charge did not move (the
     parser's ceiling, a cell resting after firing); the event names them with the others. The MARK and the LEDGER
     follow the change: only `ids` (charge given) are marked and noted. A presented cell is never re-marked: its
-    earlier mark still says what its spikes already sent carried."""
+    earlier mark still says what its spikes already sent carried.
+    [2026-12-26 00:09] `channel`: which door's hook gave the text this is a piece of ("prompt"; None = what the driver left on
+    the graph as "_evoked_channel", else none). An unknown name raises ValueError. It goes into the stimulation's
+    event and nowhere else. A seed laid here is NOT a piece released by the arrival line: it has no occurrence, so
+    it begins no arrival for the self-tuning queue (counted there). Takes the step lock itself (re-entrant), as
+    cc_arrive does: the mark is written outside the step only under it."""
+    _ch = _cc_channel(graph, channel)
+    _slk = getattr(graph, "_step_lock", None)
+    if _slk is not None:
+        _slk.acquire()
     try:      # [2026-12-04 review] setting the mark up is inside the guard too
         mark = cc_cause_mark(graph)
         if mark is None:
@@ -6027,8 +6033,14 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None, 
         # (the mark then gives this call a source of its own). A wheel without sources is seeded as before.
         key = source if source is not None else graph.__dict__.get("_evoked_source")
         dn, hn = _cc_door_hand(graph, door, hand, "cc_cause_seed")   # [2026-12-25] one place, with cc_arrive
+        if _ch and not hasattr(mark, "channel_stats"):
+            _CC_DOOR_COUNTS["channel_not_recorded_this_wheel"] += 1
+            _ch = 0
         if hasattr(mark, "door_stats"):
-            if pres:
+            if _ch:
+                k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
+                                  _cc_source_id(key) if key is not None else None, dn, hn, pres or None, _ch))
+            elif pres:
                 k = int(mark.seed(graph.nodes, ids, int(graph.timestep),
                                   _cc_source_id(key) if key is not None else None, dn, hn, pres))
             else:
@@ -6061,22 +6073,28 @@ def cc_cause_seed(graph, ids, currents=None, source=None, door=None, hand=None, 
             _CC_CAUSE_WARNED[0] = True
             logger.error("cc_cause_seed failed (%r): nothing was marked", exc)
         return 0
+    finally:
+        if _slk is not None:
+            _slk.release()
 
 
 # [2026-12-25] THE ARRIVAL LINE (design: docs superpowers/specs/2026-12-25-experience-arriving-in-order-design.md).
 # An arrival's pieces reach the mind one after another over the mind's own steps, in the order they came. The line
 # lives in the synapse store (it holds only the order); this is its one caller.
 _CC_ARRIVE_KEYS = ("arrivals_handed_over", "pieces_handed_over", "items_handed_over", "pieces_released",
-                   "items_landed", "items_whose_node_was_gone", "steps_held_by_a_declined_step",
+                   "items_landed", "items_whose_node_was_gone", None,
                    "arrivals_refused_no_cause_mark", "steps_with_two_causes_released", "steps_held_asleep",
                    "arrivals_handed_over_while_pieces_waited", "pieces_waiting_at_those_moments",
                    "longest_line_in_pieces", "steps_held_no_cause_mark", "pieces_captured_for_the_last_save",
                    "pieces_restored",
                    "arrivals_refused_mark_busy", "arrivals_refused_line_not_in_force", "steps_held_line_not_in_force",
-                   "steps_held_mark_busy", "steps_held_cause_ledger_off", "items_refused_no_usable_current",
+                   None, "steps_held_cause_ledger_off", "items_refused_no_usable_current",
                    "holds_let_go_never_taken", "causes_given_a_fresh_number",
                    "arrivals_whose_cause_was_set_aside_mark_replaced",
                    "silent_steps_handed_over", "silent_steps_released")
+# [2026-12-26, the re-form] None: a place in the store's list that nothing writes any more and that is not shown:
+# "steps held by a declined step" and "steps held: the mark was busy". The native delivery cannot decline now, and a
+# mark held from outside the step is raised (delivery_mark_busy_raised), so the line is never held for either.
 _CC_ARRIVE_COUNTS = {"asked_while_off": 0, "asked_while_refused": 0, "failed": 0, "arrivals_with_no_usable_piece": 0,
                      "items_without_current_left_out": 0, "hold_failed": 0}
 _CC_ARRIVE_WARNED = [None, False]
@@ -6120,8 +6138,9 @@ def _cc_arrive_sync(graph, mark) -> bool:
         # [join 1] the parser's way onto the line exists exactly while the line is in force
         if ok:
             if "_arrive_hand_over" not in graph.__dict__:
-                graph.__dict__["_arrive_hand_over"] = (lambda pieces, source=None, hand=None, _g=graph:
-                                                       cc_arrive(_g, pieces, source=source, door="edge", hand=hand))
+                graph.__dict__["_arrive_hand_over"] = (lambda pieces, source=None, hand=None, channel=None, _g=graph:
+                                                       cc_arrive(_g, pieces, source=source, door="edge", hand=hand,
+                                                                 channel=channel))
         else:
             graph.__dict__.pop("_arrive_hand_over", None)
         if why is not None and _CC_ARRIVE_WARNED[0] != why:
@@ -6158,7 +6177,7 @@ def _cc_tally_seed_sync(graph) -> None:
         logger.error("_cc_tally_seed_sync failed (%r): the count's draws keep their default seed", exc)
 
 
-def cc_arrive(graph, pieces, source=None, door=None, hand=None) -> int:
+def cc_arrive(graph, pieces, source=None, door=None, hand=None, channel=None) -> int:
     """[2026-12-25] Hand an arrival to the mind's arrival line: `pieces` in the ORDER THEY CAME (position is the only
     order: nothing here sorts), each a sequence of (node id, current) stimulated together. One piece is released per
     step the mind's clock takes (the store's delivery pass lays the charge, the regulator's note and the seed with
@@ -6168,7 +6187,11 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None) -> int:
     pieces after the last piece with content are no step). An arrival with no usable piece is counted and is 0.
     It hands over and does nothing else: no charge is laid and no seed made here. Returns how many pieces were
     queued; 0 when the line is off or refused (the caller then does what it did before), or on a failure (counted,
-    said once). Takes the step lock itself (re-entrant), as a stimulation does."""
+    said once). Takes the step lock itself (re-entrant), as a stimulation does.
+    [2026-12-26 00:10] `channel` as cc_cause_seed: it goes onto the line's record and from there into each piece's event. The
+    hand-over itself is the OCCURRENCE (the line numbers it; nothing here can state one): its first piece to land
+    with a channel begins an arrival for the self-tuning queue, its later pieces continue that one."""
+    _ch = _cc_channel(graph, channel)
     try:
         lock = getattr(graph, "_step_lock", None)
         if lock is not None:
@@ -6194,6 +6217,12 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None) -> int:
                 return 0
             key = source if source is not None else graph.__dict__.get("_evoked_source")
             dn, hn = _cc_door_hand(graph, door, hand, "cc_arrive")
+            if _ch and not hasattr(mark, "channel_stats"):
+                _CC_DOOR_COUNTS["channel_not_recorded_this_wheel"] += 1
+                _ch = 0
+            if _ch:
+                return int(graph.synapses.arrive_hand(out, _cc_source_id(key) if key is not None else None, dn, hn,
+                                                      time.monotonic(), _ch))
             return int(graph.synapses.arrive_hand(out, _cc_source_id(key) if key is not None else None, dn, hn,
                                                   time.monotonic()))
         finally:

@@ -210,19 +210,20 @@ def test_b_with_x_then_c_ties_each_forward_to_c_and_nothing_back():
     assert _lift(bx_then_c, "B", "C")[0] > 0.3 and _lift(bx_then_c, "C", "B")[0] < 0.05
 
 
-def test_declined_steps_between_the_pieces_keep_the_order_and_make_up_no_simultaneity():
+def test_a_value_kept_outside_the_column_between_the_pieces_changes_nothing_of_the_order():
     g = _mind()
     t0 = int(g.timestep)
     _arrive(g, ["A", "B"])
     fired = _run(g, 1)
     was = float(g.nodes["K0"].intrinsic_excitability)
-    g.nodes["K0"].intrinsic_excitability = 1        # an int, kept exactly: the native delivery pass declines
-    _run(g, 2)
+    g.nodes["K0"].intrinsic_excitability = 1        # an int, kept exactly: [12-26] held aside for K0 alone, no step declines
+    for k, v in _run(g, 2).items():
+        fired.setdefault(k, set()).update(v)
     g.nodes["K0"].intrinsic_excitability = was
     for k, v in _run(g, 8).items():
         fired.setdefault(k, set()).update(v)
-    assert fired == {"A": {t0 + 1}, "B": {t0 + 4}}
-    assert org.cc_cause_stats(g)["arrive_steps_held_by_a_declined_step"] == 2
+    assert fired == {"A": {t0 + 1}, "B": {t0 + 2}}
+    assert "arrive_steps_held_by_a_declined_step" not in org.cc_cause_stats(g)
     assert (_links(g, "A", "B"), _links(g, "B", "A")) == (25, 0)
 
 
