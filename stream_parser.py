@@ -20,6 +20,15 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-26 00:12] DudeMan CC (Claude Fable 5.2, laptop; SQ11; the re-form after the landing's third outside REJECT, part A)
+#   What: feed(text, source=None, channel=None). `before` is DELETED (17:29 today): nobody says an arrival before a
+#         text's first contact any more. `channel` (which door's hook gave this text; the host states it) travels
+#         with the queued piece: to the arrival line with the hand-over, or, for a host without the line, onto the
+#         graph as "_evoked_channel" beside door and hand while the cause observer is told of the nudge.
+#   Why:  an arrival begins where a piece lands (law review 19; self-tuner outcome design section 32): the record
+#         is the landing itself, and the parser, a bystander, says nothing about it.
+#   How:  the entry is ("text", text, source, channel) only when a channel is given; feed(text) and
+#         feed(text, source) queue, hand over and tell the observer exactly as before (Syl's line is unchanged).
 # [2026-12-25 16:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 1 REJECT) -- finding 8: the nudge's amount is handed over as a CURRENT
 # What: _nudge_nodes hands its observer the current that gives the rise that happened (rise / the cell's
 #       excitability): the regulator's ledger takes current x excitability, so the rise itself was credited twice
@@ -228,6 +237,7 @@ class StreamParser:
         self._stopped = False
         self._cur_source: Any = None   # [2026-12-07] the source of the piece being processed (worker thread only)
         self._cur_hand: Any = None     # [2026-12-24] "nudge" (fed text) or "deposit" (fed items) while a piece is processed
+        self._cur_channel: Any = None  # [2026-12-26 00:12] the channel the host stated for the fed text being processed, else None
         self._lock = threading.Lock()
 
         # Stats
@@ -246,25 +256,23 @@ class StreamParser:
 
     # ── Public API ─────────────────────────────────────────────────────
 
-    def feed(self, text: str, source: Any = None, before: Any = None) -> bool:
+    def feed(self, text: str, source: Any = None, channel: Any = None) -> bool:
         """Queue text for asynchronous processing.
 
         Non-blocking.  If the queue is full, the oldest item is NOT
         dropped — the caller blocks briefly.  This provides natural
         backpressure to prevent unbounded memory growth.
 
-        [2026-12-25, second outside review of the landing, finding 1] `before`: called once, with nothing, on the
-        parser's own thread just before this text first touches the mind (its chunks are cut and nudged after it
-        returns). The host says there what must be said before the first contact; the caller of feed() waits for
-        nothing. Not called for a text that is dropped (queue full, parser stopped or paused). Returns whether
-        the text was queued (it returned None).
+        [2026-12-26 00:12] `channel`: which door's hook gave this text, as the host states it (None: no hook's text). It
+        travels with the piece to the arrival line, or to the cause observer; nothing here reads it. Returns
+        whether the text was queued.
         """
         if self._stopped:
             return False
         try:
             # [2026-12-07] with a source the piece is queued with it; without one the entry is the bare text, as before
-            if before is not None:
-                self._queue.put_nowait(("text", text, source, before))
+            if channel is not None:
+                self._queue.put_nowait(("text", text, source, channel))
             else:
                 self._queue.put_nowait(text if source is None else ("text", text, source))
             return True
@@ -385,15 +393,7 @@ class StreamParser:
                 if isinstance(text, tuple) and text and text[0] == "text":   # [2026-12-07] feed(text, source)
                     self._cur_source = text[2]
                     self._cur_hand = "nudge"      # [2026-12-24] text as it arrives: first contact
-                    if len(text) > 3 and text[3] is not None:
-                        # [2026-12-25, finding 1] what the host must say before this text's first contact. It is
-                        # the host's own call: one that raises is said and counted, and the text still goes in.
-                        try:
-                            text[3]()
-                        except Exception as exc:  # noqa: BLE001
-                            self.__dict__["_before_failed"] = int(self.__dict__.get("_before_failed", 0)) + 1
-                            logger.warning("Stream parser: the call a host asked for before a text's first contact "
-                                           "raised (%s); the text goes in", type(exc).__name__)
+                    self._cur_channel = text[3] if len(text) > 3 else None   # [2026-12-26 00:12]
                     self._process_text(text[1])
                 elif isinstance(text, tuple):   # [2026-12-01] feed_items: ("items", [(text, vector)], exclude[, source])
                     self._cur_source = text[3] if len(text) > 3 else None
@@ -408,6 +408,7 @@ class StreamParser:
             finally:
                 self._cur_source = None
                 self._cur_hand = None
+                self._cur_channel = None
 
     def _process_text(self, text: str) -> None:
         """Process a single text through the full pipeline."""
@@ -468,7 +469,12 @@ class StreamParser:
                 pieces.append(piece)
             if any(pieces):
                 try:
-                    taken = hand_over(pieces, getattr(self, "_cur_source", None), getattr(self, "_cur_hand", None))
+                    _ch = getattr(self, "_cur_channel", None)
+                    if _ch is not None:
+                        taken = hand_over(pieces, getattr(self, "_cur_source", None), getattr(self, "_cur_hand", None),
+                                          channel=_ch)
+                    else:
+                        taken = hand_over(pieces, getattr(self, "_cur_source", None), getattr(self, "_cur_hand", None))
                 except Exception as exc:  # noqa: BLE001 -- counted below as not taken
                     taken = 0
                     logger.warning("Stream parser: the arrival line raised (%s: %s)", type(exc).__name__, exc)
@@ -801,6 +807,11 @@ class StreamParser:
             _hadd, _prevd = "_evoked_door" in _gd, _gd.get("_evoked_door")
             _hadh, _prevh = "_evoked_hand" in _gd, _gd.get("_evoked_hand")
             _gd["_evoked_door"], _gd["_evoked_hand"] = "edge", getattr(self, "_cur_hand", None)
+            # [2026-12-26 00:12] and the channel the host stated for this text, only when it stated one
+            _chn = getattr(self, "_cur_channel", None)
+            _hadc, _prevc = "_evoked_channel" in _gd, _gd.get("_evoked_channel")
+            if _chn is not None:
+                _gd["_evoked_channel"] = _chn
             try:
                 if _by_position:
                     _marked = _seed([i for i, _ in _nudged], [c for _, c in _nudged], list(_unmoved))
@@ -819,6 +830,11 @@ class StreamParser:
                     logger.warning("Stream parser: the cause observer raised (%s: %s); %d nudged nodes were NOT "
                                    "marked as a cause; failures so far: %d", type(exc).__name__, exc, len(_nudged), _n)
             finally:
+                if _chn is not None:
+                    if _hadc:
+                        _gd["_evoked_channel"] = _prevc
+                    else:
+                        _gd.pop("_evoked_channel", None)
                 for _k, _h, _p in (("_evoked_door", _hadd, _prevd), ("_evoked_hand", _hadh, _prevh)):
                     if _h:
                         _gd[_k] = _p
