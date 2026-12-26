@@ -20,6 +20,11 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-25 16:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 1 REJECT) -- finding 8: the nudge's amount is handed over as a CURRENT
+# What: _nudge_nodes hands its observer the current that gives the rise that happened (rise / the cell's
+#       excitability): the regulator's ledger takes current x excitability, so the rise itself was credited twice
+#       over on a cell of excitability 2. The nudge itself is unchanged.
+# Why:  outside review of the whole landing diff, finding 8. Test: tests/test_stream_parser_cause_seed.py.
 # [2026-12-25 08:50] DudeMan CC (Claude Fable 5.2, laptop; SQ11; law check 16 condition 5) -- join 3: a kept turn's phrases
 #   What: when the graph offers the arrival line, _process_items hands a kept turn's phrases over as ONE piece
 #     (each cell once, its nudges added up), by the deposit's hand. No charge laid here, no observer, no completion
@@ -705,6 +710,17 @@ class StreamParser:
                 # nudge asked for: a cell stopped at the ceiling was reported as given the whole nudge
                 _change = node.voltage - _before
                 if _change > 0.0:
+                    # [2026-12-25 16:25, outside review of the landing, finding 8] the observer's amounts are
+                    # CURRENTS (the regulator's ledger takes current x the cell's excitability, as for every other
+                    # stimulation), and a nudge raises the charge by the nudge itself: what is handed over is the
+                    # current that gives this rise. The rise was handed over as it stood, so a cell of excitability
+                    # 2 was credited twice what it was given. A cell whose excitability is no positive number has
+                    # no such current: the rise is handed over as it is, counted.
+                    _exc = getattr(node, "intrinsic_excitability", 1.0)
+                    if isinstance(_exc, (int, float)) and not isinstance(_exc, bool) and 0.0 < _exc < float("inf"):
+                        _change = _change / _exc
+                    else:
+                        self._nudge_rise_not_a_current = getattr(self, "_nudge_rise_not_a_current", 0) + 1
                     _nudged.append((node_id, _change))
                 else:
                     _unmoved.append(node_id)
