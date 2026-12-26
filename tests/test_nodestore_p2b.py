@@ -1,3 +1,4 @@
+# [2026-12-26 04:57] DudeMan CC (Claude Fable 5.2, laptop; the re-form, part B) -- ckpt_bytes folds a native save's "in_flight" back into "delay_buffer" for the byte compare (tests/ckpt_one_section.py), as the four files of 04:10 do. Why: this file has its own ckpt_bytes and was left failing on the candidate alone (the recheck of 04:32 showed it).
 # ---- Changelog ----
 # [2026-10-06] Claude (lane sleep-p1) — D15 (sleep-phase spec): the BASE engine gets D15's one named intended change
 #   (tests/d15_intended.apply_d15_rule: drop pre.pred_weights[post] with the last pre->post synapse) so this file keeps checking
@@ -92,13 +93,15 @@ def syn_state(g):
     return [(sid, P(s.weight), P(s.eligibility_trace), P(s.peak_weight), P(s.last_update_time), P(s.max_weight))
             for sid, s in g.synapses.items()]
 
+from ckpt_one_section import as_before_one_section   # noqa: E402  [2026-12-26] currents in flight, one section
+
 
 def ckpt_bytes(g):
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "c.msgpack")
         g.checkpoint(p)
         with open(p, "rb") as f:
-            return f.read()
+            return as_before_one_section(f.read())   # [2026-12-26] the re-form: see tests/ckpt_one_section.py
 
 
 def restore(mode, b):
