@@ -17,6 +17,11 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-25 17:22] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 2 REJECT) -- finding 4
+# What: a seventh void kind is read and said: void_cues_full (status key arrivals.void_cue_record_full).
+# Why:  the wheel now voids an open arrival told it is the cue of more nodes than its record keeps (it grew without end
+#       while the queue's own step did not run). A void must be said by cause, never silent.
+# How:  _VOID_WHY has the kind; the counts are read with .get so a wheel before it reads as 0.
 # [2026-12-25 16:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 1 REJECT) -- finding 4: status key cues_not_kept_watch_full
 # What: the queue's count of cues a full watch did not keep (ng_tract "cues_not_kept"; 0 on a wheel without it).
 # Why:  outside review of the whole landing diff, finding 4.
@@ -511,6 +516,9 @@ class SurfacingMonitor:
                         "or a node it could not read)",
         "void_reader": "the reader changed inside the response (another cause mark was put in the first one's "
                        "place, or the mark dropped its marks: another store, a clear)",
+        # [2026-12-25 17:22, second outside review of the landing, finding 4]
+        "void_cues_full": "the arrival was told it is the cue of more nodes than its record keeps (if this rises the "
+                          "queue's own step is not running while showings go on: a stalled clock, LAW 8)",
     }
 
     @staticmethod
@@ -702,7 +710,7 @@ class SurfacingMonitor:
             return {"wheel_too_old": "this ng_tract wheel has no sf_arrival_status: the arrival outcome's "
                                      "counters cannot be read"}
         c, ts, mind = st
-        void = sum(c[k] for k in SurfacingMonitor._VOID_WHY)
+        void = sum(c.get(k, 0) for k in SurfacingMonitor._VOID_WHY)   # .get: a wheel before void_cues_full
         return {
             "firings_reported": c["seen_fires"], "counted_later": c["counted_later"],
             "not_after_showing": c["out_before"], "cues_own_cause": c["out_cue"], "no_cause": c["out_unmarked"],
@@ -714,6 +722,7 @@ class SurfacingMonitor:
                 "void_mark_left_a_gap": c["void_gap"], "void_no_report_in_a_queue_step": c["void_no_report"],
                 "void_checkpoint_loaded": c["void_load"], "void_queue_switched_off": c["void_off"],
                 "void_report_not_whole": c["void_partial"], "void_reader_changed": c["void_reader"],
+                "void_cue_record_full": c.get("void_cues_full", 0),
                 "parts_counted": c["parts_counted"], "parts_own_cue": c["parts_cue"],
                 "parts_for_a_gone_node": c["parts_stale"], "parts_for_no_open_arrival": c["parts_no_arrival"],
                 "parts_after_the_response": c["parts_after_response"],

@@ -106,6 +106,8 @@ def test_a_current_in_flight_at_a_save_lands_with_its_cause_after_the_restore(mo
     st = h.synapses.lived_stats()
     assert st[12] >= 1 and st[13] >= 1 and st[15] == 0      # in flight put back, carrying a cause; nothing waits
     assert g.synapses.lived_stats()[1] >= 1                 # and the save counted what was in flight
+    ahead = getattr(org.cc_cause_mark(h), "restored_clock_ahead", None)
+    assert ahead is None or ahead() == 0                    # a true save's clock never stands ahead
 
 
 def test_an_unnamed_cause_is_one_cause_across_the_mark_and_the_current_in_flight_after_a_restore(monkeypatch, tmp_path):
@@ -325,3 +327,170 @@ def test_what_drove_a_firing_before_the_save_is_still_answered_after_the_restore
     assert org.cc_cause_mark(g).driven(g.nodes, ["a", "b"]) == [src, src], "the rig: b must be driven by a's cause"
     h = _saved_and_back(g, tmp_path, monkeypatch, True)
     assert org.cc_cause_mark(h).driven(h.nodes, ["a", "b", "c"]) == [src, src, -1]
+
+
+def _two_senders(monkeypatch):
+    """a (the stronger, two steps away) and a2 (the weaker, four steps away) fire b only together."""
+    _env(monkeypatch)
+    g = Graph(config=dict(CFG), native_node_store=True, native_hyperedge_store=True)
+    for nid in ("a", "a2", "b", "c", "anchor"):
+        g.create_node(node_id=nid)
+    thr = float(g.nodes["b"].threshold)
+    g.create_synapse("a", "b", weight=0.9 * thr, delay=2)
+    g.create_synapse("a2", "b", weight=0.7 * thr, delay=4)
+    g.create_synapse("anchor", "c", weight=0.05, delay=1)
+    return g
+
+
+def _two_back(g, tmp_path, monkeypatch, n):
+    path = str(tmp_path / ("m%d.msgpack" % n))
+    g.checkpoint(path, CheckpointMode.FULL)
+    h = _two_senders(monkeypatch)
+    h.remove_node("a")
+    assert org.cc_enable_cause(h) is True
+    h.restore(path)
+    assert org.cc_enable_cause(h) is True
+    return h
+
+
+@pytest.mark.parametrize("what", ["nothing", "a save after it landed", "a restore in flight, then a save after it landed",
+                                  "another node removed after it landed"])
+def test_a_current_that_landed_keeps_its_cause_when_its_sender_is_gone(monkeypatch, tmp_path, what):
+    """[2026-12-25, second outside review of the landing, finding 2] A current whose sender was removed while it was
+    on its way landed with its cause, and then lost it: at the next save (the save wrote no landing whose sender has
+    no name) and at the next removal of ANY node (the running mark forgot it the same way). The cause travels with
+    the spike: what landed on a node that is still here is kept, whoever sent it."""
+    src = org._cc_source_id("turn-1")
+
+    def run(what):
+        g = _two_senders(monkeypatch)
+        assert org.cc_enable_cause(g) is True
+        g.step()
+        g.step()
+        for nid, turn in (("a", "turn-1"), ("a2", "turn-2")):
+            cur = 2.0 * float(g.nodes[nid].threshold)
+            assert org.cc_cause_seed(g, [nid], [cur], source=turn, door="edge", hand="nudge") == 1
+            g.stimulate(nid, cur)
+        g.step()                                    # both fire
+        g.remove_node("a")                          # a's current is on its way
+        if what.startswith("a restore in flight"):
+            g = _two_back(g, tmp_path, monkeypatch, 1)
+        g.step()
+        g.step()                                    # a's current has landed; b has not fired (a2's is two steps off)
+        assert float(g.nodes["b"].last_spike_time) < float(g.timestep) - 2
+        if "a save after it landed" in what:
+            g = _two_back(g, tmp_path, monkeypatch, 2)
+        if what.startswith("another node"):
+            g.remove_node("c")
+        m = org.cc_cause_mark(g)
+        out = []
+        for _ in range(5):
+            g.step()
+            t = int(g.timestep)
+            out.append((float(g.nodes["b"].last_spike_time) > t - 2, m.sources(g.nodes, ["b"], t)[0]))
+            m = org.cc_cause_mark(g)
+        return out
+
+    want = run("nothing")
+    assert any(f and s == src for f, s in want), "the rig: b must fire marked by the removed sender's cause: %r" % ((want, src, org._cc_source_id("turn-2")),)
+    if what != "nothing":
+        assert run(what) == want
+
+
+def test_a_saved_reading_that_stands_ahead_of_the_clock_does_not_stop_the_cause_record(monkeypatch, tmp_path):
+    """[2026-12-25, second outside review of the landing, finding 8] The restore took any finite number as the step
+    the mark had read up to. One far ahead of the graph's step made the mark read nothing until the graph got
+    there: the record dead, in silence. It is put back to the step before the mark's next one, counted."""
+    src = org._cc_source_id("turn-1")
+    g = _mind(monkeypatch)
+    _fire_a(g, "turn-1")
+    _run_on(g, 2)
+    import msgpack
+    path = str(tmp_path / "m.msgpack")
+    g.checkpoint(path, CheckpointMode.FULL)
+    with open(path, "rb") as f:
+        data = msgpack.unpackb(f.read(), raw=False, strict_map_key=False)
+    rec = data["cause_record"]
+    assert rec["mark"][0] == float(g.timestep) or rec["mark"][0] == float(g.timestep) - 1, rec["mark"][:2]
+    rec["mark"][0] = 1.0e9
+    rec["mark"][1] = 1.0e9
+    with open(path, "wb") as f:
+        f.write(msgpack.packb(data, use_bin_type=True))
+    h = _bare()
+    assert org.cc_enable_cause(h) is True
+    h.restore(path)
+    got = _run_on(h, 6)
+    assert any(r[1][1] == src and r[2][1] == 1 for r in got), got
+    assert org.cc_cause_mark(h).restored_clock_ahead() == 1
+    assert org.cc_cause_stats(h).get("restores_whose_saved_clock_stood_ahead") == 1
+
+
+def test_a_waiting_piece_is_not_one_cause_with_what_another_mark_numbered_the_same(monkeypatch, tmp_path):
+    """[2026-12-25, second outside review of the landing, finding 5] The line kept the number the mark in force had
+    given a set-aside cause. When that mark was replaced the number stayed, and the new mark (counting from the
+    start again) gave it to another cause: a save wrote the waiting piece and that other cause as one."""
+    g = _mind(monkeypatch, line=True)
+    pieces = [[(n, 1.6 * float(g.nodes[n].threshold))] for n in ("a", "c")]
+    assert org.cc_arrive(g, pieces, source=None, door="edge", hand="nudge") == 2
+    g.step()                                        # a's piece is released; c's waits
+    path = str(tmp_path / "m.msgpack")
+    g.checkpoint(path, CheckpointMode.FULL)
+    h = _bare()
+    h.restore(path)
+    assert org.cc_enable_cause(h) is True           # the line now holds the number this mark gave the cause
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "0")
+    assert org.cc_cause_mark(h) is None             # the mark is taken out
+    monkeypatch.setenv("CC_NG_HOMEO_CAUSE", "1")
+    assert org.cc_enable_cause(h) is True           # and another one is in force: it counts from the start again
+    for n in ("anchor", "b"):                       # two other causes of the new mark's own
+        assert org.cc_cause_seed(h, [n], [2.0 * float(h.nodes[n].threshold)], door="edge", hand="nudge") == 1
+    others = set(org.cc_cause_mark(h).sources(h.nodes, ["anchor", "b"], int(h.timestep)))
+    assert len(others) == 2 and min(others) >= OWN
+    path2 = str(tmp_path / "m2.msgpack")
+    h.checkpoint(path2, CheckpointMode.FULL)
+    k = _bare()
+    k.restore(path2)
+    assert org.cc_enable_cause(k) is True
+    k.step()
+    k.step()
+    anchor, b, c = org.cc_cause_mark(k).sources(k.nodes, ["anchor", "b", "c"], int(k.timestep))
+    assert min(anchor, b, c) >= OWN, (anchor, b, c)
+    assert c not in (anchor, b)
+
+
+def test_the_provisional_note_of_a_link_is_read_without_running_its_value(monkeypatch):
+    """[2026-12-25, second outside review of the landing, finding 10] The store asked the note's value for its truth
+    while it was borrowed: a value with its own __bool__ ran there and could call back into the store. A bool, an
+    int and None are read as they are; any other value is ordinary and counted, and is never run."""
+    _env(monkeypatch)
+    g = _bare()
+    ran = []
+
+    class Odd:
+        def __bool__(self):
+            ran.append(len(g.synapses))
+            return True
+
+    syn = g.create_synapse("c", "b", weight=0.1, delay=1)
+    syn.metadata = {"provisional": Odd()}
+    g.synapses[syn.synapse_id] = syn
+    st = g.synapses.provisional_stats()
+    assert ran == []
+    assert (st["provisional_links"], st["provisional_unreadable"]) == (0, 1)
+    syn.metadata = {"provisional": True}
+    g.synapses[syn.synapse_id] = syn
+    st = g.synapses.provisional_stats()
+    assert (st["provisional_links"], st["provisional_unreadable"]) == (1, 0)
+
+
+def test_the_status_says_how_many_acts_the_last_capture_held(monkeypatch, tmp_path):
+    """[2026-12-25, second outside review of the landing, finding 6] The host said after a save that the acts it had
+    counted BEFORE the capture were in the checkpoint. What the capture held is the engine's to say."""
+    g = _mind(monkeypatch)
+    assert org.cc_cause_stats(g)["act_events_in_the_last_capture"] is None      # no capture yet
+    g.checkpoint(str(tmp_path / "m0.msgpack"), CheckpointMode.FULL)
+    assert org.cc_cause_stats(g)["act_events_in_the_last_capture"] == 0
+    assert org.cc_act_said(g, ["a", "c"], cue_cause=4, written_back=True, present_cause=None) == 2
+    assert org.cc_act_said(g, ["c"], cue_cause=5, written_back=False, present_cause=None) == 1
+    g.checkpoint(str(tmp_path / "m1.msgpack"), CheckpointMode.FULL)
+    assert org.cc_cause_stats(g)["act_events_in_the_last_capture"] == 2

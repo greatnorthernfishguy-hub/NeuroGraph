@@ -3,6 +3,11 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 17:22] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 2 REJECT) -- finding 8:
+#   What: cc_cause_stats says restores_whose_saved_clock_stood_ahead (the mark's restored_clock_ahead; absent on an older wheel).
+#   Why: a saved reading ahead of the graph's step stopped the cause record in silence; the mark now puts it back, and says so.
+#   How: one read beside the mark's other counters.
+#   Also finding 6: cc_cause_stats says act_events_in_the_last_capture (what the engine's last capture held).
 # [2026-12-25 16:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 1 REJECT) -- finding 11: constitutional_core_text_and_ids
 # What: one reading of the graph gives the "Who I Am" text and the node ids it was rendered from;
 #       render_constitutional_core returns its text (unchanged). For the host's record of a session start's act.
@@ -5664,6 +5669,11 @@ def cc_cause_stats(graph) -> dict:
             # [condition 6] cells a stimulation was presented to whose charge did not move: in the event, not marked
             (out["door_cells_presented_charge_unmoved"],
              out["door_seeds_that_gave_no_charge_and_were_presented"]) = (int(_x) for _x in _ps())
+        # [2026-12-25 17:22, second outside review of the landing, finding 8] restores whose saved clock stood ahead
+        # of the step the mark was next read at (put back to it); should stay 0
+        _ra = getattr(_mk, "restored_clock_ahead", None)
+        if _ra is not None:
+            out["restores_whose_saved_clock_stood_ahead"] = int(_ra())
         _re = getattr(_mk, "ring_emptied", None)
         if _re is not None:
             (out["door_events_lost_when_the_marks_were_let_go"], out["act_events_lost_when_the_marks_were_let_go"],
@@ -5769,6 +5779,9 @@ def cc_cause_stats(graph) -> dict:
              out["cause_restored_in_flight_with_a_cause"]) = _n[5:14]
             out["cause_restores_that_found_no_mark"], out["cause_records_waiting_for_a_mark"] = _n[14:16]
         out["cause_record_not_saved"] = int(getattr(graph, "__dict__", {}).get("_cause_record_not_saved", 0))
+        # [2026-12-25 17:22, second outside review of the landing, finding 6] act events the LAST capture held (None =
+        # no capture made yet): what a save wrote, read after it
+        out["act_events_in_the_last_capture"] = getattr(graph, "__dict__", {}).get("_cause_record_acts_at_last_capture")
         out["cause_record_dropped_at_restore"] = int(
             getattr(graph, "__dict__", {}).get("_cause_record_dropped_at_restore", 0))
         mon = getattr(graph, "__dict__", {}).get("_surfacing_cause")
