@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-25 15:58] DudeMan CC (landing 12-25) -- the save-and-restore case: the forward tie across a restore is made
+#   now (the cause record is saved with the mind); the pinned known limit (0 links) is lifted, the backward 0 stays.
 # [2026-12-25 03:32] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE: the controlled exchange of the arrival line
 # What: the outside look's table (design 5.1) on the real native stores and the normal step, with the tie at first
 #       contact and growth by cause ON: identical populations handed to the arrival line in different orders, then a
@@ -225,9 +227,12 @@ def test_declined_steps_between_the_pieces_keep_the_order_and_make_up_no_simulta
 
 
 def test_a_save_and_restore_between_the_pieces_keeps_the_order_and_ties_nothing_backward(tmp_path):
-    """The waiting piece comes back and lands after the first, never with it. KNOWN LIMIT, pinned so it is seen when
-    it changes: the forward tie across the restore is NOT made, because a restore drops the cause marks of what fired
-    before it (the mark is not saved with the mind), and growth by cause needs the same cause at both ends."""
+    """The waiting piece comes back and lands after the first, never with it, and nothing is tied backward.
+    [2026-12-25] The forward tie across the restore IS made now, as it is without a restore (the case above): the
+    cause mark of what fired before the save is saved with the mind (checkpoint key "cause_record", ng_tract
+    lived_export / lived_import) and the waiting piece comes back under the same cause. Until that build this test
+    pinned the opposite as a KNOWN LIMIT ("the mark is not saved with the mind": 0 links forward). On a wheel
+    without lived_export the limit stands and this test fails, as it must."""
     g = _mind()
     t0 = int(g.timestep)
     _arrive(g, ["A", "B"])
@@ -238,4 +243,4 @@ def test_a_save_and_restore_between_the_pieces_keeps_the_order_and_ties_nothing_
     org.cc_enable_cause(g)
     assert _run(g, 6) == {"B": {t0 + 2}}
     assert _links(g, "B", "A") == 0
-    assert _links(g, "A", "B") == 0
+    assert _links(g, "A", "B") == 25
