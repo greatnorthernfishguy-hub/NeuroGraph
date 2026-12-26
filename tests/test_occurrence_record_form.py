@@ -68,7 +68,12 @@ def _hand(g, pieces, cause, channel=PROMPT, strength=1.6, hand=1):
 
 
 def _arr(mon):
-    return mon.tuning_stats()["outcome"]["arrivals"]
+    """The tuner's counts of arrivals. A tuner that has not been through a step yet (a mind just made from a
+    checkpoint) has begun, read and settled nothing."""
+    out = (mon.tuning_stats() or {}).get("outcome")
+    if not out:
+        return {"begun": 0, "open": 0, "settled": 0}
+    return out["arrivals"]
 
 
 def _saved(path):
@@ -198,12 +203,15 @@ def test_over_random_lives_an_occurrence_begins_once_is_held_while_read_and_keep
             g.checkpoint(path)
             one.read_save(path, where)
             saved = True
+            at_save = (dict(one.cause_of), dict(one.number_of))
         elif op in ("in place", "cold") and saved:
             if op == "in place":
                 g.restore(path)
             else:
                 g, mark, mon = _cold(path)
                 can_begin = 0
+                # a mind made new from the save never knew what the old mind handed over after it
+                one.cause_of, one.number_of = dict(at_save[0]), dict(at_save[1])
             held_depth = 0
             while g.synapses.arrive_holding():
                 g.synapses.arrive_hold(False)
