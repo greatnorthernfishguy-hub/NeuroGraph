@@ -1,3 +1,15 @@
+# [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
+# What: a checkpoint's rows of the arrival line, the cause record and the currents in flight are written as the wheel
+#       gives them (plain rows, every member) and handed back AS SAVED: the wheel reads the shape of its own record
+#       (ng_tract line_rows_in, saved_mark_in, flight_in). _line_row_in and _cause_record_in's rebuilding are GONE,
+#       with the ninth list of the mark's ends (the mark keeps none: an end is on the line's record, in its row).
+#       A new key "arrival_occurrences" holds the line's counter (arrive_occurrences) and goes back with the rows,
+#       so no number is given twice and none is renumbered. _in_flight_in keeps only the tick filter.
+#       A restore the wheel cannot read whole is tried again without the part that cannot be read (the record, the
+#       currents, both), each drop counted and said as before; then the line by itself.
+# Why:  design s32 Part A (A1, A8): the record of an occurrence is owned and saved by the line; this file rebuilt
+#       each row member by member and so dropped every member it did not know (it wrote 8 of a line row's 10).
+# How:  the step, the learning rules and Graph.save/load's other sections are untouched.
 # [2026-12-26 04:45] DudeMan CC (Claude Fable 5.2, laptop; the re-form, outside review finding 9) -- ONE WRITER OF THE CURRENTS IN FLIGHT
 # What: _flight_rows: the full save's joining of the store's currents with those still on the Python side (an old
 #       checkpoint's, not yet taken over by a step) is moved into one function that _serialize_full and
@@ -11044,6 +11056,8 @@ class Graph:
             **({"interneurons": _il_packed} if _il_packed is not None else {}),
             # [2026-12-25] experience still arriving (only when pieces wait: otherwise the key set above, unchanged)
             **({"arrival_line": _arr_line} if _arr_line else {}),
+            # [2026-12-26, design s32 A8] the line's counter of occurrences (only from a store that keeps one)
+            **({"arrival_occurrences": _occ_n} if (_occ_n := self._arrival_occurrences()) is not None else {}),
             # [2026-12-25 12:58] the cause record (only when it holds something: otherwise the key set above)
             **({"cause_record": _cause_rec} if _cause_rec is not None and self._cause_record_holds(_cause_rec) else {}),
             # [2026-12-25 23:35] the currents in flight, each with what it carries: the one section that holds them
@@ -11057,29 +11071,13 @@ class Graph:
         fn = getattr(self.synapses, "arrive_export", None)
         if fn is None:
             return []
-        return [self._line_row_out(a) for a in fn()]
+        return self._plain_rows(fn())
 
-    @staticmethod
-    def _line_row_out(a) -> list:
-        """[2026-12-26 00:13] One waiting arrival of the line as a plain row: [cause, door, hand, handed-over time, pieces] and,
-        from a wheel whose line keeps them, [channel, occurrence, begun] (which door's hook gave the text; the line's
-        own number for the hand-over; whether a piece of it had landed)."""
-        row = [int(a[0]), int(a[1]), int(a[2]), float(a[3]),
-               [[[str(n), float(c)] for n, c in piece] for piece in a[4]]]
-        if len(a) > 5:
-            row += [int(a[5]), int(a[6]), bool(a[7])]
-        return row
-
-    @staticmethod
-    def _line_row_in(a, wide: bool) -> tuple:
-        """[2026-12-26 00:13] A saved row of the line as the store takes it back. `wide`: the store's line keeps channel,
-        occurrence and begun; a row saved before they were kept has none (no channel, no occurrence, not begun)."""
-        row = (int(a[0]), int(a[1]), int(a[2]), float(a[3]),
-               [[(str(n), float(c)) for n, c in piece] for piece in a[4]])
-        if wide:
-            row += (int(a[5]) if len(a) > 5 else 0, int(a[6]) if len(a) > 6 else 0,
-                    bool(a[7]) if len(a) > 7 else False)
-        return row
+    def _arrival_occurrences(self):
+        """[2026-12-26, design s32 A8] The arrival line's counter of occurrences for a checkpoint (ng_tract
+        SynapseStore.arrive_occurrences): the last number it gave. None: a store without the line's record."""
+        fn = getattr(self.synapses, "arrive_occurrences", None)
+        return None if fn is None else int(fn())
 
     @staticmethod
     def _plain_rows(x):
@@ -11112,37 +11110,18 @@ class Graph:
             logger.error("save: the cause record could not be captured (%s: %s): this checkpoint carries the "
                          "arrival line only", type(exc).__name__, exc)
             return self._arrival_line_rows(), None, None
-        rows = [self._line_row_out(a) for a in line]
+        rows = self._plain_rows(line)     # [12-26, design s32 A8] every member the wheel gives, as it gives it
         # [2026-12-25 17:22, second outside review of the landing, finding 6] how many act events THIS capture holds:
         # the host says what a save wrote from this, not from a count it read before the capture
         self.__dict__["_cause_record_acts_at_last_capture"] = len(mark[7])
         return rows, {"mark": self._plain_rows(mark)}, self._plain_rows(flight)
 
     @staticmethod
-    def _cause_record_in(rec):
-        """[2026-12-25 12:58] A checkpoint's "cause_record" as ng_tract SynapseStore.lived_import takes it: the mark's
-        records. [23:35] The currents in flight are not read from it (_in_flight_in reads the checkpoint's own
-        section)."""
-        m = list(rec.get("mark") or [None, None, [], [], [], [], [], []])
-        t = tuple
-        # [2026-12-26] the ends of occurrences: a ninth list, only for a wheel that keeps them
-        ends = (([(float(e[0]), int(e[1]), bool(e[2])) for e in (m[8] if len(m) > 8 else [])],)
-                if hasattr(getattr(ng_tract, "EvokedMark", None), "end_stats") else ())
-        mark = (m[0], m[1], [t(x) for x in m[2]], [t(x) for x in m[3]],
-                [(float(r[0]), [t(e) for e in r[1]]) for r in m[4]], [t(x) for x in m[5]],
-                # [2026-12-26 00:13] an event row keeps its occurrence as a sixth value when it was saved with one
-                [(a[0], a[1], a[2], a[3], [str(i) for i in a[4]]) + ((int(a[5]),) if len(a) > 5 else ())
-                 for a in m[6]],
-                [(a[0], a[1], a[2], bool(a[3]), [str(i) for i in a[4]]) for a in m[7]]) + ends
-        return mark
-
-    @staticmethod
     def _in_flight_in(rows, after):
         """[2026-12-25 23:35] A checkpoint's "in_flight" as ng_tract SynapseStore.lived_import takes it. A tick at or
-        before the checkpoint's own step would have landed before the save: left out, as "delay_buffer" always did."""
-        t = tuple
-        return [(int(f[0]), [(str(e[0]), float(e[1]), int(e[2]), None if e[3] is None else t(e[3])) for e in f[1]])
-                for f in (rows or []) if int(f[0]) > after]
+        before the checkpoint's own step would have landed before the save: left out, as "delay_buffer" always did.
+        [2026-12-26, design s32 A8] The rows themselves go back as saved: the wheel reads what each carries."""
+        return [f for f in (rows or []) if int(f[0]) > after]
 
     def _flight_rows(self):
         """[2026-12-26 04:45, outside review of the re-form, finding 9] THE ONE WRITER of the currents in flight, for
@@ -11171,6 +11150,8 @@ class Graph:
         return {
             # [2026-12-25] experience still arriving: always said in an incremental ([] = nothing waits)
             "arrival_line": _arr_line,
+            # [2026-12-26, design s32 A8] the line's counter of occurrences (only from a store that keeps one)
+            **({"arrival_occurrences": _occ_n} if (_occ_n := self._arrival_occurrences()) is not None else {}),
             # [2026-12-25 12:58] the cause record: always said by a store that keeps one
             **({"cause_record": _cause_rec} if _cause_rec is not None else {}),
             # [2026-12-25 23:35] and the currents in flight with what they carry (they came back with the record)
@@ -11687,8 +11668,10 @@ class Graph:
         _arr_in = (getattr(self.synapses, "arrive_import", None)
                    if hasattr(self.synapses, "arrive_set_on") else None)
         _arr_rows = data.get("arrival_line") or []
-        # [2026-12-26 00:13] does this store's line keep the channel and the occurrence (asked by the read that came with them)
-        _line_wide = hasattr(getattr(ng_tract, "EvokedMark", None), "channel_stats")
+        # [2026-12-26, design s32 A8] the rows go back AS SAVED (the wheel reads the shape of its own record), with
+        # the line's saved counter of occurrences (None: a checkpoint from before it was written)
+        _occ_saved = data.get("arrival_occurrences")
+        _occ_saved = int(_occ_saved) if isinstance(_occ_saved, int) and not isinstance(_occ_saved, bool) else None
         # [2026-12-25 12:58] the cause record comes back in the SAME call as the line (one map of unnamed causes). A
         # full checkpoint without the key held none: the record is replaced by nothing. An incremental without it
         # says nothing: left as it is. A record this store cannot take back is said and counted.
@@ -11700,18 +11683,11 @@ class Graph:
         _rec_said = _rec is not None or not data.get("incremental")
         if _lived_in is not None and _rec_said:
             import time as _time   # local: the module namespace stays as it was
-            # [2026-12-25 16:30, outside review of the landing, finding 5] the rows are turned back INSIDE the guard:
-            # a row that cannot be read (short, a current that is no number, no table at all) raised out of the
-            # restore after the graph was rebuilt, and the host's load path then took the whole restore as failed.
-            # Such a record is dropped, said and counted; the restore goes on with an empty record.
-            try:
-                _mark = self._cause_record_in(_rec or {})
-            except Exception as exc:  # noqa: BLE001
-                self.__dict__["_cause_record_dropped_at_restore"] = (
-                    int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
-                logger.error("restore: the checkpoint's cause record cannot be read (%s: %s): it is DROPPED; the "
-                             "restore goes on without it", type(exc).__name__, exc)
-                _mark = self._cause_record_in({})
+            # [2026-12-25 16:30, outside review of the landing, finding 5] a row that cannot be read (short, a
+            # current that is no number, no table at all) must not raise out of the restore after the graph was
+            # rebuilt. [2026-12-26, design s32 A8] The wheel reads the record whole before it changes anything and
+            # raises with the store as it was: the restore is then tried without the part that cannot be read.
+            _mark = _rec.get("mark") if isinstance(_rec, dict) else None
             # [2026-12-25 23:35] the currents in flight are read apart from the mark's records: an unreadable record
             # does not take readable currents with it, and unreadable currents are dropped, said and counted
             try:
@@ -11735,23 +11711,43 @@ class Graph:
                         int(self.__dict__.get("_flight_tags_dropped_at_restore", 0)) + _tags)
                     logger.warning("restore: this checkpoint keeps its currents in flight in \"delay_buffer\" and "
                                    "%d cause tag(s) apart from them: the currents are restored, uncaused", _tags)
-            _line = ([self._line_row_in(a, _line_wide) for a in _arr_rows]
-                     if (_arr_in is not None and _line_said) else None)
-            try:
-                _lived_in(self.nodes, _line, _mark, _flight, _time.monotonic())
-                if _flight:
-                    # the queue is the store's from here: the next step leaves it there, or (the key off) moves it
-                    self.__dict__["_prop_is_native"] = True
-            except Exception as exc:  # noqa: BLE001
+            _line = _arr_rows if (_arr_in is not None and _line_said) else None
+            _now = _time.monotonic()
+            # the record and the currents; then without the record; without the currents; without both
+            _tries = [(_mark, _flight)] + ([(None, _flight)] if _mark else []) + ([(_mark, [])] if _flight else []) \
+                + ([(None, [])] if (_mark and _flight) else [])
+            _put = None
+            for _m, _f in _tries:
+                try:
+                    _lived_in(self.nodes, _line, _m, _f, _now, _occ_saved)
+                    _put = (_m, _f)
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    _why = "%s: %s" % (type(exc).__name__, exc)
+            if _put is None:
                 self.__dict__["_cause_record_dropped_at_restore"] = (
                     int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
-                logger.error("restore: the checkpoint's cause record could not be put back (%s: %s); the arrival "
-                             "line is restored by itself", type(exc).__name__, exc)
+                logger.error("restore: the checkpoint's cause record could not be put back (%s); the arrival "
+                             "line is restored by itself", _why)
                 if _line is not None:
-                    _arr_in(_line, _time.monotonic())
+                    _arr_in(_line, _now, _occ_saved)
+            else:
+                if _mark and _put[0] is None:
+                    self.__dict__["_cause_record_dropped_at_restore"] = (
+                        int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
+                    logger.error("restore: the checkpoint's cause record cannot be read (%s): it is DROPPED; the "
+                                 "restore goes on without it", _why)
+                if _flight and not _put[1]:
+                    self.__dict__["_in_flight_dropped_at_restore"] = (
+                        int(self.__dict__.get("_in_flight_dropped_at_restore", 0)) + 1)
+                    logger.error("restore: the checkpoint's currents in flight cannot be read (%s): they are "
+                                 "DROPPED; the restore goes on without them", _why)
+                if _put[1]:
+                    # the queue is the store's from here: the next step leaves it there, or (the key off) moves it
+                    self.__dict__["_prop_is_native"] = True
         elif _arr_in is not None and _line_said:
             import time as _time   # local: the module namespace stays as it was
-            _arr_in([self._line_row_in(a, _line_wide) for a in _arr_rows], _time.monotonic())
+            _arr_in(_arr_rows, _time.monotonic(), _occ_saved)
             if _rec is not None and self._cause_record_holds(_rec):
                 self.__dict__["_cause_record_dropped_at_restore"] = (
                     int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
