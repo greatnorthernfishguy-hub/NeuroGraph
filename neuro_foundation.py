@@ -1,3 +1,7 @@
+# [2026-12-25 17:22] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 2 REJECT) -- finding 6
+# What: _lived_rows keeps how many act events the capture it just made holds (_cause_record_acts_at_last_capture).
+# Why:  the host's save log claimed the acts it had counted BEFORE the capture were in the checkpoint; the last one
+#       can age out in between, and the capture then holds none. Test: tests/test_cause_record_saved.py.
 # [2026-12-25 16:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 1 REJECT) -- findings 1, 5
 # What: (1) _delay_to_python empties only the currents in the store (delay_clear(keep_caused=True)): what each current
 #       carries stays for the step it lands on. (5) the restore turns the cause record's rows back INSIDE its guard:
@@ -11051,6 +11055,9 @@ class Graph:
             return self._arrival_line_rows(), None
         rows = [[int(a[0]), int(a[1]), int(a[2]), float(a[3]),
                  [[[str(n), float(c)] for n, c in piece] for piece in a[4]]] for a in line]
+        # [2026-12-25 17:22, second outside review of the landing, finding 6] how many act events THIS capture holds:
+        # the host says what a save wrote from this, not from a count it read before the capture
+        self.__dict__["_cause_record_acts_at_last_capture"] = len(mark[7])
         return rows, {"mark": self._plain_rows(mark), "flight": self._plain_rows(flight)}
 
     @staticmethod
