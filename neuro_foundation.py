@@ -1,3 +1,11 @@
+# [2026-12-26 04:45] DudeMan CC (Claude Fable 5.2, laptop; the re-form, outside review finding 9) -- ONE WRITER OF THE CURRENTS IN FLIGHT
+# What: _flight_rows: the full save's joining of the store's currents with those still on the Python side (an old
+#       checkpoint's, not yet taken over by a step) is moved into one function that _serialize_full and
+#       _serialize_incremental both call. The incremental save wrote the store's alone ("in_flight": [] with a
+#       current waiting on this side): the same fact written in two places, differently.
+# Why:  the parent's order of 12-26 04:34 (repair 9). No rule is added: the lines are the full save's, moved.
+# How:  tests/test_one_queue_reform.py test_the_incremental_save_and_the_full_save_write_the_same_currents_in_flight
+#       (fails on 321d763).
 # [2026-12-26 01:22] DudeMan CC (Claude Fable 5.2, laptop; SQ11; brief addendum 4, law review 19d)
 # What: the restore hands the cause record's saved ENDS of occurrences (a ninth list of "mark", written by ng_tract
 #       lived_export) back to lived_import, when the wheel keeps them (EvokedMark.end_stats); a record saved
@@ -10889,24 +10897,11 @@ class Graph:
                        and hasattr(self._pb, "hist_msgpack") and hasattr(self._pb, "spikes_msgpack"))
         _syn_hist   = None if _pb_packed else self._pb.hist_items()
         _he_preds   = list(self._active_predictions.items())
-        _delay_buf  = list(self._delay_buffer.items())
         _recent_spk = None if _pb_packed else [(nid, spikes) for nid, spikes, _cap in self._pb.spike_items(True)]
         # [2026-12-25] the arrival line's waiting pieces (ng_tract SynapseStore.arrive_export; [] = nothing waits)
-        _arr_line, _cause_rec, _in_flight = self._lived_rows()
-        # [2026-12-25 23:35] ONE section holds the currents in flight. The store gave them with what each carries
-        # (_in_flight): currents still on this side (an old checkpoint's, not yet taken over by a step; the key off)
-        # join them as uncaused, and "delay_buffer" is written empty. No such capture (the Python dict store; a
-        # wheel without lived_export; a capture that failed, said there): "delay_buffer" as before, the store's
-        # queue in it, uncaused.
-        if _in_flight is not None:
-            _in_flight = _in_flight + [[int(ts), [[str(nid), float(curr), 0, None] for nid, curr in entries]]
-                                       for ts, entries in _delay_buf if entries]
-            _delay_buf = []
-        elif self.__dict__.get("_prop_is_native"):   # [2026-11-21] the queue is the store's: the same field from it
-            _dq = {ts: list(entries) for ts, entries in _delay_buf}
-            for ts, entries in self.synapses.delay_export():
-                _dq.setdefault(ts, []).extend(entries)
-            _delay_buf = list(_dq.items())
+        # [2026-12-26 04:45] the cause record and the currents in flight with them: ONE writer (_flight_rows) for
+        # this save and the incremental one
+        _arr_line, _cause_rec, _in_flight, _delay_buf = self._flight_rows()
         # The native backend creates this packed payload for the capture. It does
         # not borrow live state, and bytearray is intentionally not deep-copied:
         # that would duplicate the largest capture allocation inside _step_lock.
@@ -11149,8 +11144,30 @@ class Graph:
         return [(int(f[0]), [(str(e[0]), float(e[1]), int(e[2]), None if e[3] is None else t(e[3])) for e in f[1]])
                 for f in (rows or []) if int(f[0]) > after]
 
-    def _serialize_incremental(self, *, _memo: Optional[dict] = None) -> Dict[str, Any]:
+    def _flight_rows(self):
+        """[2026-12-26 04:45, outside review of the re-form, finding 9] THE ONE WRITER of the currents in flight, for
+        the full save and the incremental save: (the arrival line's rows, the cause record or None, "in_flight" or
+        None, what goes in "delay_buffer").
+        [2026-12-25 23:35] ONE section holds the currents in flight. The store gave them with what each carries:
+        currents still on this side (an old checkpoint's, not yet taken over by a step; the key off) join them as
+        uncaused, and "delay_buffer" is empty. No such capture (the Python dict store; a wheel without
+        lived_export; a capture that failed, said there): "in_flight" is None and "delay_buffer" is as before, the
+        store's queue in it, uncaused (a full save writes it; an incremental never held that field)."""
         _arr_line, _cause_rec, _in_flight = self._lived_rows()
+        _delay_buf = list(self._delay_buffer.items())
+        if _in_flight is not None:
+            _in_flight = _in_flight + [[int(ts), [[str(nid), float(curr), 0, None] for nid, curr in entries]]
+                                       for ts, entries in _delay_buf if entries]
+            _delay_buf = []
+        elif self.__dict__.get("_prop_is_native"):   # [2026-11-21] the queue is the store's: the same field from it
+            _dq = {ts: list(entries) for ts, entries in _delay_buf}
+            for ts, entries in self.synapses.delay_export():
+                _dq.setdefault(ts, []).extend(entries)
+            _delay_buf = list(_dq.items())
+        return _arr_line, _cause_rec, _in_flight, _delay_buf
+
+    def _serialize_incremental(self, *, _memo: Optional[dict] = None) -> Dict[str, Any]:
+        _arr_line, _cause_rec, _in_flight, _ = self._flight_rows()   # [12-26 04:45] the full save's writer
         return {
             # [2026-12-25] experience still arriving: always said in an incremental ([] = nothing waits)
             "arrival_line": _arr_line,
