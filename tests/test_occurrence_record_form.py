@@ -1,4 +1,12 @@
 # ---- Changelog ----
+# [2026-12-26 13:33] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addendum 8 step 5: the findings marked)
+# What: three direct cases, each the outside reviewer's own: finding 2 (the mark replaced between the pieces of one
+#       hand-over: it begins once), finding 6 (an occurrence that begins while nothing is shown is held by nobody),
+#       finding 3's second half (a cue is the occurrence it was shown for, not a later hand-over of its cause).
+# Why:  the model test (case 1) failed on the parent for the number's identity and never reached these; a finding is
+#       marked closed by a test that failed on the parent for the finding's own reason.
+# How:  seen failing on the parent (wheel 894f5dd, engine 63c40f6: "began 2 times"; "(1, 1)"; no score for the cell)
+#       and passing on the build (wheel 59f92e4).
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
 # What: a seventh case (the host is given the number of its cue's own hand-over and the showing names it:
 #       cc_arrive, cc_cue_occurrence, note_shown(cue_occurrence=)); the rig switches the regulator's cause ledger on
@@ -28,6 +36,7 @@
 #       cases), and a release that breaks off (no way to break a release from Python: that op of test 1 is a Rust
 #       unit test beside the line, `line_record_tests`).
 # -------------------
+import inspect
 import itertools
 import random
 
@@ -481,3 +490,62 @@ def test_the_host_is_given_the_number_of_its_cues_own_hand_over_and_the_showing_
     assert a["cues_no_occurrence"] == 0
     assert mon.note_shown(["c"], learn=False, cue_source=org.cc_cue_cause(other)) == 1
     assert _arr(mon)["cues_no_occurrence"] == 1
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# the outside reviewer's own cases for findings 2, 6 and 3 (second half), by themselves
+# ---------------------------------------------------------------------------------------------------------------
+
+def test_a_hand_over_whose_mark_is_replaced_between_its_pieces_begins_once():
+    """Outside review of the re-form, finding 2, the reviewer's own case. A prompt of several pieces has begun and its
+    response is being read; the mark is replaced between two of its pieces (the change of reader makes that reading
+    void) and the hand-over's last piece is released afterwards. It is ONE hand-over: it began once. (Before: the
+    void arrival was settled out of the tuner's list, and the last piece of the same record opened a second one.)"""
+    g, mark, mon = _line_mind()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    _hand(g, [["n06"], [], [], [], [], [], ["n07"]], 990)
+    T._steps(g, 3)
+    assert _arr(mon)["begun"] == 1
+    g.synapses.set_cause_mark(NF.ng_tract.EvokedMark())         # another reader, between two pieces of the hand-over
+    T._steps(g, LIFE + 40)                                      # its last piece is released; everything is read out
+    a = _arr(mon)
+    assert (a["begun"], a["open"]) == (1, 0), "one hand-over began %d times" % a["begun"]
+
+
+def test_an_occurrence_that_begins_while_nothing_is_shown_is_held_by_nobody():
+    """Outside review of the re-form, finding 6. Nothing is being shown (no watch is open) and a prompt arrives. The
+    tuner takes no hold of it: nothing is begun on its side, nothing stays open, and the line lets the record go at
+    its end. (Before: an arrival was opened with no watch to read it for, and nothing ever closed it for that.)"""
+    g, mark, mon = _line_mind()
+    g.step()
+    assert _hand(g, [["n06"]], 991) > 0
+    T._steps(g, 3)
+    a = _arr(mon)
+    assert (a["begun"], a["open"]) == (0, 0), "an arrival nobody watches was opened: %r" % ((a["begun"], a["open"]),)
+    assert g.synapses.arrive_export() == []
+
+
+def test_a_cue_is_the_occurrence_it_was_shown_for_and_not_a_later_hand_over_of_its_cause():
+    """Outside review of the re-form, finding 3, second half. Two hand-overs under ONE cause are open together. A
+    cell is shown FOR the first (its cue is that occurrence, by number) and then takes part in the second. The first
+    is on neither of its counts; the second is an arrival like any other for it, and its part is counted. (Before: a
+    cue was a cause, so "which occurrence" was worked out again: the newest of the cause when the cue was told, and
+    every later one of that cause while the watch stood.)"""
+    g, mark, mon = _line_mind()
+    assert mon.note_shown(["n04"], learn=False) == 1             # something is being shown when the first begins
+    g.step()
+    first = _hand(g, [["n06"], [], [], [], [], [], ["n07"]], 993)
+    T._steps(g, 2)
+    kw = {"cue_occurrence": first} if "cue_occurrence" in inspect.signature(mon.note_shown).parameters else {}
+    assert mon.note_shown(["n05"], learn=False, cue_source=993, **kw) == 1
+    g.step()
+    second = _hand(g, [["n05"]], 993)                         # the same cause handed over again: another occurrence
+    assert second != first
+    fired = set()
+    for _ in range(3):
+        fired |= set(g.step().fired_node_ids)
+    assert "n05" in fired
+    T._steps(g, LIFE + 40)
+    s = _scores(mon).get("n05") or {}
+    assert (s.get("arrivals"), s.get("taken_part")) == (1, 1), "n05's count: %r" % ((s.get("arrivals"), s.get("taken_part")),)
