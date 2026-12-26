@@ -187,7 +187,7 @@ def test_a_save_with_nothing_held_writes_no_key_and_an_incremental_always_says(m
     assert "cause_record" not in g._serialize_full()
     said = g._serialize_incremental()
     inc = said["cause_record"]
-    assert said["in_flight"] == [] and "flight" not in inc and inc["mark"][2:] == [[], [], [], [], [], []]
+    assert said["in_flight"] == [] and "flight" not in inc and inc["mark"][2:] == [[], [], [], [], [], [], []]   # [12-26] the seventh: the ends of occurrences
     assert org.cc_act_said(g, ["a"], cue_cause=4, written_back=True, present_cause=None) == 1
     full = g._serialize_full()["cause_record"]
     assert [a[4] for a in full["mark"][7]] == [["a"]]

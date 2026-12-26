@@ -17,6 +17,17 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-26 01:22] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the END of an occurrence (brief addendum 4, law review 19d)
+# What: tuning_stats outcome["arrivals"]: "interrupted" (pieces of a restored occurrence, said with each landing) is
+#       GONE with the field it counted; new: ended_complete, ended_interrupted, ends_no_open_arrival, ends_again,
+#       ends_lost, parts_other_door {not_recorded, edge, thread, relived, mixed}, parts_first_contact,
+#       parts_after_deposit, deposit_landings, open_steps_longest, open_steps_sum. Each score adds
+#       taken_part_interrupted, interrupted_left_out, taken_part_first_contact, taken_part_after_deposit; arrivals
+#       adds watches_left_an_interrupted_arrival_out (brief addendum 5: an interrupted arrival reads NO ABSENCE: a
+#       part that happened counts; a watch that took none leaves the arrival out of its count, and is not scored down).
+# Why:  the arrival line states when an occurrence ends (ng_tract EvokedMark.end_occurrence); an arrival is measured
+#       from that end, takes parts of its own door only, and its parts are counted by hand (self-tuner design s32).
+# How:  read with .get from the native status pairs; a wheel before the end event shows none of the new keys' counts.
 # [2026-12-26 00:10] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the re-form, part A: nobody says an arrival
 # What: the outcome's status names what the queue now counts: arrivals "begun" (was "said"), "continued" (a later
 #       piece of an open occurrence; "said_again" is gone with the refusal it counted), "lost", "presented_only",
@@ -754,8 +765,28 @@ class SurfacingMonitor:
                 "lost": c.get("lost", 0), "presented_only": c.get("presented_only", 0),
                 # a landing with a channel that the arrival line did not release (the line is off): no arrival
                 "no_occurrence": c.get("no_occurrence", 0),
-                # pieces of an occurrence a restore interrupted (no arrival begins at a landing that is not its first)
-                "interrupted": c.get("interrupted", 0),
+                # [2026-12-26, brief addendum 4] THE ENDS the arrival line stated, as the queue took them: closed an
+                # open arrival ("complete": its last piece was released; "interrupted": the line was replaced or
+                # its release broke off); found no arrival open (the occurrence began nothing here); came for an
+                # arrival already ended; never reached the queue (their arrival stays open until a load)
+                "ended_complete": c.get("ended_complete", 0), "ended_interrupted": c.get("ended_interrupted", 0),
+                "ends_no_open_arrival": c.get("ends_no_open_arrival", 0), "ends_again": c.get("ends_again", 0),
+                "ends_lost": c.get("ends_lost", 0),
+                # [addendum 5] an interrupted arrival reads no absence: (watch, arrival) pairs where the watch took
+                # no part in an interrupted arrival and so left it out of its count of arrivals met
+                "watches_left_an_interrupted_arrival_out": c.get("interrupted_left_out", 0),
+                # parts of an open arrival's cause from a firing of ANOTHER door than the arrival's (replay seeds
+                # an open prompt's cause again under the re-lived door): credited to no arrival, by that door
+                "parts_other_door": {"not_recorded": c.get("parts_door_not_recorded", 0),
+                                     "edge": c.get("parts_door_edge", 0), "thread": c.get("parts_door_thread", 0),
+                                     "relived": c.get("parts_door_relived", 0), "mixed": c.get("parts_door_mixed", 0)},
+                # parts of settled arrivals BY HAND: while first contact alone had presented the cause; after the
+                # deposit hand had landed it too (the second presentation). Read apart.
+                "parts_first_contact": c.get("parts_first_contact", 0),
+                "parts_after_deposit": c.get("parts_after_deposit", 0),
+                "deposit_landings": c.get("deposit_landings", 0),
+                # how long settled arrivals stood open, first landing to end, in engine steps
+                "open_steps_longest": c.get("open_steps_longest", 0), "open_steps_sum": c.get("open_steps_sum", 0),
                 # queue steps on which two open occurrences shared a cause: their parts count for both
                 "steps_two_occurrences_shared_a_cause": c.get("steps_two_occurrences_shared_a_cause", 0),
                 # watches held open past one response from the first landing of an arrival they met (a long one)
@@ -860,6 +891,14 @@ class SurfacingMonitor:
                 # the arrivals this watch met and took part in; and, apart, the LONG ones among them (arrivals that
                 # went on arriving after their first landing: a far longer window to take part in)
                 d["arrivals"], d["taken_part"], d["arrivals_long"], d["taken_part_long"] = (int(x) for x in row[7:11])
+            if len(row) >= 12:
+                # [2026-12-26, brief addenda 4 and 5] the arrivals whose occurrence ended INTERRUPTED, apart: those
+                # this watch took part in (they count, and are among "arrivals"), and those it took no part in
+                # (LEFT OUT of "arrivals": an interrupted arrival reads no absence). And the arrivals taken part in
+                # BY HAND (the part came while first contact alone had presented the cause / after the deposit hand
+                # had landed it too)
+                (d["taken_part_interrupted"], d["interrupted_left_out"], d["taken_part_first_contact"],
+                 d["taken_part_after_deposit"]) = (int(x) for x in row[11])
             out.append(d)
         return out
 

@@ -3,6 +3,13 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-26 01:22] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the END of an occurrence (brief addendum 4, law review 19d)
+# What: status only. The arrival line's new counts are named (arrive_ends_stated_complete, ..._interrupted_line_replaced,
+#       ..._interrupted_release_broke_off, arrive_ends_not_stated_no_cause_mark, arrive_pieces_released_as_a_remainder,
+#       arrive_remainders_ended, arrive_begun_arrivals_that_sat_through_a_hold_or_off_step,
+#       arrive_steps_begun_arrivals_sat_held_or_off) and the mark's end counts are shown (occurrence_ends_*).
+# Why:  the line states when an occurrence ends (ng_tract); each exit is counted where it is made (design s32).
+# How:  read-only; absent on a wheel without them.
 # [2026-12-26 00:09] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the re-form after the landing's third outside REJECT
 # What: PART A. Nobody says an arrival: cc_surfacing_arrived, _cc_say_arrival, _CC_ARRIVALS and the arrivals_* status
 #       keys are DELETED (the queue's own counts are in the surfacing monitor's status). A CHANNEL travels with a
@@ -5717,6 +5724,11 @@ def cc_cause_stats(graph, lock_wait_s=None) -> dict:
             out["door_events_let_go_ring_full"], out["act_events_let_go_ring_full"] = int(_da), int(_dc)
         # [2026-12-25, law review 11 condition 5] what each record lost when every mark was let go with events still
         # held (the mind emptied or loaded again): said, never silent. Absent on a wheel without the read.
+        # [2026-12-26, brief addendum 4] the ends of occurrences as the mark holds them (written by the line alone)
+        _es = getattr(_mk, "end_stats", None)
+        if _es is not None:
+            for _k, _v in _es().items():
+                out["occurrence_ends_" + _k] = int(_v)
         _ps = getattr(_mk, "presented_stats", None)
         if _ps is not None:
             # [condition 6] cells a stimulation was presented to whose charge did not move: in the event, not marked
@@ -6091,7 +6103,12 @@ _CC_ARRIVE_KEYS = ("arrivals_handed_over", "pieces_handed_over", "items_handed_o
                    None, "steps_held_cause_ledger_off", "items_refused_no_usable_current",
                    "holds_let_go_never_taken", "causes_given_a_fresh_number",
                    "arrivals_whose_cause_was_set_aside_mark_replaced",
-                   "silent_steps_handed_over", "silent_steps_released")
+                   "silent_steps_handed_over", "silent_steps_released",
+                   # [2026-12-26, brief addendum 4] 27 to 34: the ends the line stated, by exit; remainders; holds
+                   "ends_stated_complete", "ends_stated_interrupted_line_replaced",
+                   "ends_stated_interrupted_release_broke_off", "ends_not_stated_no_cause_mark",
+                   "pieces_released_as_a_remainder", "remainders_ended",
+                   "begun_arrivals_that_sat_through_a_hold_or_off_step", "steps_begun_arrivals_sat_held_or_off")
 # [2026-12-26, the re-form] None: a place in the store's list that nothing writes any more and that is not shown:
 # "steps held by a declined step" and "steps held: the mark was busy". The native delivery cannot decline now, and a
 # mark held from outside the step is raised (delivery_mark_busy_raised), so the line is never held for either.

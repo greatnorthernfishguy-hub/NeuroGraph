@@ -1,4 +1,15 @@
 # ---- Changelog ----
+# [2026-12-26 01:23] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- WHEN AN OCCURRENCE ENDS (brief addendum 4, law review 19d)
+# What: the arrival line states the end of an occurrence, once, as an event of its own ("complete" or
+#       "interrupted"), held apart from the stimulation record; the response is measured from that end. Cases: the
+#       long prompt with a pause longer than a response is one arrival and its last piece is scored; each exit
+#       writes exactly one end (the last piece, also a silent one; the line replaced; the store is never replaced
+#       inside a mind and its clear() leaves the line; the broken release is a Rust unit test); a hold or the line
+#       switched off is no exit and is counted; the readers of the stimulation record answer the same with ends
+#       present as without; a restored copy's remainder begins nothing and is counted at the line; a re-lived
+#       firing of an open prompt's cause is not scored as its response; parts are counted by hand.
+# Why:  my stop of 12-26 00:20: an arrival settled in the pause between two pieces of one hand-over. Law review 19d
+#       refused a memory of settled numbers and a "more" bit: the line knows when a hand-over has no piece left.
 # [2026-12-26 00:04] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the OCCURRENCE, not contiguity (brief addendum 2,
 #   law review 19c). Rewritten before any of the first form was built in.
 # What: an arrival is one hand-over to the arrival line: the line's own number for it (its occurrence) travels with
@@ -50,6 +61,14 @@ def _hand(g, pieces, cause, channel=PROMPT):
 
 def _arr(mon):
     return mon.tuning_stats()["outcome"]["arrivals"]
+
+
+def _line(g, i):
+    """One of the arrival line's own counts (ng_tract SynapseStore.arrive_stats; the places are named in
+    cc_ng_organism._CC_ARRIVE_KEYS: 27 ends stated complete, 28 interrupted by a replaced line, 30 not stated, 31
+    pieces released as a remainder, 32 remainders ended, 33 begun records that sat through a hold or off step, 34
+    the steps they sat)."""
+    return g.synapses.arrive_stats(0.0)[0][i]
 
 
 def test_an_occurrence_begins_where_its_first_piece_lands_and_its_first_step_is_counted():
@@ -150,6 +169,7 @@ def test_one_long_prompt_with_a_pause_longer_than_a_response_is_one_arrival():
     for _ in range(LIFE + 13):
         fired.update(g.step().fired_node_ids or [])
     assert {"n05", "n06"} <= fired
+    g.step()                                             # the queue hears of a landing one step after it
     a = _arr(mon)
     assert (a["begun"], a["continued"], a["settled"], a["open"]) == (1, 1, 0, 1)
     T._steps(g, LIFE - 10)
@@ -165,6 +185,12 @@ def test_one_long_prompt_with_a_pause_longer_than_a_response_is_one_arrival():
     assert (by["n05"]["arrivals"], by["n05"]["arrivals_long"], by["n05"]["taken_part"], by["n05"]["taken_part_long"]) == (1, 1, 1, 1)
     # condition 4: the watch was held open past one response from the arrival's first landing
     assert out["arrivals"]["watches_held_longer"] == 1
+    # [addendum 4] ONE end, stated by the line when the last piece went; the arrival stood open from its first
+    # landing to that end, and nothing of it was credited through another door
+    a = out["arrivals"]
+    assert (a["ended_complete"], a["ended_interrupted"], a["ends_no_open_arrival"], a["ends_lost"]) == (1, 0, 0, 0)
+    assert a["open_steps_longest"] == LIFE + 12
+    assert (_line(g, 27), mark.end_stats()["complete"], mark.end_stats()["told"]) == (1, 1, 1)
 
 
 def test_a_retry_is_another_occurrence():
@@ -199,12 +225,20 @@ def test_a_landing_that_leaves_the_marks_record_before_the_queue_is_told_is_a_lo
     # the queue's inbox keeps 4096 landings (SF_LANDINGS_MAX)
     assert a["lost"] == 3 + cap - 4096, (a, mark.ring_stats())
     assert a["begun"] + a["dropped_at_cap"] == 4096
+    # [addendum 4] AN END EVICTS NO LANDING: every one of those hand-overs also ended (65539 ends stated on that one
+    # step), and the stimulation record still holds its full 65536 landings, having let go only the 3 that were
+    # over its room; the ends have a bound of their own (4096) and those let go untold are counted
+    es = mark.end_stats()
+    assert (mark.door_stats()[2], mark.ring_stats()[1]) == (cap, 3)
+    assert (es["complete"], es["let_go"], es["lost"]) == (cap + 3, cap + 3 - 4096, cap + 3 - 4096)
+    assert a["ends_lost"] == cap + 3 - 4096
 
 
-def test_a_record_saved_after_it_began_comes_back_interrupted_under_a_number_never_given_before():
-    """Law review 19c condition 5. The line's record carries the occurrence and whether it had begun. Put back, it
-    has a fresh number (a later hand-over can never be given a saved one), and its remaining pieces land as pieces
-    of an INTERRUPTED occurrence: counted, and no arrival begins at a landing that is not its first."""
+def test_a_record_saved_after_it_began_comes_back_as_a_remainder_under_a_number_never_given_before():
+    """Law review 19c condition 5 and addendum 4, exit path 2. The line's record carries the occurrence and whether
+    it had begun. The line REPLACED: the record that was waiting ends, once, "interrupted". The copy put back has
+    a fresh number (a later hand-over can never be given a saved one); its pieces are a REMAINDER: they land under
+    their cause with no occurrence, begin nothing, and are counted by the line, which counts the copy's own end."""
     g, mark, mon = _line_mind()
     assert mon.note_shown(["n05"], learn=False) == 1
     g.step()
@@ -213,13 +247,202 @@ def test_a_record_saved_after_it_began_comes_back_interrupted_under_a_number_nev
     rows = g.synapses.arrive_export()
     assert len(rows) == 1 and rows[0][5] == PROMPT and rows[0][6] > 0 and rows[0][7] is True
     assert g.synapses.arrive_import(rows) == 2
+    assert (_line(g, 28), _line(g, 30), mark.end_stats()["interrupted"]) == (1, 0, 1)
     again = g.synapses.arrive_export()
     assert again[0][6] > rows[0][6] and again[0][7] is True
     assert _hand(g, [["n08"]], 707) == 1                  # a new hand-over after the restore
     assert g.synapses.arrive_export()[1][6] > again[0][6]
     T._steps(g, 4)
     a = _arr(mon)
-    assert (a["begun"], a["interrupted"]) == (2, 2)       # 706 before the save, 707 after; 706's two later pieces
+    # 706 before the save, 707 after; 706 ended interrupted, 707 complete; the remainder is no "line off" landing
+    assert (a["begun"], a["ended_interrupted"], a["ended_complete"], a["no_occurrence"], a["continued"]) == (2, 1, 1, 0, 0)
+    assert (_line(g, 31), _line(g, 32), _line(g, 27)) == (2, 1, 1)
+    assert mark.end_stats() == {"complete": 1, "interrupted": 1, "held": 2, "let_go": 0, "lost": 0, "told": 2}
+    T._steps(g, LIFE + 20)
+    a = _arr(mon)
+    assert (a["settled"], a["open"], a["void"]) == (2, 0, 0)
+    by = {s["node_id"]: s for s in mon.engagement_scores()}
+    # the interrupted arrival is measured from its end like any other, and its score says which it was (the shown
+    # n05 fired under its cause inside that response: a part that happened counts)
+    assert (by["n05"]["arrivals"], by["n05"]["taken_part"], by["n05"]["taken_part_interrupted"]) == (2, 1, 1)
+
+
+def test_an_interrupted_arrival_reads_no_absence():
+    """Brief addendum 5 (the outside look's eighteenth read; arrival design 18.10). One interrupted arrival, one
+    watch that took part and one that did not. The part that happened counts for its watch. The watch that took no
+    part is NOT scored down: the arrival is left out of its count of arrivals met (here it met no other, so it has
+    no outcome), counted; and the node's own column does not count the arrival as one it sat out. Not void: what it
+    produced is kept, and the settled record carries the kind."""
+    g, mark, mon = _line_mind()
+    assert mon.note_shown(["n04", "n05"], learn=False) == 2
+    g.step()
+    assert _hand(g, [["n06"], ["n04"], ["n07"], ["n07"]], 721) == 4
+    T._steps(g, 3)                                        # two pieces have landed; the shown n04 fired for it
+    assert g.synapses.arrive_import(g.synapses.arrive_export()) == 1     # the line is replaced: it ends, interrupted
+    T._steps(g, LIFE + 40)
+    out = mon.tuning_stats()["outcome"]
+    a = out["arrivals"]
+    assert (a["begun"], a["ended_interrupted"], a["settled"], a["void"]) == (1, 1, 1, 0)
+    assert a["watches_left_an_interrupted_arrival_out"] == 1
+    by = {s["node_id"]: s for s in mon.engagement_scores()}
+    assert (by["n04"]["arrivals"], by["n04"]["taken_part"], by["n04"]["taken_part_interrupted"]) == (1, 1, 1)
+    assert by["n04"]["excess"] > 0.8 and by["n04"]["interrupted_left_out"] == 0
+    assert "n05" not in by and out["watches_met_no_arrival"] == 1
+    # the node columns (arrivals taken part in, arrivals existed for): the one that took part has both; the one
+    # that did not, and a bystander, were not counted as having sat it out
+    usual = g.nodes.sf_usual(["n04", "n05", "n09"])
+    assert [u[:2] for u in usual] == [(1.0, 1.0), (0.0, 0.0), (0.0, 0.0)]
+
+
+def test_the_last_piece_ends_the_occurrence_once_and_no_channel_no_end():
+    """Addendum 4, exit path 1: the line states the end when a record has no piece left. (A hand-over never has a
+    silent LAST piece: the line drops empty pieces after the last one with content when it takes them.)"""
+    g, mark, mon = _line_mind()
+    g.step()
+    assert _hand(g, [["n06"], ["n07"]], 710) == 2
+    assert _hand(g, [["n08"], [], [], ["n10"]], 711) == 2          # silent steps inside it end nothing
+    assert g.synapses.arrive_export()[1][4][-1] != []
+    assert _hand(g, [["n09"]], 712, channel=0) == 1                # no channel: it can begin no arrival, it ends none
+    g.step()
+    assert (_line(g, 27), mark.end_stats()["complete"]) == (0, 0)  # 712 is over; nothing with the channel is
+    g.step()
+    assert (_line(g, 27), mark.end_stats()["complete"]) == (1, 1)  # 710's last piece went; 711 is in its silence
+    T._steps(g, 3)
+    assert (_line(g, 27), _line(g, 30)) == (2, 0)
+    assert mark.end_stats() == {"complete": 2, "interrupted": 0, "held": 2, "let_go": 0, "lost": 0, "told": 2}
+    a = _arr(mon)
+    assert (a["begun"], a["ended_complete"], a["ends_no_open_arrival"], a["ends_again"]) == (2, 2, 0, 0)
+    T._steps(g, LIFE + 20)
+    a = _arr(mon)
+    assert (a["settled"], a["open"]) == (2, 0)
+    assert mark.end_stats()["held"] == 0                           # aged with the record, like an event
+
+
+def test_an_occurrence_that_ends_having_begun_nothing_is_counted():
+    """Every piece only presented, or the cells gone: the line still states the end, and the queue counts an end
+    that found no arrival open."""
+    g, mark, mon = _line_mind()
+    g.step()
+    assert g.synapses.arrive_hand([[("no_such_cell", 1.0)]], 713, 1, 1, 0.0, PROMPT) == 1
+    T._steps(g, 3)
+    a = _arr(mon)
+    assert (_line(g, 27), a["begun"], a["ended_complete"], a["ends_no_open_arrival"]) == (1, 0, 0, 1)
+
+
+def test_the_store_is_not_replaced_inside_a_mind_and_emptying_it_leaves_the_line():
+    """Addendum 4, exit path 4, shown not to exist: a restore empties the SAME store and then replaces the line
+    (path 2); clear() does not touch the line; the sleep copy is a new store with nothing on its line."""
+    g, mark, mon = _line_mind()
+    store = g.synapses
+    g.step()
+    assert _hand(g, [["n06"], ["n07"]], 714) == 2
+    g.step()
+    g.synapses.clear()
+    assert g.synapses is store and len(g.synapses.arrive_export()) == 1 and _line(g, 28) == 0
+    assert type(g.synapses)().arrive_export() == []
+    src = inspect.getsource(NF.Graph)
+    assert src.count("self.synapses = ") == 1 and "self.synapses.clear()" in inspect.getsource(NF.Graph._deserialize)
+
+
+def test_a_restore_ends_what_was_waiting_on_the_line_it_replaces(tmp_path):
+    """Exit path 2 through the mind's own restore (lived_import holds the mark and replaces the line)."""
+    g, mark, mon = _line_mind()
+    g.step()
+    assert _hand(g, [["n06"], ["n07"], ["n08"]], 715) == 3
+    g.step()
+    path = str(tmp_path / "m.msgpack")
+    g.checkpoint(path)
+    g.restore(path)
+    assert (_line(g, 28) + _line(g, 30), _line(g, 29)) == (1, 0)     # ended once, stated or counted as not stated
+
+
+def test_a_hold_or_the_line_switched_off_is_no_exit_and_is_counted():
+    """Addendum 4: pieces wait, the arrival stays open however long, and no end is stated. Counted at the line:
+    the begun records that sat through such a step, and the steps they sat."""
+    g, mark, mon = _line_mind()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    assert _hand(g, [["n06"], ["n05"]], 716) == 2
+    g.step()
+    g.synapses.arrive_set_on(False)
+    T._steps(g, LIFE + 9)
+    a = _arr(mon)
+    assert (a["begun"], a["open"], a["settled"], a["ended_complete"], a["ended_interrupted"]) == (1, 1, 0, 0, 0)
+    assert (_line(g, 33), _line(g, 34), _line(g, 27), _line(g, 28)) == (1, LIFE + 9, 0, 0)
+    g.synapses.arrive_set_on(True)
+    T._steps(g, LIFE + 30)
+    a = _arr(mon)
+    assert (a["begun"], a["settled"], a["ended_complete"], a["open_steps_longest"]) == (1, 1, 1, LIFE + 10)
+    by = {s["node_id"]: s for s in mon.engagement_scores()}
+    assert by["n05"]["taken_part"] == 1                           # its last piece, after the off span, is scored
+
+
+def test_the_readers_of_the_stimulation_record_answer_the_same_with_ends_present(tmp_path):
+    """Addendum 4: an end is a distinct kind, held apart, and never counts as an arrival. Two minds given the same
+    hand-overs, one with the channel (its occurrences end, stated) and one without (no end is ever written): the
+    per-node read of what landed, the door counts and events held, and the saved event rows are the same."""
+    import msgpack
+    got = []
+    for channel in (PROMPT, 0):
+        g, mark, mon = _line_mind()
+        g.step()
+        assert _hand(g, [["n06"], ["n07"]], 717, channel=channel) == 2
+        assert _hand(g, [["n08"]], 718, channel=channel) == 1
+        T._steps(g, 5)
+        path = str(tmp_path / ("m%d.msgpack" % channel))
+        g.checkpoint(path)
+        with open(path, "rb") as f:
+            rec = msgpack.unpackb(f.read(), raw=False, strict_map_key=False).get("cause_record")
+        events = [list(r[:5]) for r in rec["mark"][6]] if rec else None
+        ends = len(rec["mark"][8]) if rec and len(rec["mark"]) > 8 else None
+        got.append((mark.arrivals(g.nodes, ["n06", "n07", "n08", "n09"], g.timestep, 10), mark.door_stats(),
+                    mark.ring_stats(), events, ends, mark.end_stats()["complete"]))
+    with_ends, without = got
+    assert with_ends[:4] == without[:4]
+    assert (with_ends[5], without[5]) == (2, 0)
+    if with_ends[3] is not None:
+        assert (with_ends[4], without[4]) == (2, 0) and len(with_ends[3]) == 3   # three landings; the ends apart
+
+
+def test_a_relived_firing_of_an_open_prompts_cause_is_not_scored_as_its_response():
+    """Addendum 4, replay: a prompt held open across a sleep meets replay, which seeds the same turn cause under the
+    re-lived door. An arrival takes parts of firings of its own door only; the others are counted by door."""
+    g, mark, mon = _line_mind()
+    assert mon.note_shown(["n05", "n04"], learn=False) == 2
+    g.step()
+    assert _hand(g, [["n06"]] + [[] for _ in range(12)] + [["n04"]], 719) == 2
+    T._steps(g, 3)                                                 # the prompt is open, its first piece landed
+    assert mark.seed(g.nodes, ["n05"], g.timestep, 719, 3, 0) == 1 # replay re-lives the turn: the same cause, door 3
+    T._warm(g, "n05", 1.60)
+    assert "n05" in g.step().fired_node_ids
+    T._steps(g, LIFE + 40)
+    a = _arr(mon)
+    assert (a["begun"], a["settled"], a["parts_other_door"]["relived"]) == (1, 1, 1)
+    by = {s["node_id"]: s for s in mon.engagement_scores()}
+    assert (by["n05"]["arrivals"], by["n05"]["taken_part"]) == (1, 0)
+    assert (by["n04"]["arrivals"], by["n04"]["taken_part"]) == (1, 1)   # the prompt's own last piece is its response
+
+
+def test_parts_are_counted_by_hand_first_contact_and_after_the_deposit_landed():
+    """Addendum 4, D2: the channel is on the prompt's nudge only; the kept turn's phrases (hand = deposit) still land
+    under the same cause while the arrival is open. Counted, visible in the score, until the second presentation is
+    removed."""
+    g, mark, mon = _line_mind()
+    assert mon.note_shown(["n04", "n05"], learn=False) == 2
+    g.step()
+    # the nudge: three pieces, the shown n04 early, the shown n05 late
+    assert _hand(g, [["n06"], ["n04"], [], [], [], ["n05"]], 720) == 3
+    T._steps(g, 3)
+    # the deposit of the same turn (hand 2, no channel) lands while the arrival is open
+    cur = 1.6 * float(g.nodes["n08"].threshold)
+    assert g.synapses.arrive_hand([[("n08", cur)]], 720, 1, 2, 0.0, 0) == 1
+    T._steps(g, LIFE + 40)
+    a = _arr(mon)
+    assert (a["begun"], a["settled"], a["deposit_landings"]) == (1, 1, 1)
+    assert a["parts_first_contact"] >= 1 and a["parts_after_deposit"] >= 1
+    by = {s["node_id"]: s for s in mon.engagement_scores()}
+    assert (by["n04"]["taken_part_first_contact"], by["n04"]["taken_part_after_deposit"]) == (1, 0)
+    assert (by["n05"]["taken_part_first_contact"], by["n05"]["taken_part_after_deposit"]) == (0, 1)
 
 
 def test_nothing_is_left_that_says_an_arrival():
