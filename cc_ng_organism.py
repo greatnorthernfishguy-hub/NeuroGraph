@@ -3,6 +3,10 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-25 16:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 1 REJECT) -- finding 11: constitutional_core_text_and_ids
+# What: one reading of the graph gives the "Who I Am" text and the node ids it was rendered from;
+#       render_constitutional_core returns its text (unchanged). For the host's record of a session start's act.
+# Why:  outside review of the whole landing diff, finding 11 (the ids came from a second, later reading).
 # [2026-12-25 13:08] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the landing's go-live conditions of the act record
 #   What: (1) constitutional_core_ids(graph): the node ids whose text "Who I Am" puts out, from the ONE reading the
 #     render uses (_constitutional_core_rows), so the host can record a session start's act. (2) cc_cause_stats
@@ -3983,15 +3987,24 @@ def render_constitutional_core(graph: Any, on_error: Optional[Any] = None) -> st
     raising reporter does not change the return. Unset (default) = behaviour
     unchanged.
     """
+    return constitutional_core_text_and_ids(graph, on_error)[0]
+
+
+def constitutional_core_text_and_ids(graph: Any, on_error: Optional[Any] = None) -> tuple:
+    """[2026-12-25 16:30, outside review of the landing, finding 11] The "Who I Am" text AND the node ids it was
+    rendered from, in its order, from ONE reading of the graph: ("", []) when there is nothing to render or the
+    rendering raised (then on_error(exc) is called, as render_constitutional_core documents). The host's record
+    of a session start's act read the graph a second time for the ids (constitutional_core_ids): a node made or
+    changed in between was named without its text having been put out, or the other way round."""
     try:
         core = _constitutional_core_rows(graph)
         if not core:
-            return ""
-        return "## Who I Am\n" + "\n".join(f"- {t}" for _, t, _nid in core)
+            return "", []
+        return ("## Who I Am\n" + "\n".join(f"- {t}" for _, t, _nid in core), [str(nid) for _o, _t, nid in core])
     except Exception as exc:  # noqa: BLE001
         logger.debug("CC constitutional-core render error (non-fatal): %s", exc)
         _cc_report(on_error, exc)
-        return ""
+        return "", []
 
 
 _CC_EMERGENT_WANT_LABEL_CHARS = int(os.environ.get("CC_EMERGENT_WANT_LABEL_CHARS", "80"))

@@ -1,4 +1,10 @@
 # ---- Changelog ----
+# [2026-12-25 16:35] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25) -- the base comparison says the draw
+# What: test_off_is_the_base_exactly withholds the steps from the count (NF._cofire_tally_takes_steps), so this
+#       engine places a cell's partners in the given order as the base does, and asserts no draw was made.
+# Why:  the draw of a cell's places among same-step partners is ruled in (law ruling 12b; landing 12-25): with it,
+#       four cases (keys absent, both stores, two seeds) differed from e2f93d4 at log entry 10. Not loosened: the
+#       comparison is still byte for byte.
 # [2026-11-13] DudeMan CC -- native tick piece 1 (#1221): a miss is driven through Graph._cleanup_predictions
 #   (tests/native_tick_helpers.miss); the base comparison levels the twin-synapse rule (#1223).
 # [2026-11-05] DudeMan CC (#1212; Josh 2026-11-05 "write it up ... You have my go") — CREATE
@@ -83,9 +89,18 @@ def test_off_is_the_base_exactly(mode, seed, cfg, monkeypatch):
         sid = self.synapses.find_first(pre_id, post_id)
         return self.synapses.get(sid) if sid is not None else None
     monkeypatch.setattr(BASE.Graph, "_find_synapse", _find_first)
+    # [2026-12-25 16:35] the count is on in this workload, and the base (e2f93d4) places a cell's partners in the
+    # order given. This engine DRAWS a cell's places among its same-step partners when they outnumber the places
+    # (law ruling 12b; ruled in for the landing, Josh 12-25), so the two are compared with the steps withheld from
+    # the count, as tests/test_native_tick_m1.py and tests/test_sprout_1050.py do: the count then places in the
+    # given order, and that is said and checked below. The draw itself is test_native_tick_m1's case (2b).
+    monkeypatch.setattr(NF, "_cofire_tally_takes_steps", lambda _s: False)
     start = P1.built_bytes(seed)
     act = T.tally_workload(30)
     a, (la, _), ga = _run(NF, mode, start, act, seed, cfg)
+    _ps = dict(ga.synapses.provisional_stats()) if hasattr(ga.synapses, "provisional_stats") else {}
+    if "same_step_draws" in _ps:
+        assert _ps["same_step_draws"] == 0 and _ps["feeds_without_steps"] > 0
     b, (lb, _), gb = _run(BASE, mode, start, act, seed, CFG)
     if "surprise_slot_enabled" not in cfg:
         P1.compare(la, lb, [], [], a, b)     # keys absent: checkpoint bytes too (an explicit key is saved in config)

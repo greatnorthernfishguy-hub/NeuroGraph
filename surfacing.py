@@ -17,6 +17,9 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-25 16:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 1 REJECT) -- finding 4: status key cues_not_kept_watch_full
+# What: the queue's count of cues a full watch did not keep (ng_tract "cues_not_kept"; 0 on a wheel without it).
+# Why:  outside review of the whole landing diff, finding 4.
 # [2026-12-25 15:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; self-tuner outcome design s27, landing condition 1)
 #   What: tuning_stats outcome: firings_refused_unknown_node, firings_over_a_value_held_aside (read with .get).
 #   Why: NodeStore.fire never declines now (ng-tract-rs cc-laptop-land-20261225); what it met instead is counted.
@@ -717,7 +720,7 @@ class SurfacingMonitor:
                 "parts_from_another_reader": c.get("parts_other_reader", 0),
                 "parts_thrown_away_waiting": c.get("parts_dropped", 0),
                 "parts_let_go_with_void": c["void_parts"], "watches_that_met_a_void": c["void_watches"],
-                "watches_never_bound": c["unbound"], "cues_told": c["cues_told"],
+                "watches_never_bound": c["unbound"], "cues_told": c["cues_told"], "cues_not_kept_watch_full": c.get("cues_not_kept", 0),
                 "cue_given_after_settlement": c["cue_after_response"],
                 "watches_closed_node_replaced": c["replaced"],
                 # [2026-12-23 00:10] a queue item or cooldown whose id now names another node; and decisions the

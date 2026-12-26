@@ -9,6 +9,8 @@ import os
 import sys
 import types
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from stream_parser import StreamParser  # noqa: E402
 
@@ -224,3 +226,18 @@ def test_a_cell_named_twice_in_one_batch_is_classed_once():
     nodes["a"].voltage = 0.0
     StreamParser._nudge_nodes(p, [("a", 0.8), ("a", 0.8)])            # charged twice: one cell, the changes added up
     assert got == [(["a"], [0.8], None)]
+
+
+def test_the_ledger_is_credited_with_the_rise_itself_whatever_the_cells_excitability():
+    """[2026-12-25, outside review of the landing, finding 8] A nudge raises the charge by the nudge itself (it is
+    not multiplied by the cell's excitability), and the observer's amounts are CURRENTS: the regulator's ledger
+    takes current x excitability. The rise was handed over as if it were a current, so a rise of 0.1 on a cell of
+    excitability 2 was credited as 0.2. What is handed over is the current that gives that rise."""
+    got = []
+    nodes = {"a": _N(), "hot": _N(), "dull": _N()}
+    nodes["hot"].intrinsic_excitability, nodes["dull"].intrinsic_excitability = 2.0, 0.5
+    p, g = _parser(nodes, lambda ids, currents=None, presented=None: got.append(dict(zip(ids, currents))) or len(ids))
+    StreamParser._nudge_nodes(p, [("a", 0.2), ("hot", 0.2), ("dull", 0.2)])
+    assert [nodes[k].voltage for k in ("a", "hot", "dull")] == [0.1, 0.1, 0.1]       # the nudge itself is as before
+    credited = {k: got[0][k] * getattr(nodes[k], "intrinsic_excitability", 1.0) for k in got[0]}
+    assert credited == pytest.approx({"a": 0.1, "hot": 0.1, "dull": 0.1})

@@ -209,3 +209,119 @@ def test_the_ids_of_who_i_am_are_the_nodes_its_text_is_rendered_from_in_its_orde
     assert org.render_constitutional_core(g) == "## Who I Am\n- first\n- second"
     assert org.constitutional_core_ids(g) == ["n3", "n1"]
     assert org.constitutional_core_ids(NS(nodes=None)) == []
+
+
+def test_a_step_the_native_delivery_declines_keeps_the_causes_of_currents_still_on_their_way(monkeypatch):
+    """[2026-12-25, outside review of the landing, finding 1] One step whose delivery the native pass declines (a
+    value held aside on a node that has nothing to do with it) took the cause from EVERY current still in flight:
+    a's current landed three steps later and fired b with no cause."""
+    src = org._cc_source_id("turn-1")
+    ctl = _mind(monkeypatch)
+    _fire_a(ctl, "turn-1")
+    want = _run_on(ctl, 8)
+    assert any(r[1][1] == src and r[2][1] == 1 for r in want), "the rig: b must be marked by a's cause when it lands"
+
+    g = _mind(monkeypatch)
+    _fire_a(g, "turn-1")
+    got = _run_on(g, 1)
+    before = int(g.__dict__.get("_prop_is_native", False))
+    g.nodes["c"].intrinsic_excitability = 1         # an int: held aside, and this step's delivery is declined
+    got += _run_on(g, 1)
+    assert before == 1 and not g.__dict__.get("_prop_is_native"), "the rig: this step's delivery must be declined"
+    g.nodes["c"].intrinsic_excitability = 1.0
+    got += _run_on(g, 6)
+    assert [(r[1][1], r[2][1], r[4]) for r in got] == [(r[1][1], r[2][1], r[4]) for r in want]
+
+
+@pytest.mark.parametrize("what", ["short mark row", "current not a number", "not a table"])
+def test_a_cause_record_that_cannot_be_read_does_not_fail_the_restore(monkeypatch, tmp_path, what):
+    """[2026-12-25, outside review of the landing, finding 5] The rows were turned back outside the restore's own
+    guard: one bad row raised out of the restore after the graph was rebuilt. The record is dropped, said and
+    counted, and the restore goes on (the arrival line by itself)."""
+    g = _mind(monkeypatch)
+    _fire_a(g, "turn-1")
+    _run_on(g, 2)
+    import msgpack
+    path = str(tmp_path / "m.msgpack")
+    g.checkpoint(path, CheckpointMode.FULL)
+    with open(path, "rb") as f:
+        data = msgpack.unpackb(f.read(), raw=False, strict_map_key=False)
+    rec = data["cause_record"]
+    assert rec["flight"], "the rig: a current must be in flight"
+    if what == "short mark row":
+        rec["mark"][6] = [[1.0, 2]]
+    elif what == "current not a number":
+        rec["flight"][0][1][0][1] = "much"
+    else:
+        data["cause_record"] = {"mark": 7, "flight": 3}
+    with open(path, "wb") as f:
+        f.write(msgpack.packb(data, use_bin_type=True))
+    h = _bare()
+    assert org.cc_enable_cause(h) is True
+    h.restore(path)
+    assert h.__dict__.get("_cause_record_dropped_at_restore") == 1
+    assert int(h.timestep) == int(g.timestep)
+    assert h.synapses.lived_stats()[12] == 0        # nothing of the bad record was put back
+    for _ in range(4):
+        h.step()                                    # and the mind steps on
+
+
+def test_a_waiting_piece_and_its_mark_are_still_one_cause_after_a_second_save_and_restore(monkeypatch, tmp_path):
+    """[2026-12-25, outside review of the landing, finding 6] After a restore the mark's records carry the cause's new
+    number and the waiting arrival still its set-aside one. A save taken then wrote them as two groups: two causes
+    after the next restore."""
+    g = _mind(monkeypatch, line=True)
+    pieces = [[(n, 1.6 * float(g.nodes[n].threshold))] for n in ("a", "c")]
+    assert org.cc_arrive(g, pieces, source=None, door="edge", hand="nudge") == 2
+    g.step()                                        # a's piece is released; c's waits
+    path = str(tmp_path / "m.msgpack")
+    g.checkpoint(path, CheckpointMode.FULL)
+    h = _bare()
+    h.restore(path)
+    assert org.cc_enable_cause(h) is True           # the mark's records are back under a fresh number; c's piece waits
+    path2 = str(tmp_path / "m2.msgpack")
+    h.checkpoint(path2, CheckpointMode.FULL)        # saved again before anything is released
+    k = _bare()
+    k.restore(path2)
+    assert org.cc_enable_cause(k) is True
+    k.step()
+    k.step()
+    a, c = org.cc_cause_mark(k).sources(k.nodes, ["a", "c"], int(k.timestep))
+    assert a >= OWN and a == c
+
+
+def test_a_save_taken_while_a_restored_record_waits_for_its_mark_still_holds_the_record(monkeypatch, tmp_path):
+    """[2026-12-25, outside review of the landing, finding 9] A restore with no mark in force keeps the record
+    waiting for one. A save taken then wrote an empty record, and a restore from THAT save replaced it by nothing."""
+    ctl = _mind(monkeypatch)
+    _fire_a(ctl, "turn-1")
+    _run_on(ctl, 2)
+    want = _run_on(ctl, 6)
+
+    g = _mind(monkeypatch)
+    _fire_a(g, "turn-1")
+    _run_on(g, 2)
+    path = str(tmp_path / "m.msgpack")
+    g.checkpoint(path, CheckpointMode.FULL)
+    h = _bare()
+    h.restore(path)                                 # no mark in force: the record waits
+    assert h.synapses.lived_stats()[15] >= 1
+    path2 = str(tmp_path / "m2.msgpack")
+    h.checkpoint(path2, CheckpointMode.FULL)        # a save while it waits
+    k = _bare()
+    assert org.cc_enable_cause(k) is True
+    k.restore(path2)
+    assert org.cc_enable_cause(k) is True
+    assert _run_on(k, 6) == want
+
+
+def test_what_drove_a_firing_before_the_save_is_still_answered_after_the_restore(monkeypatch, tmp_path):
+    """[2026-12-25, outside review of the landing, finding 10] driven() asked the node's firing record of THIS
+    process, which starts empty at a restore: a restored, still living driving cause answered -1."""
+    src = org._cc_source_id("turn-1")
+    g = _mind(monkeypatch)
+    _fire_a(g, "turn-1")
+    _run_on(g, 7)                                   # a's current has landed and fired b
+    assert org.cc_cause_mark(g).driven(g.nodes, ["a", "b"]) == [src, src], "the rig: b must be driven by a's cause"
+    h = _saved_and_back(g, tmp_path, monkeypatch, True)
+    assert org.cc_cause_mark(h).driven(h.nodes, ["a", "b", "c"]) == [src, src, -1]
