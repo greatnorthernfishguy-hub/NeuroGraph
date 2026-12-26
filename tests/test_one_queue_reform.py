@@ -11,6 +11,9 @@
 # Why:  Josh 12-25 on the third REJECT: "Reform. Brain-like and not database shaped."; law review 19 and 19b
 #       (~/.cache/he-store/land1225/reform_brief.md, part B and the addendum); self-tuner outcome design
 #       section 32; round 3 findings 2 and 3.
+# [2026-12-26 00:08] the mark-busy case rewritten (brief addendum 3, law review 19c): the pending note is withdrawn.
+#       A delivery that cannot take the mark raises before anything is moved, counted; a status read takes the step
+#       lock with a bounded wait and touches no mark while another thread holds it.
 # How:  every case is compared with the same mind run on without the disturbance. Each was run first on the
 #       round-3 heads (wheel 7eaf9bf, engine 8f8dc58); what each did there is in the design page, section 32.
 # -------------------
@@ -71,53 +74,113 @@ def test_the_native_passes_have_no_decline_left_for_a_held_value_or_a_busy_mark(
     assert [k for k in DECLINES_GONE if k in d] == []
 
 
-def test_a_current_due_on_the_step_the_mark_is_busy_lands_on_time_with_its_cause(monkeypatch):
-    """[round 3, finding 3; law review 19] The mark busy: the voltage lands on time; what landed is kept as one
-    note stamped with its true step and given to the mark at its next borrow, counted. The current is never held
-    a step and never moved to Python."""
-    src2 = org._cc_source_id("turn-2")
-    ctl = R._mind(monkeypatch)
-    R._fire_a(ctl, "turn-1")
-    want = R._run_on(ctl, 9)
+def _two_hops(monkeypatch):
+    """a sends to b (two steps) and b to c (one step), each strong enough to fire its receiver at once."""
+    R._env(monkeypatch, False)
+    g = Graph(config=dict(R.CFG), native_node_store=True, native_hyperedge_store=True)
+    for nid in ("a", "b", "c", "anchor"):
+        g.create_node(node_id=nid)
+    g.create_synapse("a", "b", weight=3.0 * float(g.nodes["b"].threshold), delay=2)
+    g.create_synapse("b", "c", weight=3.0 * float(g.nodes["c"].threshold), delay=1)
+    g.create_synapse("anchor", "a", weight=0.05, delay=1)
+    assert org.cc_enable_cause(g) is True
+    g.step()
+    g.step()
+    return g
+
+
+def _hops(g, steps):
+    """Step on; for b and c: every (cause, depth) either carried on a step it fired."""
+    m = org.cc_cause_mark(g)
+    seen = {"b": [], "c": []}
+    for _ in range(steps):
+        fired = g.step().fired_node_ids or []
+        t = int(g.timestep)
+        for nid in ("b", "c"):
+            if nid in fired:
+                seen[nid].append((m.sources(g.nodes, [nid], t)[0], m.depths(g.nodes, [nid], t)[0]))
+    return seen
+
+
+def test_no_current_lands_without_its_cause_when_the_mark_is_held_from_outside_the_step(monkeypatch):
+    """[brief addendum 3, law review 19c; the outside look's caution] A delayed input that lands and at once fires
+    its receiver sends on in the SAME step, and each spike takes its cause from the mark. So a delivery that
+    cannot take the mark must not deliver: it raises before anything is moved (a broken contract, counted), and
+    nothing reaches b or c without its cause. The "voltage now, note later" form let the second hop go out
+    without it."""
     src = org._cc_source_id("turn-1")
-    due = next(i for i, r in enumerate(want) if r[1][1] == src and r[2][1] == 1)
+    ctl = _two_hops(monkeypatch)
+    R._fire_a(ctl, "turn-1")
+    want = _hops(ctl, 6)
+    assert want == {"b": [(src, 1)], "c": [(src, 2)]}, "the rig: both hops carry the cause when nothing interferes"
 
-    def run(busy):
-        g = R._mind(monkeypatch)
-        R._fire_a(g, "turn-1")
-        out = R._run_on(g, due)
-        m = org.cc_cause_mark(g)
-        err = []
+    g = _two_hops(monkeypatch)
+    R._fire_a(g, "turn-1")
+    g.step()                                   # b's input is due on the next step
+    m = org.cc_cause_mark(g)
+    err = []
 
-        class StepsWhileRead(list):
-            """The mark reads its ids while it is borrowed: a step taken from inside that read meets it busy."""
-            def __iter__(self):
-                if busy and not err:
-                    err.append(None)
-                    try:
-                        g.step()
-                    except BaseException as exc:  # noqa: BLE001
-                        err.append(exc)
-                return list.__iter__(self)
+    class StepsWhileRead(list):
+        """The mark reads its ids while it is held: a step taken from inside that read cannot take it."""
+        def __iter__(self):
+            if not err:
+                err.append(None)
+                try:
+                    g.step()
+                except BaseException as exc:  # noqa: BLE001
+                    err.append(exc)
+            return list.__iter__(self)
 
-        assert m.seed(g.nodes, StepsWhileRead(["c"]), int(g.timestep), src2, 1, 1) == 1
-        if busy:
-            assert err == [None], "the step taken while the mark was busy did not run: %r" % (err[1:],)
-        else:
-            g.step()
-        out.append(R._reads(g))
-        out += R._run_on(g, 9 - due - 1)
-        return g, out
-
-    _, plain = run(False)
-    assert [x[1:] for x in _b(plain)] == [x[1:] for x in _b(want)], "the rig: the seed of c must not change b"
-    g, got = run(True)
+    assert m.seed(g.nodes, StepsWhileRead(["anchor"]), int(g.timestep), org._cc_source_id("turn-2"), 1, 1) == 1
+    assert len(err) == 2 and isinstance(err[1], RuntimeError) and "cause mark" in str(err[1]), err
+    assert g.synapses.delivery_stats()["mark_busy_raised"] == 1
+    assert "mark_busy_notes" not in g.synapses.delivery_stats()
+    seen = _hops(g, 6)
+    # whatever fired afterwards carried the cause at its own depth; nothing fired bare
+    assert all(x == (src, 1) for x in seen["b"]) and all(x == (src, 2) for x in seen["c"]), seen
     assert g.__dict__.get("_prop_is_native")
-    # b fired on the same step; from the mark's next borrow on, it carries the cause as if the mark had been free
-    assert [x[3] for x in _b(got)] == [x[3] for x in _b(plain)]
-    assert _b(got)[due + 1:] == _b(plain)[due + 1:]
-    st = g.synapses.delivery_stats()
-    assert st["mark_busy_notes"] == 1 and st["mark_busy_notes_given"] == 1 and st["mark_busy_notes_lost"] == 0
+    # and the mind goes on: the next stimulation reaches both hops with its cause
+    src3 = org._cc_source_id("turn-3")
+    R._fire_a(g, "turn-3")
+    assert _hops(g, 6) == {"b": [(src3, 1)], "c": [(src3, 2)]}
+
+
+def test_a_status_read_touches_no_mark_while_another_thread_holds_the_step_lock(monkeypatch):
+    """[brief addendum 3] What made the mark busy was a reader OUTSIDE the step. Every such reader takes the
+    step lock with a bounded wait; when the lock is busy the read is skipped and counted. The reader yields,
+    never the step."""
+    import threading
+    g = R._mind(monkeypatch)
+    real = org.cc_cause_mark(g)
+    calls = []
+
+    class Spy:
+        def __getattr__(self, name):
+            calls.append(name)
+            return getattr(real, name)
+
+    st = g.__dict__["_cc_cause_state"]
+    g.__dict__["_cc_cause_state"] = (st[0], Spy())
+    held, release = threading.Event(), threading.Event()
+
+    def holder():
+        with g._step_lock:
+            held.set()
+            release.wait(10)
+
+    th = threading.Thread(target=holder)
+    th.start()
+    assert held.wait(10)
+    try:
+        out = org.cc_cause_stats(g, lock_wait_s=0.05)
+    finally:
+        release.set()
+        th.join()
+    assert calls == [], calls
+    assert out["mark_reads_skipped_step_lock_busy"] == 1 and out["mark_read_skipped_now"] is True
+    out = org.cc_cause_stats(g, lock_wait_s=0.05)
+    assert calls and out["mark_read_skipped_now"] is False and out["mark_reads_skipped_step_lock_busy"] == 1
+    assert out["door_record"] is True
 
 
 def _one_sender(monkeypatch, without_a=False):
