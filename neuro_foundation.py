@@ -1,3 +1,30 @@
+# [2026-12-26 00:13] DudeMan CC (Claude Fable 5.2, laptop; SQ11; the re-form, part A; brief addendum 2, law review 19c condition 5)
+# What: a checkpoint's "arrival_line" rows carry three more values when the store's line keeps them (channel,
+#       occurrence, begun), and an event row of the cause record its occurrence. _line_row_out / _line_row_in are
+#       the one place a line row is written and read back (it was written out in four places).
+# Why:  an arrival is one hand-over to the line; its number lives on the line's record and is saved with it, and a
+#       record saved after it began comes back interrupted. A row saved before this has five values and is read
+#       as: no channel, no occurrence, not begun.
+# How:  the step, the learning rules and Graph.save/load's other sections are untouched.
+# [2026-12-25 23:35] DudeMan CC (Claude Fable 5.2, laptop; SQ11; the re-form after the landing's third outside REJECT;
+#       Josh 12-25: "Reform. Brain-like and not database shaped."; law review 19 and 19b; self-tuner outcome design s32)
+# What: (1) the step no longer asks whether the native delivery or the native sending DECLINED (they do not): the two
+#       calls of _delay_to_python after a native pass are gone, and the Python delivery and sending loops run for the
+#       Python dict store alone. _delay_to_python stays for one case, the key switched off on a running mind; what
+#       the moved currents carried is then gone, counted (_causes_lost_to_python_queue) and said.
+#       (2) ONE section of a checkpoint holds the currents in flight: "in_flight" (every current with what it carries,
+#       from ng_tract SynapseStore.lived_export, the same call and the same numbering of unnamed senders as the cause
+#       mark's record). A native store's save writes "delay_buffer" EMPTY and no "flight" in "cause_record".
+#       (3) The restore: "in_flight" present = the ONLY source (a non-empty "delay_buffer" beside it is ignored,
+#       counted: _delay_buffer_ignored_at_restore). Absent (every checkpoint before this change): "delay_buffer" is
+#       read as before, its currents uncaused; a "flight" in such a checkpoint's cause record (the candidate's own
+#       saves) is not paired with them: its tags are dropped, counted (_flight_tags_dropped_at_restore).
+# Why:  round 3 findings 2 and 3 (one current kept in two places); law review 19, part B condition 3: the currents
+#       were saved twice and both copies restored, which doubles them once the two queues are one.
+# How:  DECLARED: a wheel from before this change that loads a checkpoint written after it finds an empty
+#       "delay_buffer" and loses the currents in flight at that save (a few steps' worth), with no count on its side.
+#       This is the rollback case after a go-live. A second copy is not kept written to avoid it (law review 19b).
+#       Tests: tests/test_one_queue_reform.py.
 # [2026-12-25 17:22] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 2 REJECT) -- finding 6
 # What: _lived_rows keeps how many act events the capture it just made holds (_cause_record_acts_at_last_capture).
 # Why:  the host's save log claimed the acts it had counted BEFORE the capture were in the checkpoint; the last one
@@ -4564,15 +4591,13 @@ class Graph:
                 _decay_voltages_python(self.nodes, decay)
 
             # 2. Deliver delayed spikes arriving this timestep
-            # [2026-11-21] native_propagation_enabled: one native pass on the store's own queue (a decline moves the
-            # queue back and this step runs the loop below)
+            # [2026-11-21] native_propagation_enabled: one native pass on the store's own queue
+            # [2026-12-25 23:35] it does not decline (law review 19): the loop below is the Python dict store's
             _nprop = self._prop_native()
             _narr = None
             if _nprop:
                 _narr = self.synapses.delay_arrivals(self.timestep) if _dps is not None else []
-                if self.synapses.deliver_step(self.nodes, self.timestep) is None:
-                    self._delay_to_python()
-                    _nprop, _narr = False, None
+                self.synapses.deliver_step(self.nodes, self.timestep)
             arrivals = _narr if _narr is not None else self._delay_buffer.pop(self.timestep, [])
             for target_id, current in (() if _nprop else arrivals):
                 target = self.nodes.get(target_id)
@@ -4716,12 +4741,11 @@ class Graph:
             _std5 = ((_stab.std[0], _stab.std[1], float(self.timestep))
                      if _stab is not None and _stab.std is not None else None)
             # [2026-11-21] native_propagation_enabled: the whole loop below as one native pass (rows, no tuples)
+            # [2026-12-25 23:35] it does not decline either: one queue, and a current's cause is on its entry
             if _nprop:
-                _nprop = self.synapses.propagate_step(
+                self.synapses.propagate_step(
                     self.nodes, list(fired_ids), self.timestep, None if _std5 is None else (_std5[0], _std5[1]),
-                    (_GSG_MSG_DECAY, _GSG_MSG_DECAY_SPHER, _GSG_KAPPA_L2, *_GSG_LAYER_NORMS_NF)) is not None
-                if not _nprop:
-                    self._delay_to_python()
+                    (_GSG_MSG_DECAY, _GSG_MSG_DECAY_SPHER, _GSG_KAPPA_L2, *_GSG_LAYER_NORMS_NF))
             for nid in (() if _nprop else fired_ids):
                 node = self.nodes[nid]
                 sign = -1.0 if node.is_inhibitory else 1.0
@@ -6474,19 +6498,18 @@ class Graph:
         return on
 
     def _delay_to_python(self) -> None:
-        """[2026-11-21] The store's delivery queue back into `_delay_buffer` (the key went off, or a native pass
-        declined): same ticks, same (id, current) entries."""
+        """[2026-11-21] The store's delivery queue back into `_delay_buffer` (the key went off): same ticks, same
+        (id, current) entries.
+        [2026-12-25 23:35] No native pass declines any more, so this runs only when native_propagation_enabled is
+        switched off on a running mind. A current carries its own cause on its entry in the store: moved to this
+        side it carries none. How many did is counted and said (a setting change, not a step)."""
         for t, entries in self.synapses.delay_export():
             self._delay_buffer.setdefault(t, []).extend(entries)
-        # [2026-12-25 16:30, outside review of the landing, finding 1] only the currents move to this side: what each
-        # one CARRIES (its cause, the store's own record beside the queue) stays in the store, and the next step the
-        # native delivery takes lands it. Before, the clearing emptied that record too, so one declined step took
-        # the cause from every current still on its way. A wheel whose clearing takes no such word has no such
-        # record kept apart from it: as before.
-        try:
-            self.synapses.delay_clear(keep_caused=True)
-        except TypeError:
-            self.synapses.delay_clear()
+        _lost = int(self.synapses.delay_clear() or 0)
+        if _lost:
+            self.__dict__["_causes_lost_to_python_queue"] = int(self.__dict__.get("_causes_lost_to_python_queue", 0)) + _lost
+            logger.warning("native_propagation_enabled went off: %d current(s) in flight moved to the Python queue "
+                           "and no longer carry their cause", _lost)
         self.__dict__["_prop_is_native"] = False
 
     def _receiver_theta_args(self) -> Tuple[float, bool]:
@@ -10861,14 +10884,23 @@ class Graph:
         _syn_hist   = None if _pb_packed else self._pb.hist_items()
         _he_preds   = list(self._active_predictions.items())
         _delay_buf  = list(self._delay_buffer.items())
-        if self.__dict__.get("_prop_is_native"):   # [2026-11-21] the queue is the store's: the same field from it
+        _recent_spk = None if _pb_packed else [(nid, spikes) for nid, spikes, _cap in self._pb.spike_items(True)]
+        # [2026-12-25] the arrival line's waiting pieces (ng_tract SynapseStore.arrive_export; [] = nothing waits)
+        _arr_line, _cause_rec, _in_flight = self._lived_rows()
+        # [2026-12-25 23:35] ONE section holds the currents in flight. The store gave them with what each carries
+        # (_in_flight): currents still on this side (an old checkpoint's, not yet taken over by a step; the key off)
+        # join them as uncaused, and "delay_buffer" is written empty. No such capture (the Python dict store; a
+        # wheel without lived_export; a capture that failed, said there): "delay_buffer" as before, the store's
+        # queue in it, uncaused.
+        if _in_flight is not None:
+            _in_flight = _in_flight + [[int(ts), [[str(nid), float(curr), 0, None] for nid, curr in entries]]
+                                       for ts, entries in _delay_buf if entries]
+            _delay_buf = []
+        elif self.__dict__.get("_prop_is_native"):   # [2026-11-21] the queue is the store's: the same field from it
             _dq = {ts: list(entries) for ts, entries in _delay_buf}
             for ts, entries in self.synapses.delay_export():
                 _dq.setdefault(ts, []).extend(entries)
             _delay_buf = list(_dq.items())
-        _recent_spk = None if _pb_packed else [(nid, spikes) for nid, spikes, _cap in self._pb.spike_items(True)]
-        # [2026-12-25] the arrival line's waiting pieces (ng_tract SynapseStore.arrive_export; [] = nothing waits)
-        _arr_line, _cause_rec = self._lived_rows()
         # The native backend creates this packed payload for the capture. It does
         # not borrow live state, and bytearray is intentionally not deep-copied:
         # that would duplicate the largest capture allocation inside _step_lock.
@@ -11013,6 +11045,8 @@ class Graph:
             **({"arrival_line": _arr_line} if _arr_line else {}),
             # [2026-12-25 12:58] the cause record (only when it holds something: otherwise the key set above)
             **({"cause_record": _cause_rec} if _cause_rec is not None and self._cause_record_holds(_cause_rec) else {}),
+            # [2026-12-25 23:35] the currents in flight, each with what it carries: the one section that holds them
+            **({"in_flight": _in_flight} if _in_flight is not None else {}),
         }
 
     def _arrival_line_rows(self) -> list:
@@ -11022,8 +11056,29 @@ class Graph:
         fn = getattr(self.synapses, "arrive_export", None)
         if fn is None:
             return []
-        return [[int(a[0]), int(a[1]), int(a[2]), float(a[3]),
-                 [[[str(n), float(c)] for n, c in piece] for piece in a[4]]] for a in fn()]
+        return [self._line_row_out(a) for a in fn()]
+
+    @staticmethod
+    def _line_row_out(a) -> list:
+        """[2026-12-26 00:13] One waiting arrival of the line as a plain row: [cause, door, hand, handed-over time, pieces] and,
+        from a wheel whose line keeps them, [channel, occurrence, begun] (which door's hook gave the text; the line's
+        own number for the hand-over; whether a piece of it had landed)."""
+        row = [int(a[0]), int(a[1]), int(a[2]), float(a[3]),
+               [[[str(n), float(c)] for n, c in piece] for piece in a[4]]]
+        if len(a) > 5:
+            row += [int(a[5]), int(a[6]), bool(a[7])]
+        return row
+
+    @staticmethod
+    def _line_row_in(a, wide: bool) -> tuple:
+        """[2026-12-26 00:13] A saved row of the line as the store takes it back. `wide`: the store's line keeps channel,
+        occurrence and begun; a row saved before they were kept has none (no channel, no occurrence, not begun)."""
+        row = (int(a[0]), int(a[1]), int(a[2]), float(a[3]),
+               [[(str(n), float(c)) for n, c in piece] for piece in a[4]])
+        if wide:
+            row += (int(a[5]) if len(a) > 5 else 0, int(a[6]) if len(a) > 6 else 0,
+                    bool(a[7]) if len(a) > 7 else False)
+        return row
 
     @staticmethod
     def _plain_rows(x):
@@ -11034,52 +11089,66 @@ class Graph:
 
     @staticmethod
     def _cause_record_holds(rec) -> bool:
-        """[2026-12-25 12:58] Does a captured cause record hold anything (a mark, a firing, an event, an act, a current)?"""
+        """[2026-12-25 12:58] Does a captured cause record hold anything (a mark, a firing, an event, an act)?
+        [23:35] The currents in flight are not in it (they are the checkpoint's "in_flight")."""
         m = rec.get("mark") or []
-        return bool(rec.get("flight")) or any(bool(part) for part in m[2:])
+        return any(bool(part) for part in m[2:])
 
     def _lived_rows(self):
         """[2026-12-25 12:58] ONE capture for a checkpoint: (the arrival line's waiting pieces as _arrival_line_rows
-        gives them, the cause record as plain rows or None). The record is ng_tract SynapseStore.lived_export's:
-        the cause mark's records by name and the caused currents in flight, written with the same table of
-        unnamed causes as the line. A store without it, or one that cannot give it now (said): the line alone."""
+        gives them, the cause record as plain rows or None, [23:35] the currents in flight as plain rows or None).
+        All three are ng_tract SynapseStore.lived_export's, from one call: the cause mark's records by name and
+        every current in flight with what it carries, written with the same table of unnamed causes as the line
+        and ONE numbering of unnamed senders. A store without it, or one that cannot give it now (said): the line
+        alone."""
         fn = getattr(self.synapses, "lived_export", None)
         if fn is None or not isinstance(self.nodes, getattr(ng_tract, "NodeStore", ())):
-            return self._arrival_line_rows(), None
+            return self._arrival_line_rows(), None, None
         try:
             line, mark, flight = fn(self.nodes, int(self.timestep))
         except Exception as exc:  # noqa: BLE001  a save is never failed by this record
             self.__dict__["_cause_record_not_saved"] = int(self.__dict__.get("_cause_record_not_saved", 0)) + 1
             logger.error("save: the cause record could not be captured (%s: %s): this checkpoint carries the "
                          "arrival line only", type(exc).__name__, exc)
-            return self._arrival_line_rows(), None
-        rows = [[int(a[0]), int(a[1]), int(a[2]), float(a[3]),
-                 [[[str(n), float(c)] for n, c in piece] for piece in a[4]]] for a in line]
+            return self._arrival_line_rows(), None, None
+        rows = [self._line_row_out(a) for a in line]
         # [2026-12-25 17:22, second outside review of the landing, finding 6] how many act events THIS capture holds:
         # the host says what a save wrote from this, not from a count it read before the capture
         self.__dict__["_cause_record_acts_at_last_capture"] = len(mark[7])
-        return rows, {"mark": self._plain_rows(mark), "flight": self._plain_rows(flight)}
+        return rows, {"mark": self._plain_rows(mark)}, self._plain_rows(flight)
 
     @staticmethod
     def _cause_record_in(rec):
-        """[2026-12-25 12:58] A checkpoint's "cause_record" as ng_tract SynapseStore.lived_import takes it: (mark, flight)."""
+        """[2026-12-25 12:58] A checkpoint's "cause_record" as ng_tract SynapseStore.lived_import takes it: the mark's
+        records. [23:35] The currents in flight are not read from it (_in_flight_in reads the checkpoint's own
+        section)."""
         m = list(rec.get("mark") or [None, None, [], [], [], [], [], []])
         t = tuple
         mark = (m[0], m[1], [t(x) for x in m[2]], [t(x) for x in m[3]],
                 [(float(r[0]), [t(e) for e in r[1]]) for r in m[4]], [t(x) for x in m[5]],
-                [(a[0], a[1], a[2], a[3], [str(i) for i in a[4]]) for a in m[6]],
+                # [2026-12-26 00:13] an event row keeps its occurrence as a sixth value when it was saved with one
+                [(a[0], a[1], a[2], a[3], [str(i) for i in a[4]]) + ((int(a[5]),) if len(a) > 5 else ())
+                 for a in m[6]],
                 [(a[0], a[1], a[2], bool(a[3]), [str(i) for i in a[4]]) for a in m[7]])
-        flight = [(int(f[0]), [(str(e[0]), float(e[1]), None if e[2] is None else t(e[2])) for e in f[1]])
-                  for f in (rec.get("flight") or [])]
-        return mark, flight
+        return mark
+
+    @staticmethod
+    def _in_flight_in(rows, after):
+        """[2026-12-25 23:35] A checkpoint's "in_flight" as ng_tract SynapseStore.lived_import takes it. A tick at or
+        before the checkpoint's own step would have landed before the save: left out, as "delay_buffer" always did."""
+        t = tuple
+        return [(int(f[0]), [(str(e[0]), float(e[1]), int(e[2]), None if e[3] is None else t(e[3])) for e in f[1]])
+                for f in (rows or []) if int(f[0]) > after]
 
     def _serialize_incremental(self, *, _memo: Optional[dict] = None) -> Dict[str, Any]:
-        _arr_line, _cause_rec = self._lived_rows()
+        _arr_line, _cause_rec, _in_flight = self._lived_rows()
         return {
             # [2026-12-25] experience still arriving: always said in an incremental ([] = nothing waits)
             "arrival_line": _arr_line,
             # [2026-12-25 12:58] the cause record: always said by a store that keeps one
             **({"cause_record": _cause_rec} if _cause_rec is not None else {}),
+            # [2026-12-25 23:35] and the currents in flight with what they carry (they came back with the record)
+            **({"in_flight": _in_flight} if _in_flight is not None else {}),
             "version": "0.1.0",
             "incremental": True,
             "timestep": self.timestep,
@@ -11240,7 +11309,16 @@ class Graph:
         # Keys may be int (msgpack) or str (JSON) — normalise to int.
         # Drop entries with delivery timestep <= current timestep (already processed).
         node_ids_set = set(self.nodes.keys())
-        for ts_key, entries in data.get("delay_buffer", {}).items():
+        # [2026-12-25 23:35] "in_flight" present: it is the ONLY source of the currents in flight (put back with the
+        # cause record, below). A "delay_buffer" beside it is ignored, counted when it holds anything.
+        _merged = data.get("in_flight")
+        _old_buf = data.get("delay_buffer") or {}
+        if _merged is not None and any(_old_buf.values()):
+            self.__dict__["_delay_buffer_ignored_at_restore"] = (
+                int(self.__dict__.get("_delay_buffer_ignored_at_restore", 0)) + 1)
+            logger.warning("restore: the checkpoint has its currents in flight in \"in_flight\" and a non-empty "
+                           "\"delay_buffer\" beside it: the delay_buffer is ignored")
+        for ts_key, entries in ({} if _merged is not None else _old_buf).items():
             ts = int(ts_key)
             if ts <= self.timestep:
                 continue  # stale — would have fired before save
@@ -11583,6 +11661,8 @@ class Graph:
         _arr_in = (getattr(self.synapses, "arrive_import", None)
                    if hasattr(self.synapses, "arrive_set_on") else None)
         _arr_rows = data.get("arrival_line") or []
+        # [2026-12-26 00:13] does this store's line keep the channel and the occurrence (asked by the read that came with them)
+        _line_wide = hasattr(getattr(ng_tract, "EvokedMark", None), "channel_stats")
         # [2026-12-25 12:58] the cause record comes back in the SAME call as the line (one map of unnamed causes). A
         # full checkpoint without the key held none: the record is replaced by nothing. An incremental without it
         # says nothing: left as it is. A record this store cannot take back is said and counted.
@@ -11599,18 +11679,43 @@ class Graph:
             # restore after the graph was rebuilt, and the host's load path then took the whole restore as failed.
             # Such a record is dropped, said and counted; the restore goes on with an empty record.
             try:
-                _mark, _flight = self._cause_record_in(_rec or {})
+                _mark = self._cause_record_in(_rec or {})
             except Exception as exc:  # noqa: BLE001
                 self.__dict__["_cause_record_dropped_at_restore"] = (
                     int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
                 logger.error("restore: the checkpoint's cause record cannot be read (%s: %s): it is DROPPED; the "
                              "restore goes on without it", type(exc).__name__, exc)
-                _mark, _flight = self._cause_record_in({})
-            _line = ([(int(a[0]), int(a[1]), int(a[2]), float(a[3]),
-                       [[(str(n), float(c)) for n, c in piece] for piece in a[4]]) for a in _arr_rows]
+                _mark = self._cause_record_in({})
+            # [2026-12-25 23:35] the currents in flight are read apart from the mark's records: an unreadable record
+            # does not take readable currents with it, and unreadable currents are dropped, said and counted
+            try:
+                _flight = self._in_flight_in(_merged, int(self.timestep))
+            except Exception as exc:  # noqa: BLE001
+                self.__dict__["_in_flight_dropped_at_restore"] = (
+                    int(self.__dict__.get("_in_flight_dropped_at_restore", 0)) + 1)
+                logger.error("restore: the checkpoint's currents in flight cannot be read (%s: %s): they are "
+                             "DROPPED; the restore goes on without them", type(exc).__name__, exc)
+                _flight = []
+            # [2026-12-25 23:35, law review 19b] a checkpoint from before the one section, written by the candidate:
+            # its currents came back from "delay_buffer" above, uncaused. The record's "flight" beside them is not
+            # paired with them by matching: what it carried is dropped, counted and said.
+            if _merged is None and isinstance(_rec, dict) and isinstance(_rec.get("flight"), list):
+                try:
+                    _tags = sum(1 for f in _rec["flight"] for e in f[1] if e[2] is not None)
+                except Exception:  # noqa: BLE001
+                    _tags = 0
+                if _tags:
+                    self.__dict__["_flight_tags_dropped_at_restore"] = (
+                        int(self.__dict__.get("_flight_tags_dropped_at_restore", 0)) + _tags)
+                    logger.warning("restore: this checkpoint keeps its currents in flight in \"delay_buffer\" and "
+                                   "%d cause tag(s) apart from them: the currents are restored, uncaused", _tags)
+            _line = ([self._line_row_in(a, _line_wide) for a in _arr_rows]
                      if (_arr_in is not None and _line_said) else None)
             try:
                 _lived_in(self.nodes, _line, _mark, _flight, _time.monotonic())
+                if _flight:
+                    # the queue is the store's from here: the next step leaves it there, or (the key off) moves it
+                    self.__dict__["_prop_is_native"] = True
             except Exception as exc:  # noqa: BLE001
                 self.__dict__["_cause_record_dropped_at_restore"] = (
                     int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
@@ -11620,14 +11725,30 @@ class Graph:
                     _arr_in(_line, _time.monotonic())
         elif _arr_in is not None and _line_said:
             import time as _time   # local: the module namespace stays as it was
-            _arr_in([(int(a[0]), int(a[1]), int(a[2]), float(a[3]),
-                      [[(str(n), float(c)) for n, c in piece] for piece in a[4]])
-                     for a in _arr_rows], _time.monotonic())
+            _arr_in([self._line_row_in(a, _line_wide) for a in _arr_rows], _time.monotonic())
             if _rec is not None and self._cause_record_holds(_rec):
                 self.__dict__["_cause_record_dropped_at_restore"] = (
                     int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
                 logger.error("restore: the checkpoint carries a cause record and this synapse store cannot take "
                              "one back: it is LOST")
+        if _merged is not None and not (_lived_in is not None and _rec_said):
+            # [2026-12-25 23:35] a store that takes no cause record back (the Python dict store): the currents in
+            # flight still come back, on this side, and what they carried is counted as lost
+            _carried = 0
+            for _f in _merged:
+                try:
+                    _ts = int(_f[0])
+                    if _ts <= self.timestep:
+                        continue
+                    _valid = [(str(e[0]), float(e[1])) for e in _f[1] if str(e[0]) in self.nodes]
+                    _carried += sum(1 for e in _f[1] if int(e[2]) != 0)
+                except Exception:  # noqa: BLE001
+                    continue
+                if _valid:
+                    self._delay_buffer.setdefault(_ts, []).extend(_valid)
+            if _carried:
+                self.__dict__["_causes_lost_to_python_queue"] = (
+                    int(self.__dict__.get("_causes_lost_to_python_queue", 0)) + _carried)
         if _arr_in is None and _arr_rows:
             # [law review 12, 4] this store has no line: the saved pieces cannot come back. Said and counted.
             _lost = sum(len(a[4]) for a in _arr_rows)
