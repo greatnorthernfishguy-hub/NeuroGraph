@@ -2,11 +2,12 @@
 # [2026-12-26 13:33] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addendum 8 step 5: the findings marked)
 # What: three direct cases, each the outside reviewer's own: finding 2 (the mark replaced between the pieces of one
 #       hand-over: it begins once), finding 6 (an occurrence that begins while nothing is shown is held by nobody),
-#       finding 3's second half (a cue is the occurrence it was shown for, not a later hand-over of its cause).
+#       finding 3's second half (a cue is the occurrence it was shown for, not a later hand-over of its cause) and
+#       its first half (a firing one of two open occurrences of a cause drove is that one's part alone).
 # Why:  the model test (case 1) failed on the parent for the number's identity and never reached these; a finding is
 #       marked closed by a test that failed on the parent for the finding's own reason.
 # How:  seen failing on the parent (wheel 894f5dd, engine 63c40f6: "began 2 times"; "(1, 1)"; no score for the cell)
-#       and passing on the build (wheel 59f92e4).
+#       and passing on the build (wheel 59f92e4). The first half of 3 on the parent: the cell's count (2, 2).
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
 # What: a seventh case (the host is given the number of its cue's own hand-over and the showing names it:
 #       cc_arrive, cc_cue_occurrence, note_shown(cue_occurrence=)); the rig switches the regulator's cause ledger on
@@ -549,3 +550,25 @@ def test_a_cue_is_the_occurrence_it_was_shown_for_and_not_a_later_hand_over_of_i
     T._steps(g, LIFE + 40)
     s = _scores(mon).get("n05") or {}
     assert (s.get("arrivals"), s.get("taken_part")) == (1, 1), "n05's count: %r" % ((s.get("arrivals"), s.get("taken_part")),)
+
+
+def test_a_firing_one_of_two_open_occurrences_of_a_cause_drove_is_that_ones_part_alone():
+    """Outside review of the re-form, finding 3, first half. Two hand-overs under ONE cause are open together and a
+    shown cell fires once, driven by the first one's own piece. It existed for both and took part in ONE. (Before: a
+    part was (cell, cause, door), and the occurrence was worked out again from cause and step, so the firing counted
+    for every open occurrence of that cause.)"""
+    g, mark, mon = _line_mind()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    _hand(g, [["n06"], [], [], [], ["n05"]], 994)             # its last piece lands on the shown cell
+    g.step()
+    _hand(g, [["n07"]], 994)                                  # the same cause again: begun before that piece lands
+    fired = set()
+    for _ in range(6):
+        fired |= set(g.step().fired_node_ids)
+    assert "n05" in fired
+    T._steps(g, LIFE + 40)
+    a = _arr(mon)
+    assert (a["begun"], a["settled"]) == (2, 2)
+    s = _scores(mon).get("n05") or {}
+    assert (s.get("arrivals"), s.get("taken_part")) == (2, 1), "n05's count: %r" % ((s.get("arrivals"), s.get("taken_part")),)
