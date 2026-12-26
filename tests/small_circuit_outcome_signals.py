@@ -1,4 +1,9 @@
 # ---- Changelog ----
+# [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
+# What: the rig reads the pair the line answers and gives the showing the occurrence of its cue.
+# Why:  design s32 Part A. The rig's later stimulation of the cue's cause is seeded by hand and carries no
+#       occurrence: under the new form it is no part of the cue's arrival (its numbers are not re-read here).
+# How:  two lines.
 # [2026-12-26] DudeMan CC (the re-form, brief addenda 2 and 3) -- an outside experience arrives by ONE hand-over to the
 # What: mind's arrival line on the prompt's channel (the rig SAID the arrival to the store with NodeStore.sf_arrival,
 #       which is deleted, and seeded the mark beside it). The Tonic's stimulation is seeded as before: no arrival.
@@ -119,8 +124,12 @@ class Rig:
                 self.said.add(cause)
                 # [2026-12-26] the line lays the mark itself when the piece lands (this step), and the arrival
                 # begins there; the current is next to nothing (the rig fires the node itself, below)
-                if self.g.synapses.arrive_hand([[(kind, 1e-6)]], cause, 1, 1, 0.0, 1) == 1:
+                # [2026-12-26, the new form] the line answers (pieces, the occurrence): the number is kept by
+                # cause, for the showing whose cue it is
+                took, occ = self.g.synapses.arrive_hand([[(kind, 1e-6)]], cause, 1, 1, 0.0, 1)
+                if took == 1:
                     self.arrivals_taken += 1
+                    self.__dict__.setdefault("occ_of", {})[cause] = occ
             else:
                 self.mark.seed(self.g.nodes, [kind], self.g.timestep, cause)
             node.voltage = 1.60 * node.threshold
@@ -188,7 +197,8 @@ class Rig:
         self.late()
         show = len(self.fired)
         ema = {n: float(self.g.nodes[n].firing_rate_ema) for n in WATCHED}
-        added = self.mon.note_shown(list(WATCHED), learn=False, cue_source=cue)
+        added = self.mon.note_shown(list(WATCHED), learn=False, cue_source=cue,
+                                    cue_occurrence=self.__dict__.get("occ_of", {}).get(cue))
         for k in range(PERIOD - 2):
             if k == 24:
                 self.late()

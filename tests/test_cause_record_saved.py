@@ -1,4 +1,8 @@
 # ---- Changelog ----
+# [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
+# What: the saved mark has no ninth list (the ends of occurrences): the mark keeps none.
+# Why:  design s32 Part A: an end is written on the line's record alone.
+# How:  one expectation.
 # [2026-12-25 23:35] DudeMan CC (the re-form, part B; law review 19 and 19b) -- moved onto the one section: the
 #       currents in flight are the checkpoint's "in_flight" (the cause record holds the mark's records only); a
 #       record that cannot be read no longer takes readable currents with it, and unreadable currents are dropped
@@ -187,7 +191,7 @@ def test_a_save_with_nothing_held_writes_no_key_and_an_incremental_always_says(m
     assert "cause_record" not in g._serialize_full()
     said = g._serialize_incremental()
     inc = said["cause_record"]
-    assert said["in_flight"] == [] and "flight" not in inc and inc["mark"][2:] == [[], [], [], [], [], [], []]   # [12-26] the seventh: the ends of occurrences
+    assert said["in_flight"] == [] and "flight" not in inc and inc["mark"][2:] == [[], [], [], [], [], []]   # [12-26, the new form] six: the mark keeps no ends (the line's record does)
     assert org.cc_act_said(g, ["a"], cue_cause=4, written_back=True, present_cause=None) == 1
     full = g._serialize_full()["cause_record"]
     assert [a[4] for a in full["mark"][7]] == [["a"]]

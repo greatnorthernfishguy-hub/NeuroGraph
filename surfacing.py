@@ -17,6 +17,16 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
+# What: note_shown takes cue_occurrence (the number the arrival line gave the cue's own hand-over: the host has it
+#       from cc_ng_organism.cc_cue_occurrence) and hands it to the wheel's watch beside cue_source. The outcome's
+#       status follows the wheel: "continued", "lost", "presented_only", "no_occurrence", "ends_no_open_arrival",
+#       "ends_again" and "ends_lost" are GONE with what they counted; new: begun_unwatched, begun_no_channel,
+#       parts_unheld {no_channel, not_held, no_record}, parts_carrying_more_than_one_occurrence, cues_no_occurrence,
+#       queue_steps_without_pass, void_line_replaced. An eighth void kind is said (void_line).
+# Why:  design s32 Part A: the tuner holds an occurrence by its number and reads the line's record; a cue names the
+#       occurrence, never "the newest arrival of the cause".
+# How:  read-only names; the cue's occurrence is one more optional argument.
 # [2026-12-26 01:22] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the END of an occurrence (brief addendum 4, law review 19d)
 # What: tuning_stats outcome["arrivals"]: "interrupted" (pieces of a restored occurrence, said with each landing) is
 #       GONE with the field it counted; new: ended_complete, ended_interrupted, ends_no_open_arrival, ends_again,
@@ -559,6 +569,8 @@ class SurfacingMonitor:
         # [2026-12-25 17:22, second outside review of the landing, finding 4]
         "void_cues_full": "the arrival was told it is the cue of more nodes than its record keeps (if this rises the "
                           "queue's own step is not running while showings go on: a stalled clock, LAW 8)",
+        # [2026-12-26, design s32 Part A]
+        "void_line": "the arrival line was replaced under the hold (a checkpoint's line was put in its place)",
     }
 
     @staticmethod
@@ -760,18 +772,24 @@ class SurfacingMonitor:
             "arrivals": {
                 # [2026-12-26 00:10] nobody says an arrival: it BEGINS where the first piece of a hand-over to the arrival
                 # line lands (its occurrence), and a later piece of that hand-over CONTINUES it
-                "begun": begun, "continued": c.get("continued", 0), "refused": c["refused"],
+                "begun": begun, "refused": c["refused"],
                 "dropped_at_cap": c["dropped"],
-                "lost": c.get("lost", 0), "presented_only": c.get("presented_only", 0),
-                # a landing with a channel that the arrival line did not release (the line is off): no arrival
-                "no_occurrence": c.get("no_occurrence", 0),
-                # [2026-12-26, brief addendum 4] THE ENDS the arrival line stated, as the queue took them: closed an
-                # open arrival ("complete": its last piece was released; "interrupted": the line was replaced or
-                # its release broke off); found no arrival open (the occurrence began nothing here); came for an
-                # arrival already ended; never reached the queue (their arrival stays open until a load)
+                # [2026-12-26, design s32 Part A] records the pass saw begin and took no hold for: no open watch
+                # met them; they state no channel (nothing is read of them)
+                "begun_unwatched": c.get("begun_unwatched", 0), "begun_no_channel": c.get("begun_no_channel", 0),
+                # parts whose occurrence the queue does not hold, by what the record says; parts that carry the bit
+                # (distinct occurrences contributed to the firing: credited to the one carried, counted here)
+                "parts_unheld": {"no_channel": c.get("parts_no_channel", 0), "not_held": c.get("parts_not_held", 0),
+                                 "no_record": c.get("parts_no_record", 0)},
+                "parts_carrying_more_than_one_occurrence": c.get("parts_ambiguous", 0),
+                # showings whose cue named a cause and no occurrence (kept nowhere); queue steps the delivery pass
+                # did not come before (nothing is read on them)
+                "cues_no_occurrence": c.get("cues_no_occurrence", 0),
+                "queue_steps_without_pass": c.get("queue_steps_without_pass", 0),
+                # [2026-12-26, design s32 Part A] how the HELD occurrences ended, read from the line's record at
+                # settlement ("complete": its last piece was released; "interrupted": the line was replaced or its
+                # release broke off)
                 "ended_complete": c.get("ended_complete", 0), "ended_interrupted": c.get("ended_interrupted", 0),
-                "ends_no_open_arrival": c.get("ends_no_open_arrival", 0), "ends_again": c.get("ends_again", 0),
-                "ends_lost": c.get("ends_lost", 0),
                 # [addendum 5] an interrupted arrival reads no absence: (watch, arrival) pairs where the watch took
                 # no part in an interrupted arrival and so left it out of its count of arrivals met
                 "watches_left_an_interrupted_arrival_out": c.get("interrupted_left_out", 0),
@@ -797,6 +815,7 @@ class SurfacingMonitor:
                 "void_checkpoint_loaded": c["void_load"], "void_queue_switched_off": c["void_off"],
                 "void_report_not_whole": c["void_partial"], "void_reader_changed": c["void_reader"],
                 "void_cue_record_full": c.get("void_cues_full", 0),
+                "void_line_replaced": c.get("void_line", 0),
                 "parts_counted": c["parts_counted"], "parts_own_cue": c["parts_cue"],
                 "parts_for_a_gone_node": c["parts_stale"], "parts_for_no_open_arrival": c["parts_no_arrival"],
                 "parts_after_the_response": c["parts_after_response"],
@@ -825,23 +844,28 @@ class SurfacingMonitor:
             "firings_not_reported": c["fires_unreported"], "reports_repeated": c["repeat_reports"],
             "watches_met_no_arrival": c["no_arrival"]}
 
-    def note_shown(self, node_ids: List[str], learn: bool = True, cue_source: Optional[int] = None) -> int:
+    def note_shown(self, node_ids: List[str], learn: bool = True, cue_source: Optional[int] = None,
+                   cue_occurrence: Optional[int] = None) -> int:
         """[2026-11-24] The host actually showed these nodes (whichever path surfaced them): have each watched for
         its window, so what becomes of it is scored (engagement_scores). An explicit host call, never made from a
         read. `learn`: these nodes were ranked by the salience weights (the fired reading), so their outcomes also
         teach the weights' tuner; False = scored only (a node another path chose, e.g. the cue-driven recall).
         Returns how many watches were added; 0 while the self-tuning queue is not running.
         [2026-12-21] `cue_source`: the number of the cause of the cue these were shown for (the host has it from
-        cc_ng_organism.cc_cue_cause); the tuner leaves out what that cause itself brings up afterwards."""
+        cc_ng_organism.cc_cue_cause); the tuner leaves out what that cause itself brings up afterwards.
+        [2026-12-26, design s32 Part A] `cue_occurrence`: the number the arrival line gave the cue's own hand-over
+        (cc_ng_organism.cc_cue_occurrence). The tuner holds occurrences by number: a cue with a cause and no
+        occurrence is counted there (cues_no_occurrence) and leaves nothing out."""
         nodes = self._selftune_store()
         if nodes is None or not node_ids:
             return 0
         ids = [str(n) for n in node_ids if n]
         ts = int(getattr(self._graph, 'timestep', 0))
         cue = None if cue_source is None else int(cue_source)
+        occ = None if cue_occurrence is None else int(cue_occurrence)
         if not learn:
             try:
-                return int(nodes.sf_watch(ids, ts, cue))
+                return int(nodes.sf_watch(ids, ts, cue, occ))
             except TypeError:
                 self._note_old_wheel()
                 return int(nodes.sf_watch(ids))
@@ -856,7 +880,7 @@ class SurfacingMonitor:
         hes = self._graph.hyperedges
         he_arg = hes if (he_cls is not None and isinstance(hes, he_cls)) else None
         try:
-            return int(watch(nodes, he_arg, ids, ts, cue))
+            return int(watch(nodes, he_arg, ids, ts, cue, occ))
         except TypeError:
             self._note_old_wheel()
             return int(watch(nodes, he_arg, ids, ts))

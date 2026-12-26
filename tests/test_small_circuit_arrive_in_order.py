@@ -1,4 +1,8 @@
 # ---- Changelog ----
+# [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
+# What: the store's arrive_hand answers (pieces, the occurrence): the five raw calls read the pieces.
+# Why:  design s32 Part A: the line hands the number of the hand-over back to the host.
+# How:  nothing else changed.
 # [2026-12-25 08:37] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the silent step (law check 16, condition 1)
 # What: a piece with nothing in it keeps its step: five cases (between two pieces; first; after the last; an arrival
 #       with no usable piece; saved and restored; beside another arrival). The two cases that pinned empty pieces as
@@ -464,7 +468,7 @@ def test_a_current_that_is_not_a_finite_amount_is_left_out_and_counted(monkeypat
     s = _st(g)
     assert (s["items_without_current_left_out"], s["silent_steps_released"], s["items_landed"]) == (2, 2, 1)
     # past the engine's own check, at the store itself
-    assert g.synapses.arrive_hand([[("a", float("inf")), ("b", float("nan")), ("d", -2.0)]], 7, 1, 1, 0.0) == 0
+    assert g.synapses.arrive_hand([[("a", float("inf")), ("b", float("nan")), ("d", -2.0)]], 7, 1, 1, 0.0)[0] == 0
     assert _st(g)["items_refused_no_usable_current"] == 3
 
 
@@ -539,10 +543,10 @@ def test_the_store_says_apart_why_it_refused_an_arrival(monkeypatch):
     import ng_tract
     st = ng_tract.SynapseStore()
     assert st.arrive_is_on() is False
-    assert st.arrive_hand([[("a", 1.0)]], 7, 1, 1, 0.0) == 0            # not in force
+    assert st.arrive_hand([[("a", 1.0)]], 7, 1, 1, 0.0)[0] == 0            # not in force
     st.arrive_set_on(True)
-    assert st.arrive_hand([[("a", 1.0)]], None, 1, 1, 0.0) == 0         # no cause mark held
-    assert st.arrive_hand([[("a", 1.0)]], 7, 1, 1, 0.0) == 0
+    assert st.arrive_hand([[("a", 1.0)]], None, 1, 1, 0.0)[0] == 0         # no cause mark held
+    assert st.arrive_hand([[("a", 1.0)]], 7, 1, 1, 0.0)[0] == 0
     n = st.arrive_stats(0.0)
     assert (n[0][17], n[0][7], n[0][16], n[3]) == (1, 2, 0, 0)
     with pytest.raises(ValueError):
@@ -580,7 +584,7 @@ def test_two_arrivals_of_one_unnamed_cause_are_one_cause_after_a_restore(monkeyp
     _run(g, 1)
     ((ea,),) = _events(g, "a")
     assert ea[1] >= 2 ** 31
-    assert g.synapses.arrive_hand(_pieces(g, "c", "d"), int(ea[1]), 1, 1, time.monotonic()) == 2   # the same cause
+    assert g.synapses.arrive_hand(_pieces(g, "c", "d"), int(ea[1]), 1, 1, time.monotonic())[0] == 2   # the same cause
     path = str(tmp_path / "mind.msgpack")
     g.checkpoint(path)
     h = _mind(monkeypatch)

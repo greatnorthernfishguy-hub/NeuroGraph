@@ -1,4 +1,11 @@
 # ---- Changelog ----
+# [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
+# What: a seventh case (the host is given the number of its cue's own hand-over and the showing names it:
+#       cc_arrive, cc_cue_occurrence, note_shown(cue_occurrence=)); the rig switches the regulator's cause ledger on
+#       again after a restore, as the host does (a restore makes the node store anew and the line holds every
+#       piece without the ledger: the random lives then ended with pieces waiting).
+# Why:  design s32 A3 ("arrive_hand returns the number to the host; the host hands it with the showing").
+# How:  the organism rig of test_cause_record_saved for the seventh case.
 # [2026-12-26 09:38] DudeMan CC (Claude Fable 5.2, laptop; the re-form, the form of the brief's addenda 6 to 8) -- CREATE
 # What: the six tests owed BEFORE the arrival part's new form is built (self-tuner outcome design, section 32, A5):
 #       1 the model-based invariant test over random sequences of hand-over, release, a piece that marks nothing, the
@@ -49,6 +56,7 @@ def _cold(path):
     g.restore(path)
     mark = T._marked(g)
     mon = T._mon(g)
+    g.nodes.set_cause_ledger(True)      # as _line_mind: the line releases nothing without the regulator's ledger
     return g, mark, mon
 
 
@@ -216,6 +224,7 @@ def test_over_random_lives_an_occurrence_begins_once_is_held_while_read_and_keep
             while g.synapses.arrive_holding():
                 g.synapses.arrive_hold(False)
             g.synapses.arrive_set_on(True)
+            g.nodes.set_cause_ledger(True)      # a restore makes the node store anew: the host switches it on again
             rows = one.read_line(g, where)
             # a record that came back not yet begun can begin, once, on this mind
             can_begin += sum(1 for r in rows if r[5] == PROMPT and not r[7])
@@ -435,3 +444,40 @@ def test_a_part_driven_through_a_cell_that_holds_an_older_causes_mark_is_counted
     by = _scores(mon)
     assert (by["n05"]["arrivals"], by["n05"]["taken_part"]) == (1, 1), \
         "the part was turned away: parts by door %r" % (a.get("parts_other_door"),)
+
+
+# 7. the host is handed the number of its cue's own hand-over (section 32, A3: "arrive_hand returns the number to
+#    the host; the host hands it with the showing")
+def test_the_host_is_given_the_number_of_its_cues_own_hand_over_and_the_showing_names_it(monkeypatch):
+    """The engine's one caller of the line (cc_arrive) is answered (pieces, the occurrence). It still returns the
+    pieces; the number of a NUDGE handed over with a channel is kept by cause for the host, as the line gave it,
+    and read by cc_cue_occurrence(graph, text). The deposit of the same turn (its own hand-over, no channel) and a
+    nudge with no channel are not the cue's; the same text handed over again is a new occurrence, and the cue is
+    that one."""
+    import cc_ng_organism as org
+    import test_cause_record_saved as R
+    g = R._mind(monkeypatch, line=True)
+    text = "what the prompt said"
+    name = org.cc_turn_id_of_text(text)
+    assert org.cc_cue_occurrence(g, text) is None
+    pieces = [[(n, 1.6 * float(g.nodes[n].threshold))] for n in ("a", "c")]
+    assert org.cc_arrive(g, pieces, source=name, door="edge", hand="nudge", channel="prompt") == 2
+    occ = org.cc_cue_occurrence(g, text)
+    row = g.synapses.arrive_export()[-1]
+    assert occ and occ == row[6] and row[0] == org.cc_cue_cause(text) and row[5] == PROMPT
+    assert org.cc_arrive(g, [[("b", 1.0)]], source=name, door="edge", hand="deposit") == 1
+    assert org.cc_cue_occurrence(g, text) == occ                    # the deposit is not the cue
+    other = "a text no hook gave"
+    assert org.cc_arrive(g, [[("b", 1.0)]], source=org.cc_turn_id_of_text(other), door="edge", hand="nudge") == 1
+    assert org.cc_cue_occurrence(g, other) is None                  # no channel: no arrival, no number kept
+    assert org.cc_arrive(g, pieces, source=name, door="edge", hand="nudge", channel="prompt") == 2
+    again = org.cc_cue_occurrence(g, text)
+    assert again > occ and again == g.synapses.arrive_export()[-1][6]
+    # and the monitor hands the number to the wheel's watch: a cue with its occurrence is kept, one without is counted
+    mon = T._mon(g)
+    g.step()
+    assert mon.note_shown(["b"], learn=False, cue_source=org.cc_cue_cause(text), cue_occurrence=again) == 1
+    a = _arr(mon)
+    assert a["cues_no_occurrence"] == 0
+    assert mon.note_shown(["c"], learn=False, cue_source=org.cc_cue_cause(other)) == 1
+    assert _arr(mon)["cues_no_occurrence"] == 1

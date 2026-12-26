@@ -1,4 +1,12 @@
 # ---- Changelog ----
+# [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
+# What: the rig follows the form: an arrival is held only while a watch is open (helpers _onlook; _usual shows the
+#       mind's last node meanwhile), and a cue is the OCCURRENCE the line gave its hand-over (_hand_over, _occ; the
+#       cue's own experience is handed over before the showing, silent pieces keeping its step). The mark's report
+#       is taken in the delivery pass every step: a stall of the queue's own step throws no report away, and a step
+#       with no mark is void as "no report" (was "not read whole").
+# Why:  self-tuner outcome design s32 Part A (no watch, no hold; a cue carries its occurrence; one pass).
+# How:  each case keeps what it showed; only how the rig brings the arrival and the cue about changed.
 # [2026-12-22 21:45] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, #1308; FOURTH outside review; law review 20626) -- the named status read
 # What: markers are keyed on NodeStore.sf_arrival_status (the tuple getters are gone); _why reads the keys plainly.
 #       New: a response read by two cause marks is void and said by its cause; a wheel without the status read gives
@@ -176,7 +184,33 @@ def _arrive(g, cause, nid=None):
     True when the line took the hand-over."""
     if nid is None:
         nid = sorted(g.nodes.keys())[-1]
-    return g.synapses.arrive_hand([[(nid, 1e-6)]], cause, 1, 1, 0.0, 1) == 1
+    return _hand_over(g, cause, [[nid]]) != 0
+
+
+_OCC = {}       # (the graph, the cause) -> the number the line gave the newest hand-over these helpers made under it
+
+
+def _hand_over(g, cause, pieces):
+    """[2026-12-26, the new form] ONE hand-over to the arrival line on the prompt's channel: `pieces` in order, each
+    a list of node ids given next to no current (an empty piece is a silent step: it keeps its step and begins
+    nothing). Returns the OCCURRENCE number the line gave it (0: refused)."""
+    k, occ = g.synapses.arrive_hand([[(nid, 1e-6) for nid in piece] for piece in pieces], cause, 1, 1, 0.0, 1)
+    if k:
+        _OCC[(id(g), cause)] = occ
+    return occ if k else 0
+
+
+def _occ(g, cause):
+    """The occurrence the newest hand-over under `cause` was given: what a host hands with a showing whose cue it
+    is (SurfacingMonitor.note_shown(cue_occurrence=)); the host has it from cc_ng_organism.cc_cue_occurrence."""
+    return _OCC[(id(g), cause)]
+
+
+def _onlook(g, mon):
+    """[2026-12-26, the new form] No watch, no hold: the queue reads an occurrence only while something is being
+    shown. A test whose arrivals come before its own showing (to give nodes a usual rate) has the mind's last node,
+    which takes no part in anything, shown meanwhile: opened again whenever its watch has run out."""
+    mon.note_shown([sorted(g.nodes.keys())[-1]], learn=False)
 
 
 def _landed(g, cause, nid=None):
@@ -192,15 +226,21 @@ def _bring(g, mark, nid, cause):
     _warm(g, nid, 1.60)
 
 
-def _usual(g, mark, nid, times=3):
-    """[2026-12-22] Before any showing: `times` experiences arrive and the node takes part in each, so its usual
-    rate of taking part in an arrival is high (its own count on its own columns)."""
+def _usual(g, mark, mon, nid, times=3):
+    """[2026-12-22] Before the test's showing: `times` experiences arrive and the node takes part in each, so its
+    usual rate of taking part in an arrival is high (its own count on its own columns).
+    [2026-12-26, the new form] The queue holds an occurrence only while a watch is open (no watch, no hold: nothing
+    is counted on any node for an arrival nobody was shown before). So something is being shown here: the mind's
+    last node, which takes no part; its own outcome is read away at the end."""
     g.step()                                            # an arrival said before the queue's first step is void
     for i in range(times):
+        _onlook(g, mon)
         _bring(g, mark, nid, 500 + 10 * int(nid[-2:], 36) + i)
         _steps(g, 3)                                    # it fires, and is past its refractory steps for the next
     _steps(g, 75)                                       # [2026-12-22] their responses are over: each is settled, and
                                                         # only a settled arrival is on the node's own count
+    _steps(g, 40)                                       # and the onlooker's watch is closed
+    mon.engagement_scores(drain=True)
 
 
 def _trace_sum(scores_from, closes_at, expiry=30.0):
@@ -249,7 +289,9 @@ def test_engagement_is_graded_against_the_nodes_own_rate():
     g = _graph()
     mark = _marked(g)
     mon = _mon(g)
-    _usual(g, mark, "n01")                              # a node that takes part in most arrivals
+    _usual(g, mark, mon, "n01")                            # a node that takes part in most arrivals
+    base = mon.tuning_stats()                           # (the helper's own onlooker: scored once, took no part)
+    assert (base["total_scored"], base["total_engaged"], base["total_unused"]) == (1, 0, 0)
     _warm(g, "n00", 0.90)
     _warm(g, "n01", 0.90)
     g.step()
@@ -260,7 +302,7 @@ def test_engagement_is_graded_against_the_nodes_own_rate():
     res = g.step()
     assert "n00" in res.fired_node_ids
     st = mon.tuning_stats()
-    assert (st["total_scored"], st["threshold_ratio"], st["watching"]) == (0, 0.72, 2)   # nothing moves yet
+    assert (st["total_scored"] - 1, st["threshold_ratio"], st["watching"]) == (0, 0.72, 2)   # nothing moves yet
     _steps(g, 110)                                       # their watches close
     by = {s["node_id"]: s for s in mon.engagement_scores()}
     assert by["n00"]["fires"] == 1 and 0.8 < by["n00"]["excess"] < 1.0      # one firing, weighted by the trace
@@ -270,7 +312,7 @@ def test_engagement_is_graded_against_the_nodes_own_rate():
     assert by["n01"]["engagement"] == pytest.approx(by["n01"]["excess"] / 2.0)
     assert by["n00"]["source"] == "queue"
     st = mon.tuning_stats()
-    assert (st["total_scored"], st["total_engaged"], st["total_unused"], st["watching"]) == (2, 1, 1, 0)
+    assert (st["total_scored"] - 1, st["total_engaged"], st["total_unused"], st["watching"]) == (2, 1, 1, 0)
     assert st["threshold_ratio"] == pytest.approx(
         0.72 + by["n00"]["engagement"] * ENGAGE - by["n01"]["engagement"] * EXPIRE, abs=1e-12)
     out = st["outcome"]
@@ -329,11 +371,16 @@ def test_the_cues_own_cause_an_older_cause_and_an_unmarked_firing_count_nothing(
     g.step()
     mark.seed(g.nodes, ["n08"], g.timestep, 5)          # cause 5 is laid on n08 BEFORE the showing; n08 is still quiet
     g.step()
-    assert mon.note_shown(["n05", "n06", "n07", "n08"], learn=False, cue_source=7) == 4
+    # [2026-12-26, the new form] the cue is an OCCURRENCE: the two hand-overs are made first (each begins with a
+    # silent step, so both land at the second step from here) and the four are shown for the second one, by the
+    # number the line gave it
+    assert _hand_over(g, 9, [[], ["n05"]])              # a later cause
+    assert _hand_over(g, 7, [[], ["n06"]])              # the cue's own experience
+    assert mon.note_shown(["n05", "n06", "n07", "n08"], learn=False, cue_source=7, cue_occurrence=_occ(g, 7)) == 4
     g.step()
     assert mark.seed(g.nodes, ["no-such-node"], g.timestep, 5) == 0     # a laying that marks nothing is no laying
-    _bring(g, mark, "n05", 9)                           # a later cause
-    _bring(g, mark, "n06", 7)                           # the cue's own cause, laid again
+    _warm(g, "n05", 1.60)                               # fires as the later cause lands on it
+    _warm(g, "n06", 1.60)                               # fires as the cue's own cause lands on it
     _warm(g, "n07", 1.60)                               # fires with no cause at all
     _warm(g, "n08", 1.60)                               # fires under the cause laid before the showing
     res = g.step()
@@ -381,7 +428,7 @@ def test_a_node_with_nothing_showable_is_passed_over_at_the_read():
 def _one_unused_outcome(g, mark, mon):
     """A queued node that usually takes part stays quiet when an experience arrives: the ratio moves up by its
     shortfall."""
-    _usual(g, mark, "n00")
+    _usual(g, mark, mon, "n00")
     _warm(g, "n00", 0.90)
     g.step()
     _warm(g, "n00", 0.05)
@@ -511,7 +558,7 @@ def _shown_half_brought_up(g, mark, mon, learn):
     # a later cause brings the excitable ones up: ONE experience ([12-26] one hand-over whose piece names them all;
     # a hand-over each would be twelve arrivals under one cause)
     up = [nid for i, nid in enumerate(shown) if i % 2 == 0]
-    assert g.synapses.arrive_hand([[(nid, 1e-6) for nid in up]], 9, 1, 1, 0.0, 1) == 1
+    assert g.synapses.arrive_hand([[(nid, 1e-6) for nid in up]], 9, 1, 1, 0.0, 1)[0] == 1
     for nid in up:
         _warm(g, nid, 1.60)
     _steps(g, 110)
@@ -655,14 +702,15 @@ def test_only_a_later_arrival_reaching_a_shown_node_scores_above_zero():
     g.step()                                            # (an arrival said before the queue's first step is void)
     for i, nid in enumerate(("a", "b", "c", "d")):      # each has the same usual rate: it took part in 3 of 12 arrivals
         for j in range(3):
+            _onlook(g, mon)                             # (no watch, no hold: something is being shown meanwhile)
             _bring(g, mark, nid, 600 + 10 * i + j)
             _steps(g, 3)
-    _steps(g, 70)                                       # those responses are over
-    assert mon.note_shown(["a", "b", "c", "d"], learn=False, cue_source=7) == 4
-    g.step()
+    _steps(g, 110)                                      # those responses are over, and the onlooker's watches closed
+    # (b) the cue's own experience is handed over, and the four are shown for it: the line gave it its number
+    _bring(g, mark, "b", 7)
+    assert mon.note_shown(["a", "b", "c", "d"], learn=False, cue_source=7, cue_occurrence=_occ(g, 7)) == 4
+    g.step()                                            # it lands and b fires: the arrival b was shown FOR
     for k in range(33):
-        if k == 0:
-            _bring(g, mark, "b", 7)                     # (b) the cue's own cause again
         if k in (0, 4, 8, 12):
             _bring(g, mark, "later", 9 + k)             # (c) later turns arrive on THEIR node; c is reached
         if k in (4, 14, 24):
@@ -670,7 +718,7 @@ def test_only_a_later_arrival_reaching_a_shown_node_scores_above_zero():
         g.step()
     _steps(g, 80)                                       # the responses they met are over: the watches are scored
     # (the host's showings; a node that fired may also have entered the queue and been watched there, apart)
-    by = {s["node_id"]: s for s in mon.engagement_scores() if s["source"] == "shown"}
+    by = {s["node_id"]: s for s in mon.engagement_scores() if s["source"] == "shown" and s["node_id"] in "abcd"}
     assert set(by) == {"a", "b", "c", "d"}
     assert all(0.15 < by[n]["usual_rate_per_arrival"] < 0.35 for n in by)
     assert by["c"]["fires"] == 4 and by["c"]["excess"] > 1.0   # in four arrivals, where one in four is usual
@@ -696,12 +744,16 @@ def test_a_cue_cannot_earn_credit_through_a_node_another_cause_marked():
     g.create_synapse("x", "y", weight=2.0, delay=1)
     mon = _mon(g)
     g.step()
-    assert mon.note_shown(["y"], learn=False, cue_source=7) == 1
+    # [2026-12-26, the new form] the cue is an OCCURRENCE: both hand-overs are made first (the line gives each its
+    # number; a silent piece keeps its step and begins nothing), and y is shown for the second one
+    assert _hand_over(g, 99, [[], [sorted(g.nodes.keys())[-1]]])     # another experience; y takes no part
+    assert _hand_over(g, 7, [[], [], [], [], [], [], ["p"]])         # the cue's own: p, then x, then y
+    assert mon.note_shown(["y"], learn=False, cue_source=7, cue_occurrence=_occ(g, 7)) == 1
     g.step()
-    _arrive(g, 99)                                      # another experience arrives; y takes no part
+    g.step()                                            # 99 lands
     mark.seed(g.nodes, ["x"], g.timestep, 9)            # a later cause marks x (x stays quiet; y is not reached)
     _steps(g, 6)                                        # longer than the mark looks back
-    _bring(g, mark, "p", 7)                             # the cue's own cause: p, then x, then y
+    _warm(g, "p", 1.60)                                 # the cue's own cause lands on p at the next step
     fired = set()
     for _ in range(4):
         fired |= set(g.step().fired_node_ids)
@@ -726,7 +778,7 @@ def test_what_a_cause_brought_a_queued_node_is_left_out_when_that_cause_becomes_
     g.step()
     # its part is on that arrival's own record, on nothing else yet: the response is still going on
     assert mon.tuning_stats()["outcome"]["counted_later"] == 0
-    assert mon.note_shown(["n00"], cue_source=7) == 1   # ... and the host then shows it for that same prompt
+    assert mon.note_shown(["n00"], cue_source=7, cue_occurrence=_occ(g, 7)) == 1   # ... and the host then shows it for that same prompt
     _arrive(g, 99)                                      # another experience arrives; n00 takes no part in it
     _steps(g, 110)
     scores = mon.engagement_scores()
@@ -769,7 +821,9 @@ def test_when_the_queues_own_step_stops_running_an_arrivals_parts_wait_and_it_is
     out = mon.tuning_stats()["outcome"]
     arr = out["arrivals"]
     assert (arr["begun"], arr["settled"], arr["void"], arr["parts_counted"]) == (2, 2, 0, 2)
-    assert out["watches_closed_broken"] == 0 and out["counted_later"] == 2 and out["reports_thrown_away"] >= 1
+    # [2026-12-26, the new form] the mark's report is taken in the mind's delivery pass, which runs whether or not
+    # the queue's own step does: nothing waits and no report is thrown away in the stall
+    assert out["watches_closed_broken"] == 0 and out["counted_later"] == 2 and out["reports_thrown_away"] == 0
     assert mon.tuning_stats()["watching"] == 0
 
 
@@ -828,6 +882,7 @@ def test_a_void_arrival_is_said_out_loud_once_by_its_cause_and_not_again_at_ever
     _marked(g)
     mon = _mon(g)
     g.step()
+    _onlook(g, mon)                                     # [12-26] no watch, no hold: something is being shown
     _landed(g, 99)
     g.synapses.set_cause_mark(None)                     # nothing reads the response
     _steps(g, 110)
@@ -848,6 +903,7 @@ def test_arrivals_left_open_while_the_queues_step_does_not_run_are_said_at_the_n
     _marked(g)
     mon = _mon(g)
     g.step()
+    _onlook(g, mon)                                     # [12-26] no watch, no hold: something is being shown
     _landed(g, 99)
     with caplog.at_level("WARNING", logger="neurograph.ces.surfacing"):
         mon.sync_tuning()
@@ -1037,7 +1093,8 @@ def test_a_stall_costs_the_watches_open_through_it_nothing_of_an_arrivals_outcom
     out = mon.tuning_stats()["outcome"]
     assert out["watches_closed_broken"] == 0 and "watches_closed_unread" not in out
     assert (out["arrivals"]["begun"], out["arrivals"]["settled"], out["arrivals"]["void"]) == (2, 2, 0)
-    assert out["reports_thrown_away"] >= 1 and out["counted_later"] == 1     # n05's part in the arrival said in the stall
+    # [2026-12-26, the new form] the delivery pass takes the mark's report every step: nothing is thrown away
+    assert out["reports_thrown_away"] == 0 and out["counted_later"] == 1     # n05's part in the arrival said in the stall
 
 
 # ---- [2026-12-22 22:26] the cause mark keeps its marks when the store repacks its rows ----
@@ -1108,16 +1165,20 @@ def test_a_cues_own_cause_earns_nothing_whichever_watch_of_the_node_was_opened_f
     """Finding 2. Shown for cue 7, and in the queue: the cue's own cause then fires it. Neither watch gains, in
     either order of opening, and the entry ratio does not move."""
     g, mark, mon = _shown_mind()
+    # [2026-12-26, the new form] the cue is an OCCURRENCE: both hand-overs are made first (silent steps keep their
+    # place: the other experience lands at the second step from here, the cue's own at the third) and the showing
+    # names the second
+    assert _hand_over(g, 99, [[], [sorted(g.nodes.keys())[-1]]])     # another experience; n05 takes no part
+    assert _hand_over(g, 7, [[], [], ["n05"]])
     if host_first:
-        assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+        assert mon.note_shown(["n05"], learn=False, cue_source=7, cue_occurrence=_occ(g, 7)) == 1
     _warm(g, "n05", 0.90)
     g.step()
     assert _ids(mon) == ["n05"]
     if not host_first:
-        assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
-    _arrive(g, 99)                                      # another experience; n05 takes no part
+        assert mon.note_shown(["n05"], learn=False, cue_source=7, cue_occurrence=_occ(g, 7)) == 1
     g.step()
-    _bring(g, mark, "n05", 7)
+    _warm(g, "n05", 1.60)
     assert "n05" in g.step().fired_node_ids
     _steps(g, 110)
     scores = mon.engagement_scores()
@@ -1145,9 +1206,10 @@ def test_a_step_with_neither_a_queue_step_nor_a_report_leaves_the_watch_unscored
     _steps(g, 110)
     assert mon.engagement_scores() == []
     out = mon.tuning_stats()["outcome"]
-    # [12-26] void: the same mark, put back, reports the steps it missed in one report (not read whole). Before, the
-    # arrival was said to the queue and a FRESH mark was its first reader: the same hole was counted as a gap.
-    assert _why(out) == (0, 0, 1, 1) and out["counted_later"] == 0
+    # [12-26] void. [the new form] The mark's report is taken in the mind's delivery pass, every step: the step
+    # with no mark is a pass with no report, and the arrival is void for THAT (before: the same mark, put back,
+    # reported the missed steps in one report, and it was void as "not read whole").
+    assert _why(out) == (1, 0, 0, 1) and out["counted_later"] == 0
 
 
 @needs_third_review
@@ -1240,12 +1302,15 @@ def test_a_recent_seed_that_a_cues_link_fires_answers_the_cue():
     through a link strong enough to fire it by itself. What drove that firing is the cue, and it earns nothing."""
     g, mark, mon = _shown_mind()
     g.create_synapse("n01", "n05", weight=2.0, delay=1)
-    assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    # [2026-12-26, the new form] the cue's own experience is handed over first (a silent step, then n01) and the
+    # showing names the number the line gave it
+    assert _hand_over(g, 7, [[], ["n01"]])
+    assert mon.note_shown(["n05"], learn=False, cue_source=7, cue_occurrence=_occ(g, 7)) == 1
     g.step()
     _arrive(g, 99)
     mark.seed(g.nodes, ["n05"], g.timestep, 9)
     _warm(g, "n05", 0.01)
-    _bring(g, mark, "n01", 7)
+    _warm(g, "n01", 1.60)
     assert "n01" in g.step().fired_node_ids
     assert "n05" in g.step().fired_node_ids
     assert mark.driven(g.nodes, ["n01", "n05"]) == [7, 7]
@@ -1266,9 +1331,12 @@ def test_a_link_answers_for_a_seeds_firing_only_once_what_it_sent_has_arrived(de
     drove it. With a delay of 5 nothing of it has arrived: the stimulation (9) drove it, and it earns."""
     g, mark, mon = _shown_mind()
     g.create_synapse("n01", "n05", weight=2.0, delay=delay)
-    assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    # [2026-12-26, the new form] the cue's own experience is handed over first (a silent step, then n01) and the
+    # showing names the number the line gave it
+    assert _hand_over(g, 7, [[], ["n01"]])
+    assert mon.note_shown(["n05"], learn=False, cue_source=7, cue_occurrence=_occ(g, 7)) == 1
     g.step()
-    _bring(g, mark, "n01", 7)
+    _warm(g, "n01", 1.60)
     assert "n01" in g.step().fired_node_ids
     _bring(g, mark, "n05", 9)
     assert "n05" in g.step().fired_node_ids
@@ -1287,7 +1355,12 @@ def test_cues_do_not_pile_up_along_overlapping_showings_of_one_node():
     eight for none. Every one of the 25 is scored; none is closed for holding too many cues."""
     g, mark, mon = _shown_mind()
     for i in range(25):
-        assert mon.note_shown(["n05"], learn=bool(i % 2), cue_source=(100 + i) if i < 17 else None) == 1
+        if i < 17:
+            # [2026-12-26, the new form] a cue is an occurrence: its own experience is handed over, then shown for
+            assert _hand_over(g, 100 + i, [[sorted(g.nodes.keys())[-1]]])
+            assert mon.note_shown(["n05"], learn=bool(i % 2), cue_source=100 + i, cue_occurrence=_occ(g, 100 + i)) == 1
+        else:
+            assert mon.note_shown(["n05"], learn=bool(i % 2)) == 1
         _arrive(g, 900 + i)                             # something arrives inside every one of them
         _steps(g, 16)
     _steps(g, 110)
@@ -1313,7 +1386,8 @@ def test_a_step_nobody_read_is_a_hole_however_soon_after_the_showing(before):
     g.synapses.set_cause_mark(mark)                     # [12-26] the SAME mark again: a fresh one is another reader (void for that, not for the gap)
     _steps(g, 110)
     assert mon.engagement_scores() == []
-    assert _why(mon.tuning_stats()["outcome"]) == (0, 0, 1, 1)    # void: [12-26] the mark's report after the hole did not read the response whole
+    # void. [12-26, the new form] the step with no mark is a delivery pass with no report: void for THAT
+    assert _why(mon.tuning_stats()["outcome"]) == (1, 0, 0, 1)
 
 
 
@@ -1330,11 +1404,17 @@ def _played(links, stim, end, ref=None, pre_ref=None):
         g.nodes[nid].refractory_period = r
     for pre, w, d in links:
         g.create_synapse(pre, "n05", weight=w, delay=d)
-    assert mon.note_shown(["n05"], learn=False, cue_source=7) == 1
+    # [2026-12-26, the new form] the cue is ONE occurrence: everything the cue's cause (7) stimulates in this play
+    # is one hand-over, made before the showing, each piece in the place of its step (a silent piece keeps its
+    # step); the showing names the number the line gave it. Every other cause is handed over at its own step.
+    cue_at = {t: [nid for nid, cause in entries if cause == 7] for t, entries in stim.items()}
+    cue_at = {t: ids for t, ids in cue_at.items() if ids}
+    assert _hand_over(g, 7, [cue_at.get(t, []) for t in range(1, max(cue_at) + 1)])
+    assert mon.note_shown(["n05"], learn=False, cue_source=7, cue_occurrence=_occ(g, 7)) == 1
     fired = ()
     for t in range(2, end + 1):
         for nid, cause in stim.get(t - 1, []):
-            if cause is None:
+            if cause is None or cause == 7:
                 _warm(g, nid, 1.6)
             else:
                 _bring(g, mark, nid, cause)
@@ -1388,12 +1468,21 @@ def test_a_cue_given_past_the_limit_is_still_a_cue(cause, earns):
     seventeenth cue (116) is a cue's own, as one under the sixteenth is; one under a cause that was never a cue
     earns."""
     g, mark, mon = _shown_mind()
+    # [2026-12-26, the new form] a cue is an OCCURRENCE: the seventeen cues' own experiences are handed over first
+    # (the line gives each its number). The one this case fires the node under lands on it at the nineteenth step
+    # from here; the others stay waiting on the line beyond the end of this test.
     for i in range(17):
-        assert mon.note_shown(["n05"], learn=False, cue_source=100 + i) == 1
+        lands = ([[]] * 18 + [["n05"]]) if cause == 100 + i else ([[]] * 400 + [["n05"]])
+        assert _hand_over(g, 100 + i, lands)
+    for i in range(17):
+        assert mon.note_shown(["n05"], learn=False, cue_source=100 + i, cue_occurrence=_occ(g, 100 + i)) == 1
         g.step()
     assert mon.note_shown(["n05"], learn=True) == 1
     g.step()
-    _bring(g, mark, "n05", cause)
+    if cause < 117:
+        _warm(g, "n05", 1.60)                           # the cue's own experience lands on it now
+    else:
+        _bring(g, mark, "n05", cause)
     assert "n05" in g.step().fired_node_ids
     _steps(g, 110)
     learned = [s for s in mon.engagement_scores() if s["excess"] > 0.5]
@@ -1418,9 +1507,9 @@ def test_a_showing_before_the_minds_first_step_is_not_moved_over_a_step_nobody_r
     g.synapses.set_cause_mark(mark)                     # [12-26] the SAME mark again: a fresh one is another reader (void for that, not for the gap)
     _steps(g, 110)
     assert mon.engagement_scores() == []
-    # [12-26] void either way: the mark's report after the hole did not read the response whole (when the arrival
-    # was SAID, before the queue's first step, the two cases differed: no report / a gap)
-    assert _why(mon.tuning_stats()["outcome"]) == (0, 0, 1, 1)
+    # [12-26] void either way. [the new form] The step with no mark is a delivery pass with no report: void for
+    # THAT (before: the mark's report after the hole did not read the response whole)
+    assert _why(mon.tuning_stats()["outcome"]) == (1, 0, 0, 1)
 
 
 # ---- [2026-12-26, the re-form] the door no longer SAYS an arrival (cc_ng_organism.cc_surfacing_arrived and
@@ -1477,6 +1566,7 @@ def test_a_response_read_by_two_cause_marks_is_void_and_said_by_its_cause(caplog
     _marked(g)
     mon = _mon(g)
     g.step()
+    _onlook(g, mon)                                     # [12-26] no watch, no hold: something is being shown
     assert _arrive(g, 99)
     _steps(g, 3)
     g.synapses.set_cause_mark(NF.ng_tract.EvokedMark(max_depth=1, window=2, lookback=1))
@@ -1503,6 +1593,7 @@ def test_a_full_restore_with_a_response_going_on_counts_it_void_and_the_status_s
     g.step()
     path = str(tmp_path / "c.msgpack")
     g.checkpoint(path)
+    _onlook(g, mon)                                     # [12-26] no watch, no hold: something is being shown
     assert _arrive(g, 99)
     _steps(g, 3)
     g.restore(path)

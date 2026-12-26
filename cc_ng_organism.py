@@ -3,6 +3,14 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
+# What: cc_arrive takes (pieces, occurrence) from the line's arrive_hand and still returns the pieces; the number of a
+#       NUDGE handed over with a channel is kept by cause for the host (graph "_cc_cue_occurrence", the newest 64) and
+#       read by cc_cue_occurrence(graph, text). Status: the mark's occurrence_ends_* (its own list of ends, removed)
+#       gives way to provenance_* (what firings carry); the line's counts 27 to 37 are named for the record.
+# Why:  design s32 Part A: "arrive_hand returns the number to the host; the host hands it with the showing". The mark
+#       holds no ends any more: the line's record is the one place an end is written.
+# How:  the host's map is the number it was handed, nothing derived; needs the wheel whose arrive_hand answers a pair.
 # [2026-12-26 01:22] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the END of an occurrence (brief addendum 4, law review 19d)
 # What: status only. The arrival line's new counts are named (arrive_ends_stated_complete, ..._interrupted_line_replaced,
 #       ..._interrupted_release_broke_off, arrive_ends_not_stated_no_cause_mark, arrive_pieces_released_as_a_remainder,
@@ -5610,6 +5618,15 @@ def cc_cue_cause(text) -> int:
     return _cc_source_id(cc_turn_id_of_text(text))
 
 
+def cc_cue_occurrence(graph, text):
+    """[2026-12-26, design s32 Part A] The number of the OCCURRENCE a cue of exactly this text was handed over as:
+    what the arrival line answered when the cue's own nudge was handed to it (cc_arrive). None when no such
+    hand-over was made on this graph (the line off or refused, no channel stated, or more than 64 cues since).
+    For a host that tells the surfacing tuner which occurrence was the cue's own (note_shown(cue_occurrence=))."""
+    kept = getattr(graph, "__dict__", {}).get("_cc_cue_occurrence")
+    return kept.get(cc_cue_cause(text)) if isinstance(kept, dict) else None
+
+
 def cc_cause_carries(graph, mark, ids, source) -> list:
     """[2026-12-13] One bool per id: does the node carry the cause `source` ("tonic" or a turn id) at this step.
     Raises on failure: the caller (the Tonic's read) counts it and logs it, and goes on without narrowing.
@@ -5724,11 +5741,11 @@ def cc_cause_stats(graph, lock_wait_s=None) -> dict:
             out["door_events_let_go_ring_full"], out["act_events_let_go_ring_full"] = int(_da), int(_dc)
         # [2026-12-25, law review 11 condition 5] what each record lost when every mark was let go with events still
         # held (the mind emptied or loaded again): said, never silent. Absent on a wheel without the read.
-        # [2026-12-26, brief addendum 4] the ends of occurrences as the mark holds them (written by the line alone)
-        _es = getattr(_mk, "end_stats", None)
+        # [2026-12-26, design s32 A7] firings read, by what they carry (the mark keeps no ends: the line's record does)
+        _es = getattr(_mk, "provenance_stats", None)
         if _es is not None:
             for _k, _v in _es().items():
-                out["occurrence_ends_" + _k] = int(_v)
+                out["provenance_firings_" + _k] = int(_v)
         _ps = getattr(_mk, "presented_stats", None)
         if _ps is not None:
             # [condition 6] cells a stimulation was presented to whose charge did not move: in the event, not marked
@@ -6104,11 +6121,15 @@ _CC_ARRIVE_KEYS = ("arrivals_handed_over", "pieces_handed_over", "items_handed_o
                    "holds_let_go_never_taken", "causes_given_a_fresh_number",
                    "arrivals_whose_cause_was_set_aside_mark_replaced",
                    "silent_steps_handed_over", "silent_steps_released",
-                   # [2026-12-26, brief addendum 4] 27 to 34: the ends the line stated, by exit; remainders; holds
-                   "ends_stated_complete", "ends_stated_interrupted_line_replaced",
-                   "ends_stated_interrupted_release_broke_off", "ends_not_stated_no_cause_mark",
-                   "pieces_released_as_a_remainder", "remainders_ended",
-                   "begun_arrivals_that_sat_through_a_hold_or_off_step", "steps_begun_arrivals_sat_held_or_off")
+                   # [2026-12-26, design s32 Part A] 27 to 37: the record's ends, by exit (occurrences with a
+                   # channel); end writes refused (the record had ended); pieces of an ended record; holds; the
+                   # records the pass dropped; what a restore did with saved records
+                   "ends_complete", "ends_interrupted_line_replaced",
+                   "ends_interrupted_release_broke_off", "end_writes_refused_already_ended",
+                   "pieces_released_from_an_ended_record", "ended_records_whose_last_piece_went",
+                   "begun_arrivals_that_sat_through_a_hold_or_off_step", "steps_begun_arrivals_sat_held_or_off",
+                   "records_dropped_ended_and_unheld", "records_restored_already_begun_not_read",
+                   "saved_records_not_put_back_no_piece")
 # [2026-12-26, the re-form] None: a place in the store's list that nothing writes any more and that is not shown:
 # "steps held by a declined step" and "steps held: the mark was busy". The native delivery cannot decline now, and a
 # mark held from outside the step is raised (delivery_mark_busy_raised), so the line is never held for either.
@@ -6237,11 +6258,21 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None, channel=None) ->
             if _ch and not hasattr(mark, "channel_stats"):
                 _CC_DOOR_COUNTS["channel_not_recorded_this_wheel"] += 1
                 _ch = 0
+            _src = _cc_source_id(key) if key is not None else None
             if _ch:
-                return int(graph.synapses.arrive_hand(out, _cc_source_id(key) if key is not None else None, dn, hn,
-                                                      time.monotonic(), _ch))
-            return int(graph.synapses.arrive_hand(out, _cc_source_id(key) if key is not None else None, dn, hn,
-                                                  time.monotonic()))
+                got = graph.synapses.arrive_hand(out, _src, dn, hn, time.monotonic(), _ch)
+            else:
+                got = graph.synapses.arrive_hand(out, _src, dn, hn, time.monotonic())
+            # [2026-12-26, design s32 Part A] the line answers (pieces queued, the occurrence's number; 0, 0 refused)
+            k, occ = int(got[0]), int(got[1])
+            if k and occ and _ch and _src is not None and hn == _CC_HANDS["nudge"]:
+                # the number the host was handed for its cue's own nudge: kept as handed, by cause, the newest 64
+                kept = graph.__dict__.setdefault("_cc_cue_occurrence", {})
+                kept.pop(_src, None)
+                kept[_src] = occ
+                while len(kept) > 64:
+                    kept.pop(next(iter(kept)))
+            return k
         finally:
             if lock is not None:
                 lock.release()
