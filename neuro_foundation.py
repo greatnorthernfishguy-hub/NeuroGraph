@@ -1,3 +1,8 @@
+# [2026-12-25 16:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 1 REJECT) -- findings 1, 5
+# What: (1) _delay_to_python empties only the currents in the store (delay_clear(keep_caused=True)): what each current
+#       carries stays for the step it lands on. (5) the restore turns the cause record's rows back INSIDE its guard:
+#       a record that cannot be read is dropped, said and counted, and the restore goes on.
+# Why:  outside review of the whole landing diff. Tests: tests/test_cause_record_saved.py (4 new cases).
 # [2026-12-25 15:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25) -- no Python firing line on a native node store
 # What: Graph.step's step 4: on a native node store the nodes are fired by NodeStore.fire and by nothing else. The
 #       fall back to _fire_python when fire() said False is REMOVED; a False (an older wheel) raises RuntimeError.
@@ -6469,7 +6474,15 @@ class Graph:
         declined): same ticks, same (id, current) entries."""
         for t, entries in self.synapses.delay_export():
             self._delay_buffer.setdefault(t, []).extend(entries)
-        self.synapses.delay_clear()
+        # [2026-12-25 16:30, outside review of the landing, finding 1] only the currents move to this side: what each
+        # one CARRIES (its cause, the store's own record beside the queue) stays in the store, and the next step the
+        # native delivery takes lands it. Before, the clearing emptied that record too, so one declined step took
+        # the cause from every current still on its way. A wheel whose clearing takes no such word has no such
+        # record kept apart from it: as before.
+        try:
+            self.synapses.delay_clear(keep_caused=True)
+        except TypeError:
+            self.synapses.delay_clear()
         self.__dict__["_prop_is_native"] = False
 
     def _receiver_theta_args(self) -> Tuple[float, bool]:
@@ -11574,7 +11587,18 @@ class Graph:
         _rec_said = _rec is not None or not data.get("incremental")
         if _lived_in is not None and _rec_said:
             import time as _time   # local: the module namespace stays as it was
-            _mark, _flight = self._cause_record_in(_rec or {})
+            # [2026-12-25 16:30, outside review of the landing, finding 5] the rows are turned back INSIDE the guard:
+            # a row that cannot be read (short, a current that is no number, no table at all) raised out of the
+            # restore after the graph was rebuilt, and the host's load path then took the whole restore as failed.
+            # Such a record is dropped, said and counted; the restore goes on with an empty record.
+            try:
+                _mark, _flight = self._cause_record_in(_rec or {})
+            except Exception as exc:  # noqa: BLE001
+                self.__dict__["_cause_record_dropped_at_restore"] = (
+                    int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
+                logger.error("restore: the checkpoint's cause record cannot be read (%s: %s): it is DROPPED; the "
+                             "restore goes on without it", type(exc).__name__, exc)
+                _mark, _flight = self._cause_record_in({})
             _line = ([(int(a[0]), int(a[1]), int(a[2]), float(a[3]),
                        [[(str(n), float(c)) for n, c in piece] for piece in a[4]]) for a in _arr_rows]
                      if (_arr_in is not None and _line_said) else None)
