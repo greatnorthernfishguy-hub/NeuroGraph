@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-26 04:10] DudeMan CC (Claude Fable 5.2, laptop; the re-form, part B) -- ckpt_bytes reads a native save's currents in flight back into "delay_buffer" for the byte compare (tests/ckpt_one_section.py: the re-form keeps them in ONE section, "in_flight"; the dict store and the frozen bases keep the old place); the incremental compare leaves "in_flight" out (the bases' incrementals never held the currents). Why: the whole suite of 12-26, about thirty byte-comparison files failing on the candidate alone.
 # [2026-10-07] Claude (lane sleep-observe) — test_purge_is_never_called_by_the_engine: by intent, the engine's one
 #   sleep_cycle call is sleep_observe's shadow.sleep_cycle() (the real sleep on a private copy; never the live graph).
 # [2026-10-07] Claude (lane sleep-prearm) — workload(..., compete=True): the want-hub competition call every 10 rounds can
@@ -86,12 +87,15 @@ def pw_state(g):
     return [(nid, sorted((k, P(v)) for k, v in n.pred_weights.items())) for nid, n in g.nodes.items()]
 
 
+from ckpt_one_section import as_before_one_section   # noqa: E402  [2026-12-26] currents in flight, one section
+
+
 def ckpt_bytes(g):
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "c.msgpack")
         g.checkpoint(p)
         with open(p, "rb") as f:
-            return f.read()
+            return as_before_one_section(f.read())   # [2026-12-26] the re-form: see tests/ckpt_one_section.py
 
 
 def restore(mode, b):

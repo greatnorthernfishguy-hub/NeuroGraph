@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-26 04:10] DudeMan CC (Claude Fable 5.2, laptop; the re-form, part B) -- ckpt_bytes reads a native save's currents in flight back into "delay_buffer" for the byte compare (tests/ckpt_one_section.py: the re-form keeps them in ONE section, "in_flight"; the dict store and the frozen bases keep the old place); the incremental compare leaves "in_flight" out (the bases' incrementals never held the currents). Why: the whole suite of 12-26, about thirty byte-comparison files failing on the candidate alone.
 # [2026-12-25 13:55] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the incremental compare leaves out the keys the frozen
 #   base predates ("arrival_line" since 12-25 04:14, "cause_record" since today), after asserting they hold nothing.
 #   Why: the branch's incremental save always says them; the byte compare with the base failed on the key set alone.
@@ -137,12 +138,15 @@ def seeded(seed, fn, uuid_stream=0):
         uuid.uuid4 = saved
 
 
+from ckpt_one_section import as_before_one_section   # noqa: E402  [2026-12-26] currents in flight, one section
+
+
 def ckpt_bytes(g):
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "c.msgpack")
         g.checkpoint(p)
         with open(p, "rb") as f:
-            return f.read()
+            return as_before_one_section(f.read())   # [2026-12-26] the re-form: see tests/ckpt_one_section.py
 
 
 def restore(kind, b):
@@ -456,6 +460,8 @@ def test_incremental_and_subgraph(seed):
         # [2026-12-25 13:55] keys the frozen base predates (the arrival line, the cause record): on the branch only,
         # and holding nothing in this rig. Taken out so the two saves are compared on what both write.
         assert inc.pop("arrival_line", []) == [] and not NF.Graph._cause_record_holds(inc.pop("cause_record", {}))
+        # [2026-12-26] and the currents in flight (the re-form's one section): the base's incremental never held them
+        inc.pop("in_flight", None)
         sub = g.extract_subgraph(pick)
         sub["extraction_metadata"]["missing_nodes"].sort()
         for d in (inc, sub):
