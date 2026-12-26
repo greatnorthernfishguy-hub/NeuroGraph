@@ -44,6 +44,13 @@ Usage::
 #     moment per chunk on whatever step the lock fell; order is learned only from pieces on successive steps.
 #   How: the current handed is this parser's own nudge value; the old nudge stays for hosts without the line and
 #     is removed at the line's go-live (law review 12 condition 5).
+# [2026-12-25 17:29] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; outside review of the landing, round 2 REJECT) -- finding 1
+#   What: feed(text, source, before=None): `before` is called on the parser's own thread just before the text first
+#         touches the mind. feed() says whether the text was queued (True / False; it returned None).
+#   Why:  the host said a prompt's arrival on a thread of its own, which could wait for the step lock while the
+#         prompt's deposit went ahead and stimulated the mind first; and said on the hook's thread, the hook waited
+#         for the step lock. The worker that makes the first contact is this one: it says the arrival itself.
+#   How:  the entry is ("text", text, source, before) only when `before` is given; every other entry is as before.
 # [2026-12-25 07:44] DudeMan CC (Claude Fable 5.2, laptop; SQ11; door set, fifth outside review findings 10 and 11)
 #   What: _nudge_nodes classes each cell once per batch (charged, or presented and unmoved; never both), and hands the
 #     observer the presented cells in the form its signature takes (keyword, or third positional).
@@ -239,20 +246,31 @@ class StreamParser:
 
     # ── Public API ─────────────────────────────────────────────────────
 
-    def feed(self, text: str, source: Any = None) -> None:
+    def feed(self, text: str, source: Any = None, before: Any = None) -> bool:
         """Queue text for asynchronous processing.
 
         Non-blocking.  If the queue is full, the oldest item is NOT
         dropped — the caller blocks briefly.  This provides natural
         backpressure to prevent unbounded memory growth.
+
+        [2026-12-25, second outside review of the landing, finding 1] `before`: called once, with nothing, on the
+        parser's own thread just before this text first touches the mind (its chunks are cut and nudged after it
+        returns). The host says there what must be said before the first contact; the caller of feed() waits for
+        nothing. Not called for a text that is dropped (queue full, parser stopped or paused). Returns whether
+        the text was queued (it returned None).
         """
         if self._stopped:
-            return
+            return False
         try:
             # [2026-12-07] with a source the piece is queued with it; without one the entry is the bare text, as before
-            self._queue.put_nowait(text if source is None else ("text", text, source))
+            if before is not None:
+                self._queue.put_nowait(("text", text, source, before))
+            else:
+                self._queue.put_nowait(text if source is None else ("text", text, source))
+            return True
         except queue.Full:
             logger.debug("Stream parser queue full, dropping text")
+            return False
 
     def feed_items(self, items: Any, exclude: Any = None, source: Any = None) -> bool:
         """[2026-12-01] Queue pieces that are already cut and embedded: ``items`` is a list of ``(text, vector)``.
@@ -367,6 +385,15 @@ class StreamParser:
                 if isinstance(text, tuple) and text and text[0] == "text":   # [2026-12-07] feed(text, source)
                     self._cur_source = text[2]
                     self._cur_hand = "nudge"      # [2026-12-24] text as it arrives: first contact
+                    if len(text) > 3 and text[3] is not None:
+                        # [2026-12-25, finding 1] what the host must say before this text's first contact. It is
+                        # the host's own call: one that raises is said and counted, and the text still goes in.
+                        try:
+                            text[3]()
+                        except Exception as exc:  # noqa: BLE001
+                            self.__dict__["_before_failed"] = int(self.__dict__.get("_before_failed", 0)) + 1
+                            logger.warning("Stream parser: the call a host asked for before a text's first contact "
+                                           "raised (%s); the text goes in", type(exc).__name__)
                     self._process_text(text[1])
                 elif isinstance(text, tuple):   # [2026-12-01] feed_items: ("items", [(text, vector)], exclude[, source])
                     self._cur_source = text[3] if len(text) > 3 else None
