@@ -1,3 +1,12 @@
+# [2026-12-25 15:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25) -- no Python firing line on a native node store
+# What: Graph.step's step 4: on a native node store the nodes are fired by NodeStore.fire and by nothing else. The
+#       fall back to _fire_python when fire() said False is REMOVED; a False (an older wheel) raises RuntimeError.
+#       _fire_python stays for the Python dict store only.
+# Why:  self-tuner outcome design section 27, landing condition 1 (ninth outside review, finding 3; law reviewer's
+#       repair): the Python line assigns the stamp and writes no firing record, so a real firing was missing from
+#       the record the surfacing queue, its watches and the cause mark read. Josh: there is no Python fallback.
+# How:  needs the ng_tract wheel whose NodeStore.fire never declines (ng-tract-rs cc-laptop-land-20261225).
+#       tests/test_fire_no_python_line.py.
 # [2026-12-25 12:58] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11) -- the cause record is saved with the mind
 # What: a checkpoint carries "cause_record" (the cause mark's records by name and the caused currents in flight,
 #       ng_tract SynapseStore.lived_export, taken in the SAME call as the arrival line's rows); the restore hands
@@ -4646,10 +4655,20 @@ class Graph:
             # 4. Reset fired nodes and set refractory
             #    [2026-10-06] P2a: the native pass does the node writes ([2026-11-13] #1221: the spike record is the
             #    book's, appended just below)
+            #    [2026-12-25] a native node store fires its nodes itself, always: NodeStore.fire never declines (it
+            #    raises on an unknown id or a malformed argument), and the step no longer falls back to the Python
+            #    line on such a store. That line assigns the stamp and writes no firing record, so a real firing was
+            #    missing from the record the surfacing queue, its watches and the cause mark read (self-tuner
+            #    outcome design section 27, landing condition 1). _fire_python stays for the Python dict store.
             _native = getattr(self.nodes, "fire", None)
-            if _native is not None and (_native(fired_ids, self.timestep, _delta_Ca if _delta_Ca else None)
-                                        if _ca5 is None else
-                                        _native(fired_ids, self.timestep, _delta_Ca, _ca5[2])):
+            if _native is not None:
+                if not (_native(fired_ids, self.timestep, _delta_Ca if _delta_Ca else None)
+                        if _ca5 is None else
+                        _native(fired_ids, self.timestep, _delta_Ca, _ca5[2])):
+                    raise RuntimeError("NodeStore.fire declined to fire %d node(s) at step %d: this ng_tract wheel "
+                                       "is older than the engine (its fire() must never decline). There is no "
+                                       "Python firing line on a native node store."
+                                       % (len(fired_ids), self.timestep))
                 # Track recent spikes for sprouting ([2026-11-13] #1221: one call into the book's spike record)
                 self._pb.spike_append(list(fired_ids), self.timestep, 20)
             else:
