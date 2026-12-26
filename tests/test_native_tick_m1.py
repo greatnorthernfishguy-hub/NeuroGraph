@@ -1,4 +1,13 @@
 # ---- Changelog ----
+# [2026-12-25 15:40] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25) -- case (2) with the count on states the draw
+#   What: the native count now DRAWS a cell's places among partners of one step (law ruling 12b; arrival design s13;
+#     landed 12-25, Josh: "Land it"); the pre-port engine gave them in the store's order, so the eight count-on
+#     cases could not be byte-equal to it any more. A third deliberate difference, levelled like the other two:
+#     the count-on comparison with the pre-port engine is made with the feed stating NO steps, which the count
+#     places in the given order (its own declared path, counted feeds_without_steps) -- every byte must still be
+#     equal. New case (2b): with the steps stated the draw IS made (same_step_draws > 0), the run is the same
+#     twice byte for byte, and it is NOT the given-order run (so (2) and (2b) are not one test said twice).
+#   Why: the comparison is not loosened: what is levelled is one named rule, and its effect is asserted beside it.
 # [2026-11-16] DudeMan CC — second review (Grok 4.7, on ng-tract-rs 89f3ab4 / NG 08167ff), two test minors: case (7)
 #   now requires an open receiver prediction to MISS (the book's outcomes), not only to leave the table; case (9)
 #   counts the native calls of each run (sys.setprofile), so the Rust path is shown to have been taken.
@@ -99,11 +108,15 @@ def _run(mod, start, act, seed, cfg, heard):
 @pytest.mark.parametrize("seed", P1.SEEDS)
 @pytest.mark.parametrize("heard", [False, True])
 @pytest.mark.parametrize("tally", [True, False])
-def test_source_side_whole_run_equals_the_preport_engine(seed, heard, tally):
+def test_source_side_whole_run_equals_the_preport_engine(monkeypatch, seed, heard, tally):
     start = P1.built_bytes(seed)
     cfg = dict(T1050.DISUSE, prediction_threshold=0.5)   # the workload's weights predict (default bar 3.0)
     if tally:
         cfg.update(T1050.TALLY)
+        # (3) [2026-12-25] law ruling 12b: the native count draws a cell's places among partners of ONE step; the
+        # pre-port engine gave them in the store's order. Levelled: the feed states no steps, and the count then
+        # places in the given order (counted). The draw itself is case (2b) below.
+        monkeypatch.setattr(NF, "_cofire_tally_takes_steps", lambda _s: False)
     act = T1050.tally_workload(30) if tally else _plain_workload(30)
     a, (la, _), ea, ga = _run(PRE, start, act, seed, cfg, heard)
     b, (lb, _), eb, gb = _run(NF, start, act, seed, cfg, heard)
@@ -111,6 +124,31 @@ def test_source_side_whole_run_equals_the_preport_engine(seed, heard, tally):
     assert ea == eb and (len(ea) > 0) == heard                                       # every event, with its ids
     assert ga._novel_sequence_log == list(gb._novel_sequence_log)
     P1.compare(la, lb, [], [], a, b)
+    if tally and hasattr(gb.synapses, "cofire_tally_draw_seed"):
+        st = gb.synapses.provisional_stats()
+        assert st["feeds_without_steps"] > 0 and st["same_step_draws"] == 0          # levelled: no draw was made
+
+
+# (2b) [2026-12-25] the count on, the steps stated: the draw (law ruling 12b)
+@T1050.needs_window
+@pytest.mark.parametrize("seed", P1.SEEDS)
+@pytest.mark.parametrize("heard", [False, True])
+def test_source_side_with_the_count_on_the_places_are_drawn_and_the_run_is_the_same_twice(monkeypatch, seed, heard):
+    if not hasattr(NF.ng_tract.SynapseStore, "cofire_tally_draw_seed"):
+        pytest.skip("ng_tract whose count places in the store's order (no draw)")
+    start = P1.built_bytes(seed)
+    cfg = dict(T1050.DISUSE, prediction_threshold=0.5)
+    cfg.update(T1050.TALLY)
+    act = T1050.tally_workload(30)
+    a, (la, _), ea, ga = _run(NF, start, act, seed, cfg, heard)
+    b, (lb, _), eb, gb = _run(NF, start, act, seed, cfg, heard)
+    st = gb.synapses.provisional_stats()
+    assert st["same_step_draws"] > 0 and st["feeds_without_steps"] == 0              # the draw was really made
+    assert ea == eb
+    P1.compare(la, lb, [], [], a, b)                                                 # and is the same twice
+    monkeypatch.setattr(NF, "_cofire_tally_takes_steps", lambda _s: False)
+    c, (lc, _), _ec, _gc = _run(NF, start, act, seed, cfg, heard)
+    assert (la, a) != (lc, c)                                                        # not the given-order run
 
 
 def _plain_workload(rounds):

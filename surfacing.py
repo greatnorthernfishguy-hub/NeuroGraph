@@ -17,6 +17,10 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-25 15:31] DudeMan CC (Claude Fable 5.2, laptop; landing 12-25; self-tuner outcome design s27, landing condition 1)
+#   What: tuning_stats outcome: firings_refused_unknown_node, firings_over_a_value_held_aside (read with .get).
+#   Why: NodeStore.fire never declines now (ng-tract-rs cc-laptop-land-20261225); what it met instead is counted.
+#   How: the native arrival status pairs fire_unknown, fire_held_aside. Read-only.
 # [2026-12-23 11:47] DudeMan CC (Claude Fable 5.2, laptop; SQ11, #1308; law review of finding 3a) -- one count shown
 #   What: tuning_stats outcome: last_firing_stamps_assigned_no_firing_record (read with .get).
 #   Why: since ng-tract-rs cc8bf8e an assigned stamp is state and writes no firing record. The engine's two Python
@@ -725,6 +729,10 @@ class SurfacingMonitor:
                 # [2026-12-23 11:47] stamps assigned on a node with no firing (state only). Above 0 on a running
                 # mind: a Python line is firing nodes by assignment and those firings are NOT in the firing record
                 "last_firing_stamps_assigned_no_firing_record": c.get("stamps_assigned", 0),
+                # [2026-12-25] NodeStore.fire never declines: calls it refused for an id the store does not hold
+                # (raised in the step), and values held aside (not the column's type) a firing cleared or read
+                "firings_refused_unknown_node": c.get("fire_unknown", 0),
+                "firings_over_a_value_held_aside": c.get("fire_held_aside", 0),
                 "watches_closed_checkpoint_loaded": c["closed_load"],
                 "node_counts_mended": c["arr_mended"], "mind_rate": mind},
             "watches_closed_broken": c["broken"], "reports_thrown_away": c["notes_dropped"],
