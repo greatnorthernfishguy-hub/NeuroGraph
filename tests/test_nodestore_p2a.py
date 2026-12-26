@@ -292,10 +292,16 @@ def test_declines_touch_nothing_and_fallback_matches():
     # non-float parameters: the loop's arithmetic on other types is Python's to define
     assert g.nodes.decay_voltages(1) is False
     assert g.nodes.calcium_currents(0, 0.9) is False
-    assert g.nodes.fire(list(g.nodes)[:3], 5.0, None) is False
-    assert g.nodes.fire(list(g.nodes)[:3], 5, 1) is False
-    assert g.nodes.fire(["no-such-node"], 5, None) is False      # the loop raises KeyError: let it
-    assert g.nodes.fire([b"bytes-id"], 5, None) is False
+    # [2026-12-25 21:08, the landing; self-tuner outcome design s27 condition 1] fire() NEVER declines (there is no
+    # Python firing line behind it on a native store): a malformed argument raises TypeError, an unknown id raises
+    # KeyError, and in each case no node is written. These four lines asserted `is False`, the contract before.
+    # (An int calcium step is now taken as the number it is and FIRES: ng-tract-rs tests/test_fire_never_declines.py.)
+    with pytest.raises(TypeError):
+        g.nodes.fire(list(g.nodes)[:3], 5.0, None)
+    with pytest.raises(KeyError):
+        g.nodes.fire(["no-such-node"], 5, None)
+    with pytest.raises(TypeError):
+        g.nodes.fire([b"bytes-id"], 5, None)
     assert g.nodes.update_firing_ema(set(), 0) is False
     assert g.nodes.adapt_thresholds({}, 0.05, 0.001, 5) is False
     assert g.nodes.adapt_thresholds({list(g.nodes)[0]: 1}, 0.05, 0.001, 5.0) is False   # an int target of a node
