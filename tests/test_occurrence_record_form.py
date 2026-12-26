@@ -35,7 +35,7 @@
 #       status and scores), so that on the parent each fails on the fact itself. Two things have no reader on the
 #       parent and fail there on its absence: what ONE firing carries (EvokedMark.provenance: test 4's last three
 #       cases), and a release that breaks off (no way to break a release from Python: that op of test 1 is a Rust
-#       unit test beside the line, `line_record_tests`).
+#       unit test beside the line, `line_end_tests`).
 # -------------------
 import inspect
 import itertools
