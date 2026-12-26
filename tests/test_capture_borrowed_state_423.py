@@ -1,5 +1,8 @@
 """Detached canonical serializers preserve learned and temporal state without Graph startup."""
 # ---- Changelog ----
+# [2026-12-26 13:37] DudeMan CC (Claude Fable 5.2, laptop; the re-form, the new form) -- the method list names
+#   _arrival_occurrences, the reader of the arrival line's counter the save calls since engine 0901428 (all 17 cases
+#   failed on the stand-in's missing name in suite_f1; nothing of the engine is changed here).
 # [2026-12-26 07:47] DudeMan CC (Claude Fable 5.2, laptop; the re-form) -- the method list names _flight_rows, the one
 #   writer of the currents in flight that both serializers call since 12-26 04:45 (finding 9 of the outside review);
 #   without the name all 17 cases failed on a missing attribute (seen in suite_r2). Assertions unchanged.
@@ -40,7 +43,8 @@ SOURCE = Path(__file__).parents[1] / 'neuro_foundation.py'
 METHODS = {'capture_checkpoint', '_serialize_full', '_serialize_incremental',
            '_serialize_node', '_serialize_hyperedge', '_serialize_prediction_row',
            '_serialize_prediction_state', 'write_checkpoint', '_he_ps_native', '_stab_s8_bound',
-           '_arrival_line_rows', '_lived_rows', '_flight_rows', '_cause_record_holds', '_plain_rows'}
+           '_arrival_line_rows', '_arrival_occurrences', '_lived_rows', '_flight_rows', '_cause_record_holds',
+           '_plain_rows'}
 # Module-level helpers the extracted serializers call (edb08a6); taken from the real source, not faked.
 MODULE_HELPERS = {'_ckpt_id_list'}
 
