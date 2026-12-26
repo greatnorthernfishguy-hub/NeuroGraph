@@ -287,6 +287,23 @@ def test_a_save_holds_the_currents_in_flight_in_one_section_and_a_restore_does_n
     assert R._run_on(h, 6) == R._run_on(ctl, 6)     # one current lands, with its cause, at its step
 
 
+def test_the_incremental_save_and_the_full_save_write_the_same_currents_in_flight(monkeypatch):
+    """[the re-form's outside review, finding 9] A current still waiting on the Python side (an old checkpoint's,
+    not yet taken over by a step) was written by the full save into "in_flight" and left out by the incremental
+    one: two writers of one fact. Both saves call one writer."""
+    g = _flying(monkeypatch)
+    other = sorted(str(n) for n in g.nodes)[-1]
+    g._delay_buffer[int(g.timestep) + 3] = [(other, 0.25)]
+    assert len(_in_flight(g)) == 2, "the rig: one current in the store's queue, one on the Python side"
+    full = g.capture_checkpoint(CheckpointMode.FULL, detach=True)
+    inc = g.capture_checkpoint(CheckpointMode.INCREMENTAL, detach=True)
+    assert not full.get("delay_buffer")
+    flat = lambda rows: sorted((int(t), str(e[0]), float(e[1]), e[2], e[3]) for t, es in rows for e in es)  # noqa: E731
+    assert [(t, n, c) for t, n, c, _, _ in flat(full["in_flight"])] == _in_flight(g)
+    assert flat(inc["in_flight"]) == flat(full["in_flight"])
+    assert inc["in_flight"] == full["in_flight"], "one writer: the same rows in the same order"
+
+
 def test_a_delay_buffer_beside_the_one_section_is_ignored_and_counted(monkeypatch, tmp_path):
     g = _flying(monkeypatch)
     before = _in_flight(g)

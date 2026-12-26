@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-26 04:40] DudeMan CC (Claude Fable 5.2, laptop; the re-form, outside review finding 8) -- two tests: a layer value held aside on a node the step does not read stops nothing; a whole float is its int layer, and what is no layer raises only where it is read. Seen failing on wheel 785fb7e.
 # [2026-11-21] DudeMan CC (Claude Fable 5.2, laptop) -- step()'s propagation and delivery as native passes
 #   (config native_propagation_enabled; ng_tract SynapseStore.propagate_step / deliver_step; SQ10, punch #1221).
 # What: twin runs of THIS engine from the same start, same wheel, same seeded streams: side A with the key absent (the
@@ -255,6 +256,57 @@ def test_the_legacy_list_form_and_a_missing_direction():
     hd = np.arccosh(max(1.0, 1.0 + 2.0 * float(np.dot(d, d)) / max((1.0 - nx2) * (1.0 - ny2), 1e-9)))
     want = 0.5 * np.exp(-NF._GSG_MSG_DECAY * ((1.0 / max(1.0 - nx2, 1e-6)) / NF._GSG_KAPPA_L2) * hd)
     assert _close(out[0], float(want), 1e-6)
+
+
+def _sent(g):
+    assert g.synapses.propagate_step(g.nodes, ["A"], 0, None, _gsg()) == 1
+    ((_, entries),) = g.synapses.delay_export()
+    return entries[0][1]
+
+
+def test_a_layer_held_aside_on_a_node_the_step_does_not_read_stops_nothing():
+    """[the re-form's outside review, finding 8] propagate_step read EVERY layer value held aside (a diffpc_layer
+    that is not an int) as an int before it looked at what fired: 4.0 on an idle, unconnected node raised TypeError
+    on a step with no firing. The layer is read only for a node the step reads (a fired node with a direction, or
+    the receiver of one), as the Python line read it."""
+    u, v = NF.pack_poincare_dir([0.6, 0.8, 0.0]), NF.pack_poincare_dir([0.0, 0.6, 0.8])
+    want = _sent(_two_nodes(u, v))
+    for held in (4.0, "no layer at all"):
+        g = _two_nodes(u, v)
+        g.create_node(node_id="idle")
+        g.nodes["idle"].diffpc_layer = held
+        assert g.synapses.propagate_step(g.nodes, [], 0, None, _gsg()) == 0        # a step with no firing
+        assert _sent(g) == want                                                    # a step where another node fires
+        assert g.nodes["idle"].diffpc_layer == held
+
+
+def test_a_whole_float_held_as_a_layer_is_that_layer_and_what_is_no_layer_raises_only_where_it_is_read():
+    """One rule for the column: a held value is clamped as the Python line clamped it (below 0 is 0, 2 and above is
+    2), a float that is a whole number is the same layer as the int, and a value that is no layer raises TypeError
+    only when the step reads that node, before its row is reset."""
+    u, v = NF.pack_poincare_dir([0.6, 0.8, 0.0]), NF.pack_poincare_dir([0.0, 0.6, 0.8])
+
+    def sent_with(layer_a=None, layer_b=None):
+        g = _two_nodes(u, v)
+        if layer_a is not None:
+            g.nodes["A"].diffpc_layer = layer_a
+        if layer_b is not None:
+            g.nodes["B"].diffpc_layer = layer_b
+        return g
+
+    for whole, as_int in ((1.0, 1), (0.0, 0), (2.0, 2), (4.0, 2), (-3.0, 0), (2.5, 2)):
+        assert _sent(sent_with(layer_a=whole)) == _sent(sent_with(layer_a=as_int)), whole
+        assert _sent(sent_with(layer_b=whole)) == _sent(sent_with(layer_b=as_int)), whole
+    for bad in (0.5, "one"):
+        for kw in ({"layer_a": bad}, {"layer_b": bad}):
+            g = sent_with(**kw)
+            with pytest.raises(TypeError):
+                g.synapses.propagate_step(g.nodes, ["A"], 0, None, _gsg())
+            assert g.synapses.delay_export() == [], "a current was queued before the layer was found to be none"
+    # a direction-less sender reads no layer at all, its own or its receiver's (as the Python line)
+    g = _two_nodes(None, v)
+    g.nodes["B"].diffpc_layer = "one"
+    assert _sent(g) == 0.5
 
 
 def test_directions_of_different_sizes_raise_as_numpy_does():

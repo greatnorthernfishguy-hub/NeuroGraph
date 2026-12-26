@@ -89,7 +89,7 @@ class DetUUID:
         return uuid.UUID(int=self.rng.getrandbits(128), version=4)
 
 
-from ckpt_one_section import as_before_one_section   # noqa: E402  [2026-12-26] currents in flight, one section
+from ckpt_one_section import as_before_one_section, incremental_with_flight_folded   # noqa: E402  [2026-12-26] currents in flight, one section
 
 
 def ckpt_bytes(g, mode=NF.CheckpointMode.FULL):
@@ -319,8 +319,9 @@ def test_incremental_subgraph_telemetry(seed, mode):
         # [2026-12-25 13:55] keys the frozen base predates (the arrival line, the cause record): on the branch only,
         # and holding nothing in this rig. Taken out so the two saves are compared on what both write.
         assert inc.pop("arrival_line", []) == [] and not NF.Graph._cause_record_holds(inc.pop("cause_record", {}))
-        # [2026-12-26] and the currents in flight (the re-form's one section): the base's incremental never held them
-        inc.pop("in_flight", None)
+        # [2026-12-26 04:46, outside review finding 9] the currents in flight are SEEN: folded to the older shape, and
+        # beside a save that never held them, what that mind holds in flight (tests/ckpt_one_section.py)
+        incremental_with_flight_folded(inc, g)
         sub = g.extract_subgraph(set(rng.sample(list(g.nodes), 30)) | {"ghost"})
         sub["extraction_metadata"]["missing_nodes"].sort()
         import msgpack
