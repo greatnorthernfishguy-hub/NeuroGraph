@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-26 17:36] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5 finding 3) -- the seventh case: the number goes into the hand-over's own receipt
 # [2026-12-26 15:16] DudeMan CC (Claude Fable 5.2, laptop; the re-form) -- a case for when the save says the line's counter: not in
 #   a mind that never took an arrival, still there when every record has gone. Fails on engine 53f49f2 (key always).
 # [2026-12-26 13:33] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addendum 8 step 5: the findings marked)
@@ -461,30 +462,26 @@ def test_a_part_driven_through_a_cell_that_holds_an_older_causes_mark_is_counted
 # 7. the host is handed the number of its cue's own hand-over (section 32, A3: "arrive_hand returns the number to
 #    the host; the host hands it with the showing")
 def test_the_host_is_given_the_number_of_its_cues_own_hand_over_and_the_showing_names_it(monkeypatch):
-    """The engine's one caller of the line (cc_arrive) is answered (pieces, the occurrence). It still returns the
-    pieces; the number of a NUDGE handed over with a channel is kept by cause for the host, as the line gave it,
-    and read by cc_cue_occurrence(graph, text). The deposit of the same turn (its own hand-over, no channel) and a
-    nudge with no channel are not the cue's; the same text handed over again is a new occurrence, and the cue is
-    that one."""
+    """The engine's one caller of the line (cc_arrive) is answered (pieces, the occurrence). It returns the pieces and
+    puts the number in the receipt THAT hand-over was made with, and keeps it nowhere else: each hand-over of one text
+    has its own number in its own receipt. Without a channel there is no arrival and no number."""
     import cc_ng_organism as org
     import test_cause_record_saved as R
     g = R._mind(monkeypatch, line=True)
-    text = "what the prompt said"
+    text, other = "what the prompt said", "a text no hook gave"
     name = org.cc_turn_id_of_text(text)
-    assert org.cc_cue_occurrence(g, text) is None
     pieces = [[(n, 1.6 * float(g.nodes[n].threshold))] for n in ("a", "c")]
-    assert org.cc_arrive(g, pieces, source=name, door="edge", hand="nudge", channel="prompt") == 2
-    occ = org.cc_cue_occurrence(g, text)
+    first, second, none = {}, {}, {}
+    assert org.cc_arrive(g, pieces, source=name, door="edge", hand="nudge", channel="prompt", receipt=first) == 2
     row = g.synapses.arrive_export()[-1]
-    assert occ and occ == row[6] and row[0] == org.cc_cue_cause(text) and row[5] == PROMPT
-    assert org.cc_arrive(g, [[("b", 1.0)]], source=name, door="edge", hand="deposit") == 1
-    assert org.cc_cue_occurrence(g, text) == occ                    # the deposit is not the cue
-    other = "a text no hook gave"
-    assert org.cc_arrive(g, [[("b", 1.0)]], source=org.cc_turn_id_of_text(other), door="edge", hand="nudge") == 1
-    assert org.cc_cue_occurrence(g, other) is None                  # no channel: no arrival, no number kept
-    assert org.cc_arrive(g, pieces, source=name, door="edge", hand="nudge", channel="prompt") == 2
-    again = org.cc_cue_occurrence(g, text)
-    assert again > occ and again == g.synapses.arrive_export()[-1][6]
+    assert first == {"occurrence": row[6]} and row[0] == org.cc_cue_cause(text) and row[5] == PROMPT
+    assert org.cc_arrive(g, [[("b", 1.0)]], source=org.cc_turn_id_of_text(other), door="edge", hand="nudge",
+                         receipt=none) == 1
+    assert none == {}
+    assert org.cc_arrive(g, pieces, source=name, door="edge", hand="nudge", channel="prompt", receipt=second) == 2
+    again = second["occurrence"]
+    assert again > first["occurrence"] == row[6] and again == g.synapses.arrive_export()[-1][6]
+    assert not hasattr(org, "cc_cue_occurrence") and "_cc_cue_occurrence" not in g.__dict__
     # and the monitor hands the number to the wheel's watch: a cue with its occurrence is kept, one without is counted
     mon = T._mon(g)
     g.step()

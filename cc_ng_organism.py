@@ -3,6 +3,11 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-26 17:30] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 10, outside review 5 finding 3) -- cc_arrive(receipt=); the map of a cue's cause to its newest
+#   number (graph "_cc_cue_occurrence") and cc_cue_occurrence are REMOVED
+# What: the line's answer goes into the receipt the caller made for that hand-over, and is kept nowhere else here.
+# Why:  a lookup by cause at the showing gave one request another's number (both orders reproduced).
+# How:  _arrive_hand_over passes it on; tests: the daemon's test_cc_ng_daemon_cue_receipt.py.
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
 # What: cc_arrive takes (pieces, occurrence) from the line's arrive_hand and still returns the pieces; the number of a
 #       NUDGE handed over with a channel is kept by cause for the host (graph "_cc_cue_occurrence", the newest 64) and
@@ -5618,15 +5623,6 @@ def cc_cue_cause(text) -> int:
     return _cc_source_id(cc_turn_id_of_text(text))
 
 
-def cc_cue_occurrence(graph, text):
-    """[2026-12-26, design s32 Part A] The number of the OCCURRENCE a cue of exactly this text was handed over as:
-    what the arrival line answered when the cue's own nudge was handed to it (cc_arrive). None when no such
-    hand-over was made on this graph (the line off or refused, no channel stated, or more than 64 cues since).
-    For a host that tells the surfacing tuner which occurrence was the cue's own (note_shown(cue_occurrence=))."""
-    kept = getattr(graph, "__dict__", {}).get("_cc_cue_occurrence")
-    return kept.get(cc_cue_cause(text)) if isinstance(kept, dict) else None
-
-
 def cc_cause_carries(graph, mark, ids, source) -> list:
     """[2026-12-13] One bool per id: does the node carry the cause `source` ("tonic" or a turn id) at this step.
     Raises on failure: the caller (the Tonic's read) counts it and logs it, and goes on without narrowing.
@@ -6176,9 +6172,9 @@ def _cc_arrive_sync(graph, mark) -> bool:
         # [join 1] the parser's way onto the line exists exactly while the line is in force
         if ok:
             if "_arrive_hand_over" not in graph.__dict__:
-                graph.__dict__["_arrive_hand_over"] = (lambda pieces, source=None, hand=None, channel=None, _g=graph:
+                graph.__dict__["_arrive_hand_over"] = (lambda pieces, source=None, hand=None, channel=None, receipt=None, _g=graph:
                                                        cc_arrive(_g, pieces, source=source, door="edge", hand=hand,
-                                                                 channel=channel))
+                                                                 channel=channel, receipt=receipt))
         else:
             graph.__dict__.pop("_arrive_hand_over", None)
         if why is not None and _CC_ARRIVE_WARNED[0] != why:
@@ -6215,7 +6211,7 @@ def _cc_tally_seed_sync(graph) -> None:
         logger.error("_cc_tally_seed_sync failed (%r): the count's draws keep their default seed", exc)
 
 
-def cc_arrive(graph, pieces, source=None, door=None, hand=None, channel=None) -> int:
+def cc_arrive(graph, pieces, source=None, door=None, hand=None, channel=None, receipt=None) -> int:
     """[2026-12-25] Hand an arrival to the mind's arrival line: `pieces` in the ORDER THEY CAME (position is the only
     order: nothing here sorts), each a sequence of (node id, current) stimulated together. One piece is released per
     step the mind's clock takes (the store's delivery pass lays the charge, the regulator's note and the seed with
@@ -6228,7 +6224,9 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None, channel=None) ->
     said once). Takes the step lock itself (re-entrant), as a stimulation does.
     [2026-12-26 00:10] `channel` as cc_cause_seed: it goes onto the line's record and from there into each piece's event. The
     hand-over itself is the OCCURRENCE (the line numbers it; nothing here can state one): its first piece to land
-    with a channel begins an arrival for the self-tuning queue, its later pieces continue that one."""
+    with a channel begins an arrival for the self-tuning queue, its later pieces continue that one.
+    `receipt`: a dict the caller made for THIS hand-over; the line's number is put in it as "occurrence" (left out
+    when nothing was taken or no channel is recorded). The number is kept nowhere else on this side."""
     _ch = _cc_channel(graph, channel)
     try:
         lock = getattr(graph, "_step_lock", None)
@@ -6265,13 +6263,8 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None, channel=None) ->
                 got = graph.synapses.arrive_hand(out, _src, dn, hn, time.monotonic())
             # [2026-12-26, design s32 Part A] the line answers (pieces queued, the occurrence's number; 0, 0 refused)
             k, occ = int(got[0]), int(got[1])
-            if k and occ and _ch and _src is not None and hn == _CC_HANDS["nudge"]:
-                # the number the host was handed for its cue's own nudge: kept as handed, by cause, the newest 64
-                kept = graph.__dict__.setdefault("_cc_cue_occurrence", {})
-                kept.pop(_src, None)
-                kept[_src] = occ
-                while len(kept) > 64:
-                    kept.pop(next(iter(kept)))
+            if k and occ and _ch and receipt is not None:
+                receipt["occurrence"] = occ        # the answer to THIS hand-over, to the one that made it
             return k
         finally:
             if lock is not None:

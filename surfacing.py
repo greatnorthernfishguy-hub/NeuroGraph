@@ -17,6 +17,7 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-26 17:30] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 10, outside review 5 finding 3) -- a comment: where the host has the cue's number from.
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
 # What: note_shown takes cue_occurrence (the number the arrival line gave the cue's own hand-over: the host has it
 #       from cc_ng_organism.cc_cue_occurrence) and hands it to the wheel's watch beside cue_source. The outcome's
@@ -854,7 +855,7 @@ class SurfacingMonitor:
         [2026-12-21] `cue_source`: the number of the cause of the cue these were shown for (the host has it from
         cc_ng_organism.cc_cue_cause); the tuner leaves out what that cause itself brings up afterwards.
         [2026-12-26, design s32 Part A] `cue_occurrence`: the number the arrival line gave the cue's own hand-over
-        (cc_ng_organism.cc_cue_occurrence). The tuner holds occurrences by number: a cue with a cause and no
+        (what cc_arrive put in the request's receipt). The tuner holds occurrences by number: a cue with a cause and no
         occurrence is counted there (cues_no_occurrence) and leaves nothing out."""
         nodes = self._selftune_store()
         if nodes is None or not node_ids:
