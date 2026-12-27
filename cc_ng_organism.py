@@ -3,6 +3,7 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-26 23:54] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19a) -- the status names the group firings in which two occurrences met.
 # [2026-12-26 23:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19) -- the status names the bits an older save kept on its currents.
 # [2026-12-26 21:58] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- two names of the line's counts say what they count now.
 # [2026-12-26 17:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- the line's two new counts are named in the status (finding 5)
@@ -5675,6 +5676,8 @@ def cc_cause_stats(graph, lock_wait_s=None) -> dict:
         hes = getattr(graph, "hyperedges", None)
         if hasattr(hes, "cause_counts"):
             f, c, n = hes.cause_counts()
+            # the size of a declared limit: group firings in which two occurrences met (no cell they drive can see it)
+            out["groups_fired_where_two_occurrences_met"] = int(hes.cause_meetings()) if hasattr(hes, "cause_meetings") else 0
             out["groups_fired"], out["groups_fired_caused"], out["group_currents_noted"] = int(f), int(c), int(n)
         if hasattr(hes, "cause_group_lost"):
             out["group_notes_lost_mark_busy"] = int(hes.cause_group_lost())

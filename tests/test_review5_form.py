@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-26 23:54] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19a) -- a meeting inside a group is counted, and one outside the chosen cause is not.
 # [2026-12-26 23:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19) -- no bit is sent: the cases of addendum 12 that said one was are
 #   replaced by one that says neither a group nor a cell passes it on.
 # [2026-12-26 19:22] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 16) -- which node is shown for which
@@ -386,7 +387,9 @@ def test_a_group_carries_its_largest_weight_members_tuple_whatever_the_order_the
             second = light if first == heavy else heavy
             occ = {first: F._hand(g, [[first]], 970)}
             occ[second] = F._hand(g, [[second]], 970)
+            was = g.hyperedges.cause_meetings()
             assert _through_the_group(g, mark) == (970, EDGE, occ[heavy], False), (heavy, first)
+            assert g.hyperedges.cause_meetings() == was + 1      # addendum 19a: the meeting inside the group is counted
 
 
 def test_members_of_one_weight_give_the_lowest_occurrence_number():
@@ -406,6 +409,7 @@ def test_a_member_of_another_cause_than_the_chosen_one_neither_gives_the_tuple_n
     occ = F._hand(g, [["n01", "n02"]], 972)
     F._hand(g, [["n03"]], 973)
     assert _through_the_group(g, mark) == (972, EDGE, occ, False)
+    assert g.hyperedges.cause_meetings() == 0                   # one occurrence among the chosen cause's members
 
 
 def _one_with_the_bit(g):
