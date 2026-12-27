@@ -357,6 +357,8 @@ Design principles (PRD §2.1):
     - Persistence-native: all state is serializable
 
 # ---- Changelog ----
+# [2026-12-26 17:50] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- an incremental's currents in flight come back though it does not hold their receivers
+#   (finding 6); a checkpoint that names occurrences without the line's counter is said, as an error (finding 5 a). NOT RUN when written.
 # [2026-12-26 15:16] DudeMan CC (Claude Fable 5.2, laptop; the re-form, the new form) -- the full save writes "arrival_occurrences"
 #   only once the line has given a number (written always since 0901428, as 0, by a mind that never took an arrival).
 # Why:  the save's own convention for an optional section (arrival_line, cause_record: only when it holds something); the
@@ -11722,13 +11724,28 @@ class Graph:
             _tries = [(_mark, _flight)] + ([(None, _flight)] if _mark else []) + ([(_mark, [])] if _flight else []) \
                 + ([(None, [])] if (_mark and _flight) else [])
             _put = None
+            # [2026-12-26, outside review 5 finding 6] an INCREMENTAL holds the cells that changed, not the mind: a current
+            # on its way to a cell it does not hold is KEPT for it (delivered if the cell is there when it lands,
+            # dropped by the delivery if not). A full save holds every cell: there a missing receiver is gone.
+            _sparse = bool(data.get("incremental"))
+
+
+            def _refused():   # occurrences refused so far: a save named them and not the line's counter
+                _n = self.synapses.arrive_stats(0.0)[0] if hasattr(self.synapses, "arrive_stats") else ()
+                return int(_n[38]) if len(_n) > 38 else 0
+            _refused_was = _refused()
             for _m, _f in _tries:
                 try:
-                    _lived_in(self.nodes, _line, _m, _f, _now, _occ_saved)
+                    _lived_in(self.nodes, _line, _m, _f, _now, _occ_saved, _sparse)
                     _put = (_m, _f)
                     break
                 except Exception as exc:  # noqa: BLE001
                     _why = "%s: %s" % (type(exc).__name__, exc)
+            if _refused() > _refused_was:
+                # [the same review, finding 5 a] never a live format: said, and no high-water mark is guessed
+                logger.error("restore: this checkpoint names occurrences (%d) and does not say the arrival line's "
+                             "counter, so a number could be given twice: every occurrence it names is REFUSED; the "
+                             "rest of the record comes back", _refused() - _refused_was)
             if _put is None:
                 self.__dict__["_cause_record_dropped_at_restore"] = (
                     int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
@@ -11767,7 +11784,8 @@ class Graph:
                     _ts = int(_f[0])
                     if _ts <= self.timestep:
                         continue
-                    _valid = [(str(e[0]), float(e[1])) for e in _f[1] if str(e[0]) in self.nodes]
+                    _valid = [(str(e[0]), float(e[1])) for e in _f[1]
+                              if data.get("incremental") or str(e[0]) in self.nodes]
                     _carried += sum(1 for e in _f[1] if int(e[2]) != 0)
                 except Exception:  # noqa: BLE001
                     continue
