@@ -5,6 +5,8 @@
 # Why:  addendum 20: "each repair with the reviewer's own case as a behaviour test seen failing on 7e9b0ed / 1cb09e9".
 # How:  the rigs are test_occurrence_record_form's (cells, line, queue) and test_small_circuit_expect_arrived's (a group).
 # -------------------
+import threading
+
 import pytest
 
 import cc_ng_organism as org
@@ -115,6 +117,63 @@ def test_nothing_the_ring_holds_or_lets_go_changes_what_fires_what_drove_it_or_w
     assert let_go == 0 and let_go_full > 0, "the ring let nothing go: nothing was tried"
     assert [d[3] for d in plain[1]].count(1003) > 0, "n05 never fired of its own stimulation"
     assert sum(map(len, plain[0])) > 10 and plain == full
+
+
+# ---- M2, the condition on it: a seed laid after a firing's reading (the parent, 04:25 12-27)
+
+def _late_seed_life(monkeypatch, when):
+    """The group's members are stimulated under A and fire it. A seed under B is laid on both members `when`; then A goes
+    on arriving and the target does not come."""
+    g = X._mind(monkeypatch, 1)
+    mark = org.cc_cause_mark(g)
+    a = org._cc_source_id("turn-a")
+    for m in ("m1", "m2"):
+        cur = 2.0 * float(g.nodes[m].threshold)
+        assert org.cc_cause_seed(g, [m], [cur], source="turn-a", door="edge", hand="deposit") == 1
+        g.stimulate(m, cur)
+    said = []
+
+    def seed():
+        said.append(org.cc_cause_seed(g, ["m1", "m2"], [0.01, 0.01], source="turn-b", door="edge", hand="deposit"))
+    met, other = [], threading.Thread(target=seed, daemon=True)
+    asked = g._he_ps_to_native                                  # the step asks this after the reading, before the group pass
+
+    def between():
+        if when in ("another thread", "no lock") and not met:
+            met.append(mark.driven(g.nodes, ["m1", "m2"]))      # the reading has been made
+            if when == "no lock":
+                mark.seed(g.nodes, ["m1", "m2"], int(g.timestep), org._cc_source_id("turn-b"), 1, 2)
+            else:
+                other.start()
+                other.join(0.3)
+                assert other.is_alive() and not said, "a seed was laid inside a step"
+        return asked()
+    monkeypatch.setattr(g, "_he_ps_to_native", between)
+    r = g.step()
+    assert "h0" in list(r.fired_hyperedge_ids or []), "the rig's group did not fire"
+    if when == "another thread":
+        other.join(10)
+        assert met == [[a, a]] and said == [2]                  # it was held back until the step was over
+    elif when == "after the step":
+        seed()
+        assert said == [2]
+    st = X._st(g)
+    step = (mark.driven(g.nodes, ["m1", "m2"]) == [a, a], st["fired_from_the_edge"], st["fired_driven_by_a_later_cause"])
+    X._arrive(g, "other", "turn-a")
+    for _ in range(10):
+        g.step()
+    return step, X._st(g)["targets_lowered_by_an_observed_absence"], X._w(g)
+
+
+@pytest.mark.parametrize("when", ["never", "another thread", "after the step"])
+def test_a_seed_laid_after_a_firings_reading_changes_neither_its_cause_nor_what_its_group_learns(monkeypatch, when):
+    assert _late_seed_life(monkeypatch, when) == ((True, 1, 0), 1, round(1.0 - X.D, 4))
+
+
+def test_the_step_lock_is_what_keeps_a_late_seed_out(monkeypatch):
+    """(The rig's own control.) Laid between the reading and the group pass WITHOUT the lock, the same seed leaves the firing its
+    cause and takes the group's occasion away: so the case above would see it."""
+    assert _late_seed_life(monkeypatch, "no lock") == ((True, 0, 1), 0, 1.0)
 
 
 # ---- M1: made on the very stamp the queue came on at
