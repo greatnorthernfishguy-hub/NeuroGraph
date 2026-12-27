@@ -7,8 +7,8 @@
 # What: (1) a surfacing gets its queue items while a step holds the step lock for a second (fails on the landed 51fe6cb: the queue is
 #       refused after 0.2 s). (2) The three reads of the cause mark (scan, depths, sources) on many threads, with no lock, while the
 #       mind steps, the Tonic drives, saves capture, recalls sweep and cells come and go: no step call fails, no read raises,
-#       and it prints how many reads fell between two parts of one step. (3) The control: a read that does hold the mark while
-#       Python runs makes a step fail, and this rig sees it.
+#       and it prints how many reads fell between two parts of one step. (3) A surfacing read holds nothing while Python runs; the
+#       control: a read that does makes a step fail, and this rig sees it. (4) A read that fails is left out alone, counted.
 # Why:  the landing put those reads under the step lock with a bounded wait; 5 of 17 surfacings lost their whole queue.
 # How:  the real stores, the real step, the real Tonic drive. NG_STRESS_SECONDS (default 15) sets the length, NG_STRESS_NODES the size.
 # -------------------
@@ -349,11 +349,10 @@ def _line(text):
     return first + max(i for i, l in enumerate(src) if text in l)
 
 
-def test_a_read_that_holds_the_mark_while_python_runs_does_clash_and_is_seen(monkeypatch):
-    """(The rig's control.) The names are handed over by a list that runs Python as it is read: the mark is then held while
-    another thread works. If this did not fail, the case above could not see a clash either."""
+def _a_step_while(monkeypatch, read):
+    """`read` is asked with a list of names that runs Python as it is read, and a step is taken meanwhile: what the step said."""
     g, mark, mon = _mind(monkeypatch)
-    life, go = _Life(g, mark), threading.Event()
+    go, got = threading.Event(), []
 
     class Slow(collections.abc.Sequence):
         def __len__(self):
@@ -365,13 +364,27 @@ def test_a_read_that_holds_the_mark_while_python_runs_does_clash_and_is_seen(mon
             go.set()
             time.sleep(0.3)
             return "n00001"
-    t = threading.Thread(target=lambda: mark.depths(g.nodes, Slow(), 1))
+    t = threading.Thread(target=lambda: got.append(read(g, mark, Slow())))
     t.start()
     assert go.wait(5)
     try:
         g.step()
-        failed = None
+        said = None
     except RuntimeError as exc:
-        failed = str(exc)
+        said = str(exc)
     t.join(10)
-    assert failed is not None and "mark" in failed
+    assert len(got) == 1 and len(got[0]) == 2
+    return said
+
+
+@pytest.mark.parametrize("read", ["depths", "sources"])
+def test_a_surfacing_read_holds_nothing_while_python_reads_its_arguments(monkeypatch, read):
+    """[law review 23 (d)] Fails on the landed wheel d690e18: the step finds the mark held and raises."""
+    assert _a_step_while(monkeypatch, lambda g, mark, ids: getattr(mark, read)(g.nodes, ids, 1)) is None
+
+
+def test_a_read_that_does_hold_the_mark_while_python_runs_is_seen(monkeypatch):
+    """(The rig's control.) `tags` is no surfacing read and holds the mark while its arguments are read: the step fails. If it
+    did not, no case here could see a clash."""
+    said = _a_step_while(monkeypatch, lambda g, mark, ids: mark.tags(g.nodes, ids, 1))
+    assert said is not None and "mark" in said
