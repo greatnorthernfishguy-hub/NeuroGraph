@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-26 21:23] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- the rows are put back WITH the line's counter (finding 5 a).
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
 # What: the cases follow the record form. GONE with what they counted: "continued", "lost", "presented_only",
 #       "no_occurrence", the ends told to the queue, the mark's end_stats, the remainder and the fresh number of a
@@ -257,8 +258,9 @@ def test_a_record_put_back_by_a_restore_keeps_its_number_and_the_hold_it_had_is_
     rows = g.synapses.arrive_export()
     assert len(rows) == 1 and rows[0][5] == PROMPT and rows[0][6] > 0 and rows[0][7] is True
     assert rows[0][8] is not None and rows[0][9] is None  # the step it began at; no end
-    assert g.synapses.arrive_import(rows) == 2
-    assert (_line(g, 28), _line(g, 30), _line(g, 36)) == (1, 0, 1)
+    # with the line's counter, as every restore of the engine gives it: rows without it are refused their numbers
+    assert g.synapses.arrive_import(rows, None, g.synapses.arrive_occurrences()) == 2
+    assert (_line(g, 28), _line(g, 30), _line(g, 36), _line(g, 38)) == (1, 0, 1, 0)
     again = g.synapses.arrive_export()
     assert again[0][6] == rows[0][6] and again[0][7] is True and again[0][9] is None
     assert _hand(g, [["n08"]], 707) == 1                  # a new hand-over after the restore

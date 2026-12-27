@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-26 21:23] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- an entry with a channel ends with the request's receipt (finding 3).
 # [2026-12-06] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE
 # What: StreamParser._nudge_nodes reports what it nudged to the graph's optional cause observer.
 # Why:  a parser nudge is a cause (Josh 2026-12-06 "Yes, thank you."). How: the method on a stand-in parser.
@@ -252,7 +253,7 @@ def test_the_channel_a_host_states_for_a_text_is_the_fed_texts_own_while_it_is_p
     p._process_text = lambda t: order.append((t, p._cur_source, p._cur_channel))
     assert StreamParser.feed(p, "first", "S1", channel="prompt") is True
     assert StreamParser.feed(p, "second", "S2") is True
-    assert p._queue.queue[0] == ("text", "first", "S1", "prompt")
+    assert p._queue.queue[0] == ("text", "first", "S1", "prompt", None)   # (last: the request's receipt, here none)
     assert p._queue.queue[1] == ("text", "second", "S2")  # an entry without one is as before
     p._queue.put_nowait(None)
     StreamParser._process_loop(p)
