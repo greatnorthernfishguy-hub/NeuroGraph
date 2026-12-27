@@ -17,6 +17,7 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-27 04:29] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 20) -- status: made_on_the_stamp_the_queue_came_on_at.
 # [2026-12-26 21:57] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- names that lost their writer are gone (void_cue_record_full, cues_not_kept_watch_full,
 #   cue_given_after_settlement, watches_closed_broken); cues_for_no_held_arrival and made_before_the_queue_came_on are new.
 # [2026-12-26 19:22] DudeMan CC (Claude Opus 5.6, laptop; the re-form, addendum 16) -- the outcome names cues_let_go_untold.
@@ -838,6 +839,8 @@ class SurfacingMonitor:
                 # shown; made before the queue came on): counted at the next pass, no watch is touched
                 "cues_for_no_held_arrival": c.get("cues_for_no_held_arrival", 0),
                 "made_before_the_queue_came_on": c.get("made_before_on", 0),
+                # [2026-12-27, outside review 7 M1] made on the very stamp it came on at, or before the line's first pass: not taken
+                "made_on_the_stamp_the_queue_came_on_at": c.get("made_on_start", 0),
                 "watches_closed_node_replaced": c["replaced"],
                 # [2026-12-23 00:10] a queue item or cooldown whose id now names another node; and decisions the
                 # queue took by NAME because it did not know the node (should stay 0 on a running mind)
