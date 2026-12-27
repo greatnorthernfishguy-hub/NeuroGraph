@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-26 21:58] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- a saved mark keeps no stimulations: the ring's events hold them.
 # [2026-12-26 18:55] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5 finding 1) -- a saved mark's ninth member is
 #   the stimulations a firing can still answer, each [step, cause, door, occurrence]: read so here.
 # [2026-12-26 17:36] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5 finding 3) -- the seventh case: the number goes into the hand-over's own receipt
@@ -146,10 +147,8 @@ class _OneNumber:
             if len(e) > 5:
                 self.says(e[5], e[1], where + ", a saved landing")
         for s in (mark[2] if len(mark) > 2 else []):
-            if len(s) > 10:
-                for seed in s[8]:
-                    self.says(seed[3], seed[1], where + ", a saved stimulation")
-                self.says(s[10], s[5], where + ", a saved mark's drive")
+            if len(s) > 9:
+                self.says(s[9], s[5], where + ", a saved mark's drive")
         for la in (mark[5] if len(mark) > 5 else []):
             if len(la) > 11:
                 self.says(la[11], la[7], where + ", a saved landed current")

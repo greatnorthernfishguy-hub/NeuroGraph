@@ -116,11 +116,9 @@ def test_cues_for_arrivals_long_settled_and_lately_settled_leave_the_watch_alike
         mon.note_shown(["n04"], learn=False, cue_source=2111 + i, cue_occurrence=occs[111 + i])
     g.step()
     assert F._arr(mon)["cues_for_no_held_arrival"] == was + 34
-    broken = _told(mon)["watches_closed_broken"]
     F._hand(g, [["n05", "n04"]], 2500)
     T._steps(g, LIFE + 40)
     s = F._scores(mon)
-    assert _told(mon)["watches_closed_broken"] == broken
     assert [(s[n]["arrivals"], s[n]["taken_part"]) for n in ("n05", "n04")] == [(1, 1), (1, 1)]
 
 

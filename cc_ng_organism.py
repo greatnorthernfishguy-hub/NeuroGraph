@@ -3,6 +3,7 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-26 21:58] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- two names of the line's counts say what they count now.
 # [2026-12-26 17:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- the line's two new counts are named in the status (finding 5)
 # [2026-12-26 17:30] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 10, outside review 5 finding 3) -- cc_arrive(receipt=); the map of a cue's cause to its newest
 #   number (graph "_cc_cue_occurrence") and cc_cue_occurrence are REMOVED
@@ -6128,8 +6129,8 @@ _CC_ARRIVE_KEYS = ("arrivals_handed_over", "pieces_handed_over", "items_handed_o
                    "records_dropped_ended_and_unheld", "records_restored_already_begun_not_read",
                    "saved_records_not_put_back_no_piece",
                    # [2026-12-26, outside review 5 finding 5] numbers a save named without saying the line's counter;
-                   # hand-overs refused because the line has given its last number
-                   "saved_occurrences_refused_no_counter", "refused_no_number_left")
+                   # hand-overs that went in with no occurrence because the line had given its last number
+                   "saved_occurrences_refused", "handed_over_with_no_number_left")
 # [2026-12-26, the re-form] None: a place in the store's list that nothing writes any more and that is not shown:
 # "steps held by a declined step" and "steps held: the mark was busy". The native delivery cannot decline now, and a
 # mark held from outside the step is raised (delivery_mark_busy_raised), so the line is never held for either.

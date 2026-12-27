@@ -120,16 +120,7 @@ def test_one_senders_two_landings_on_one_tick_give_the_tuple_of_the_landing_the_
 
 # ---- finding 5 (b): the counter
 
-def test_the_lines_counter_at_the_top_refuses_and_never_gives_0_or_a_used_number():
-    g, mark, mon = F._line_mind()
-    g.step()
-    top = 2 ** 32 - 1
-    g.synapses.arrive_import([], None, top)
-    thr = float(g.nodes["n06"].threshold)
-    for _ in range(2):
-        got = g.synapses.arrive_hand([[("n06", 1.6 * thr)]], 920, 1, 1, 0.0, PROMPT)
-        assert tuple(got) == (0, 0), "a hand-over past the last number was taken: %r" % (got,)
-    assert g.synapses.arrive_occurrences() == top and g.synapses.arrive_export() == []
+# (what a hand-over does at the counter's top: test_review6_form.py; it is not refused any more)
 
 
 # ---- finding 6: an incremental save and its own currents in flight
@@ -165,7 +156,7 @@ def test_a_replaced_lines_void_holds_do_not_refuse_the_new_lines_first_record():
         F._hand(g, [["n06"]] + tail, 1000 + i, strength=QUIET)
     g.step()
     assert F._arr(mon)["open"] == 64
-    row = [2000, 1, 1, 0.0, [[["n08", 1.0]]], PROMPT, 5000, False, None, None]
+    row = [2000, 1, 1, 0.0, [[["n08", 1.0]]], PROMPT, 5000, False, None, None, float(g.timestep)]
     assert g.synapses.arrive_import([row], None, 5000) == 1
     T._steps(g, 2)
     a = F._arr(mon)
@@ -318,10 +309,10 @@ def test_a_cues_firing_after_its_arrival_settled_is_no_such_arrivals():
     assert F._arr(mon)["settled"] == 1
     assert mon.note_shown(["n05"], learn=False, cue_source=962, cue_occurrence=occ) == 1
     was = _out(mon)
-    assert was["arrivals"]["cue_given_after_settlement"] == 1
     assert _fires(g, "n05", 12) and F._provenance(mark, g, "n05")[2] == occ
     T._steps(g, 2)
     now = _out(mon)
+    assert now["arrivals"]["cues_for_no_held_arrival"] == 1
     assert (now["cues_own_cause"] - was["cues_own_cause"], now["no_such_arrival"] - was["no_such_arrival"]) == (0, 1)
 
 
@@ -519,7 +510,7 @@ def test_a_save_that_names_occurrences_and_no_counter_has_them_refused_and_said(
     g2.checkpoint(again)
     back = F._saved(again)
     named = [e[5] for e in back["cause_record"]["mark"][6]] + [x for s in back["cause_record"]["mark"][2]
-                                                             for x in [s[10]] + [e[3] for e in s[8]]]
+                                                             for x in [s[9]]]
     named += [e[3][7] for _, row in back["in_flight"] for e in row if e[3] is not None]
     assert named and not any(named), "occurrences of a save with no counter came back: %r" % (named,)
     assert any("occurrence" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)

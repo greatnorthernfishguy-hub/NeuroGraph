@@ -823,7 +823,7 @@ def test_when_the_queues_own_step_stops_running_an_arrivals_parts_wait_and_it_is
     assert (arr["begun"], arr["settled"], arr["void"], arr["parts_counted"]) == (2, 2, 0, 2)
     # [2026-12-26, the new form] the mark's report is taken in the mind's delivery pass, which runs whether or not
     # the queue's own step does: nothing waits and no report is thrown away in the stall
-    assert out["watches_closed_broken"] == 0 and out["counted_later"] == 2 and out["reports_thrown_away"] == 0
+    assert out["counted_later"] == 2 and out["reports_thrown_away"] == 0
     assert mon.tuning_stats()["watching"] == 0
 
 
@@ -1010,7 +1010,7 @@ def test_ordinary_stepping_leaves_no_watch_unscored():
     _steps(g, 110)
     st = mon.tuning_stats()
     assert shown == 12 and st["watching"] == 0
-    assert "watches_closed_unread" not in st["outcome"] and st["outcome"]["watches_closed_broken"] == 0
+    assert "watches_closed_unread" not in st["outcome"]
     assert st["total_scored"] == 12 + st["total_surfaced"]
 
 
@@ -1091,7 +1091,7 @@ def test_a_stall_costs_the_watches_open_through_it_nothing_of_an_arrivals_outcom
     _steps(g, 110)
     assert sorted(sc["node_id"] for sc in mon.engagement_scores()) == ["n05", "n06"]
     out = mon.tuning_stats()["outcome"]
-    assert out["watches_closed_broken"] == 0 and "watches_closed_unread" not in out
+    assert "watches_closed_unread" not in out
     assert (out["arrivals"]["begun"], out["arrivals"]["settled"], out["arrivals"]["void"]) == (2, 2, 0)
     # [2026-12-26, the new form] the delivery pass takes the mark's report every step: nothing is thrown away
     assert out["reports_thrown_away"] == 0 and out["counted_later"] == 1     # n05's part in the arrival said in the stall
@@ -1293,7 +1293,7 @@ def test_a_report_older_than_the_one_waiting_breaks_nothing():
     _steps(g, 110)
     assert [sc["node_id"] for sc in mon.engagement_scores()] == ["n05"]
     out = mon.tuning_stats()["outcome"]
-    assert out["watches_closed_broken"] == 0 and "watches_closed_unread" not in out
+    assert "watches_closed_unread" not in out
 
 
 @needs_third_review
@@ -1365,7 +1365,7 @@ def test_cues_do_not_pile_up_along_overlapping_showings_of_one_node():
         _steps(g, 16)
     _steps(g, 110)
     st = mon.tuning_stats()
-    assert st["total_scored"] == 25 and st["outcome"]["watches_closed_broken"] == 0
+    assert st["total_scored"] == 25
     assert "watches_closed_unread" not in st["outcome"]
 
 

@@ -17,6 +17,8 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-26 21:57] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- names that lost their writer are gone (void_cue_record_full, cues_not_kept_watch_full,
+#   cue_given_after_settlement, watches_closed_broken); cues_for_no_held_arrival and made_before_the_queue_came_on are new.
 # [2026-12-26 19:22] DudeMan CC (Claude Opus 5.6, laptop; the re-form, addendum 16) -- the outcome names cues_let_go_untold.
 # [2026-12-26 17:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- the outcome names what readiness from the hand-over counts (design s32 A9)
 # [2026-12-26 17:30] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 10, outside review 5 finding 3) -- a comment: where the host has the cue's number from.
@@ -570,9 +572,6 @@ class SurfacingMonitor:
         "void_reader": "the reader changed inside the response (another cause mark was put in the first one's "
                        "place, or the mark dropped its marks: another store, a clear)",
         # [2026-12-25 17:22, second outside review of the landing, finding 4]
-        "void_cues_full": "the arrival was told it is the cue of more nodes than its record keeps (if this rises the "
-                          "queue's own step is not running while showings go on: a stalled clock, LAW 8)",
-        # [2026-12-26, design s32 Part A]
         "void_line": "the arrival line was replaced under the hold (a checkpoint's line was put in its place)",
     }
 
@@ -825,7 +824,6 @@ class SurfacingMonitor:
                 "void_mark_left_a_gap": c["void_gap"], "void_no_report_in_a_queue_step": c["void_no_report"],
                 "void_checkpoint_loaded": c["void_load"], "void_queue_switched_off": c["void_off"],
                 "void_report_not_whole": c["void_partial"], "void_reader_changed": c["void_reader"],
-                "void_cue_record_full": c.get("void_cues_full", 0),
                 "void_line_replaced": c.get("void_line", 0),
                 "parts_counted": c["parts_counted"], "parts_own_cue": c["parts_cue"],
                 "parts_for_a_gone_node": c["parts_stale"], "parts_for_no_open_arrival": c["parts_no_arrival"],
@@ -835,8 +833,11 @@ class SurfacingMonitor:
                 "parts_let_go_with_void": c["void_parts"], "watches_that_met_a_void": c["void_watches"],
                 "watches_never_bound": c["unbound"], "cues_told": c["cues_told"],
                 # [addendum 16] numbers a watch kept for a hold that was not there yet and that closed with it
-                "cues_let_go_untold": c.get("cues_let_go_untold", 0), "cues_not_kept_watch_full": c.get("cues_not_kept", 0),
-                "cue_given_after_settlement": c["cue_after_response"],
+                "cues_let_go_untold": c.get("cues_let_go_untold", 0),
+                # numbers of showings for an occurrence nobody holds (settled, however long ago; void; begun with nothing
+                # shown; made before the queue came on): counted at the next pass, no watch is touched
+                "cues_for_no_held_arrival": c.get("cues_for_no_held_arrival", 0),
+                "made_before_the_queue_came_on": c.get("made_before_on", 0),
                 "watches_closed_node_replaced": c["replaced"],
                 # [2026-12-23 00:10] a queue item or cooldown whose id now names another node; and decisions the
                 # queue took by NAME because it did not know the node (should stay 0 on a running mind)
@@ -853,7 +854,7 @@ class SurfacingMonitor:
                 "firings_over_a_value_held_aside": c.get("fire_held_aside", 0),
                 "watches_closed_checkpoint_loaded": c["closed_load"],
                 "node_counts_mended": c["arr_mended"], "mind_rate": mind},
-            "watches_closed_broken": c["broken"], "reports_thrown_away": c["notes_dropped"],
+            "reports_thrown_away": c["notes_dropped"],
             "firings_not_reported": c["fires_unreported"], "reports_repeated": c["repeat_reports"],
             "watches_met_no_arrival": c["no_arrival"]}
 
