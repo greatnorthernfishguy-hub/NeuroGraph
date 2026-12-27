@@ -357,7 +357,6 @@ Design principles (PRD §2.1):
     - Persistence-native: all state is serializable
 
 # ---- Changelog ----
-# [2026-12-26 21:58] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- the refusal's line also names the rejected form's list of ends.
 # [2026-12-26 17:50] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- an incremental's currents in flight come back though it does not hold their receivers
 #   (finding 6); a checkpoint that names occurrences without the line's counter is said, as an error (finding 5 a). NOT RUN when written.
 # [2026-12-26 15:16] DudeMan CC (Claude Fable 5.2, laptop; the re-form, the new form) -- the full save writes "arrival_occurrences"
@@ -11745,9 +11744,8 @@ class Graph:
             if _refused() > _refused_was:
                 # [the same review, finding 5 a] never a live format: said, and no high-water mark is guessed
                 logger.error("restore: this checkpoint names occurrences (%d) and does not say the arrival line's "
-                             "counter, or keeps them as the rejected form did (a list of ends on the mark): every "
-                             "occurrence it names is REFUSED and no number of it is given again; the rest of the "
-                             "record comes back", _refused() - _refused_was)
+                             "counter, so a number could be given twice: every occurrence it names is REFUSED; the "
+                             "rest of the record comes back", _refused() - _refused_was)
             if _put is None:
                 self.__dict__["_cause_record_dropped_at_restore"] = (
                     int(self.__dict__.get("_cause_record_dropped_at_restore", 0)) + 1)
