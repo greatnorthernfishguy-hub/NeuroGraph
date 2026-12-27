@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 17:40] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5 finding 3; the parent 12-26 17:31) -- a plain
+#   feed(text) (Syl's call: no source, channel or receipt) queues and nudges exactly as before the receipt.
 # [2026-12-25 08:39] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE: join 1, the stream parser on the arrival line
 # What: a text fed to the parser is ONE arrival on the mind's line when the graph offers it: chunks in text order,
 #       one piece each, a chunk nothing answers to an empty piece in its place; the parser lays no charge, tells no
@@ -12,6 +14,7 @@
 import logging
 import os
 import sys
+import threading
 import types
 
 import numpy as np
@@ -273,3 +276,27 @@ def test_on_a_real_mind_a_kept_turn_s_cells_land_together_on_one_step_by_the_dep
     assert fired == {"a": [t0 + 1]}                    # two phrases met on a: 1.8 of its firing point; b and c 0.9
     s = {k[7:]: v for k, v in org.cc_cause_stats(g).items() if k.startswith("arrive_")}
     assert (s["arrivals_handed_over"], s["pieces_released"], s["items_landed"], s["pieces_by_deposit"]) == (1, 1, 3, 1)
+
+
+def test_a_plain_feed_is_queued_and_nudges_as_it_always_did():
+    """feed(text) with nothing else is how Syl's host calls the parser. The entry is the bare text, the worker lays the
+    nudge itself (no line offered), and with a line offered the hand-over is called without a channel or a receipt."""
+    import queue
+    for offered in (False, True):
+        calls = []
+
+        def hand_over(*a, **k):
+            calls.append((a, k))
+            return 1
+        nodes = {"a": _N(1.0)}
+        p, g, done = _parser(nodes, {1: [("a", 0.9)]}, hand_over=hand_over if offered else None)
+        p._queue, p._stopped, p._paused, p._lock = queue.Queue(), False, False, threading.Lock()
+        assert StreamParser.feed(p, "one") is True
+        assert list(p._queue.queue) == ["one"]                             # the bare text, no entry of ours round it
+        p._queue.put(None)                                                 # the worker's own way to stop
+        StreamParser._process_loop(p)
+        if offered:
+            assert calls == [(([[("a", 0.25)]], None, "nudge"), {})] and nodes["a"].voltage == 0.0
+        else:
+            assert calls == [] and nodes["a"].voltage == 0.25 and p._nudges_applied == 1
+        assert p._cur_receipt is None and p._cur_channel is None
