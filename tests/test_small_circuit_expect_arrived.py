@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 17:55] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 13) -- one sender landing twice under two causes: the driving
+#   cause, the group's expectation and its weight are as the rule of ng-tract-rs 59f92e4 gives them. NOT RUN when written.
 # [2026-12-25 00:35] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE: the section 5 rig of the what-arrived design
 # What: on the real native stores and the normal step, one hand-made group over m1 and m2 with the target tgt: what
 #       moves the target's weight when CC_NG_HE_EXPECT_ARRIVED is on, case by case (design 3.2's table), and that
@@ -552,3 +554,43 @@ def test_an_occasion_opened_for_a_group_with_no_target_is_counted(monkeypatch):
     st = _st(g2)
     assert st["fired_from_the_edge"] == 2 and st["occasions_opened_for_a_group_with_no_target"] == 2
     assert st["targets_lowered_by_an_observed_absence"] == 0 and st["targets_confirmed_by_an_arrival"] == 0
+
+
+def test_one_sender_landing_twice_under_two_causes_is_driven_by_the_later_landing_and_teaches_the_group_nothing(monkeypatch):
+    """[brief addendum 13] The cause that DROVE a firing is read by this rule, so how it is chosen is the mind's dynamics.
+    A relay fires under cause A and then under cause B. Its strong current (A's) and, a step later, its weak one (B's)
+    reach both members inside one look-back and fire them together. The mark they take is A's (the strongest input's);
+    what drove them is B's (the sender's LATEST landing). So the group's firing is "driven by a later cause": no
+    occasion opens, and an unrelated arrival in the window lowers nothing. (Choosing the cause by strength would say A,
+    open an occasion, and lower the target.)"""
+    g = _mind(monkeypatch, 1)
+    mark = org.cc_cause_mark(g)
+    g.create_node(node_id="relay")
+    g.nodes["relay"].refractory_period = 1
+    thr = float(g.nodes["m1"].threshold)
+    for m in ("m1", "m2"):
+        g.create_synapse("relay", m, weight=0.7 * thr, delay=2)
+
+    def relay_fires(cause):
+        cur = 2.0 * float(g.nodes["relay"].threshold)
+        assert org.cc_cause_seed(g, ["relay"], [cur], source=cause, door="edge", hand="deposit") == 1
+        g.stimulate("relay", cur)
+        assert "relay" in g.step().fired_node_ids
+
+    relay_fires("turn-a")
+    for m in ("m1", "m2"):
+        g.create_synapse("relay", m, weight=0.6 * thr, delay=1)      # only its next firing goes this way
+    assert not {"m1", "m2"} & set(g.step().fired_node_ids)
+    was = _st(g)["fired_driven_by_a_later_cause"]
+    relay_fires("turn-b")                                            # A's strong current lands on this step
+    r = g.step()                                                     # B's weak one lands: both members fire
+    assert {"m1", "m2"} <= set(r.fired_node_ids) and "h0" in list(r.fired_hyperedge_ids or [])
+    a, b = org._cc_source_id("turn-a"), org._cc_source_id("turn-b")
+    assert [mark.driven(g.nodes, [m])[0] for m in ("m1", "m2")] == [b, b]
+    assert mark.fired_source("m1", int(g.timestep), 0, g.nodes) == a
+    _arrive(g, "other", "turn-c")
+    for _ in range(WIN + 4):
+        g.step()
+    st = _st(g)
+    assert st["fired_driven_by_a_later_cause"] == was + 1 and st["fired_from_the_edge"] == 0
+    assert _w(g) == 1.0

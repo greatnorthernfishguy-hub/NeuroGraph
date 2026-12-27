@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 17:55] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 13) -- finding 2's case: the landing is the one the mark's own
+#   rule picks (the driving cause is the mind's, not this work's to change); what fails on the reviewed head is the bit.
 # [2026-12-26 17:45] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addenda 11 and 12: the form for findings 4, 7 (a) and
 #   the group) -- the two form questions become tests of the form sent; the group's and the bit's cases; the observes case
 # What: finding 4 (a deposit before first contact is counted as that; a hand-over that marks nothing releases its hold);
@@ -85,24 +87,25 @@ def test_two_quiet_seeds_then_a_firing_say_the_same_after_a_restore(tmp_path):
     assert said[1] == said[0], "uninterrupted %r, restored %r" % tuple(said)
 
 
-# ---- finding 2: the tuple and the strength are one input's
+# ---- finding 2: cause, door and occurrence are one landing's, and the bit says others contributed
 
-def test_the_tuple_is_the_strongest_landings_own_when_one_sender_lands_twice_on_one_tick():
-    """2. One relay's two currents land on one tick: the weak one of its firing under the first occurrence (a slow
-    link), the strong one of its firing under the second (a quick link). The receiver carries the strong one's
-    occurrence, and the bit: two occurrences contributed."""
+def test_one_senders_two_landings_on_one_tick_give_the_tuple_of_the_landing_the_rule_picks_and_the_bit():
+    """2, as addendum 13 corrects it. One relay's two currents land on one tick: the weak one of its firing under the first
+    occurrence (a slow link), the strong one of its firing under the second (a quick link). WHICH landing gives the
+    driving cause is the mark's own rule and is not changed (of two on one tick, the first delivered: the slow one);
+    the door and the occurrence are that same landing's; and the bit is set: two occurrences contributed."""
     g, mark, mon = F._line_mind()
     g.create_synapse("n01", "n05", weight=0.35, delay=5)
     g.create_synapse("n01", "n05", weight=0.85, delay=1)
     g.step()
     g.nodes["n01"].refractory_period = 1
-    F._hand(g, [["n01"]], 910)
+    one = F._hand(g, [["n01"]], 910)
     assert _fires(g, "n01")
     T._steps(g, 3)
-    two = F._hand(g, [["n01"]], 911)
+    F._hand(g, [["n01"]], 911)
     assert _fires(g, "n01"), "the relay did not fire a second time"
     assert _fires(g, "n05", 3), "the receiver did not fire"
-    assert F._provenance(mark, g, "n05") == (911, EDGE, two, True)
+    assert F._provenance(mark, g, "n05") == (910, EDGE, one, True)
 
 
 # ---- finding 5 (b): the counter
