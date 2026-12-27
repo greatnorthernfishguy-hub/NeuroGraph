@@ -1,6 +1,6 @@
 # ---- Changelog ----
 # [2026-12-26 17:55] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 13) -- one sender landing twice under two causes: the driving
-#   cause, the group's expectation and its weight are as the rule of ng-tract-rs 59f92e4 gives them. NOT RUN when written.
+#   cause, the group's expectation and its weight are as the rule of ng-tract-rs 59f92e4 gives them. Passes on 59f92e4.
 # [2026-12-25 00:35] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- CREATE: the section 5 rig of the what-arrived design
 # What: on the real native stores and the normal step, one hand-made group over m1 and m2 with the target tgt: what
 #       moves the target's weight when CC_NG_HE_EXPECT_ARRIVED is on, case by case (design 3.2's table), and that
@@ -561,8 +561,8 @@ def test_one_sender_landing_twice_under_two_causes_is_driven_by_the_later_landin
     A relay fires under cause A and then under cause B. Its strong current (A's) and, a step later, its weak one (B's)
     reach both members inside one look-back and fire them together. The mark they take is A's (the strongest input's);
     what drove them is B's (the sender's LATEST landing). So the group's firing is "driven by a later cause": no
-    occasion opens, and an unrelated arrival in the window lowers nothing. (Choosing the cause by strength would say A,
-    open an occasion, and lower the target.)"""
+    occasion opens, and A going on without the target lowers nothing. (Choosing the cause by strength says A, opens
+    an occasion and lowers the target: seen on a scratch build with that choice, each of the three by itself.)"""
     g = _mind(monkeypatch, 1)
     mark = org.cc_cause_mark(g)
     g.create_node(node_id="relay")
@@ -588,7 +588,7 @@ def test_one_sender_landing_twice_under_two_causes_is_driven_by_the_later_landin
     a, b = org._cc_source_id("turn-a"), org._cc_source_id("turn-b")
     assert [mark.driven(g.nodes, [m])[0] for m in ("m1", "m2")] == [b, b]
     assert mark.fired_source("m1", int(g.timestep), 0, g.nodes) == a
-    _arrive(g, "other", "turn-c")
+    _arrive(g, "other", "turn-a")                                    # A goes on arriving, and the target does not come
     for _ in range(WIN + 4):
         g.step()
     st = _st(g)
