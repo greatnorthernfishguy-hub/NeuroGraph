@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 21:54] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6) -- the racing case WAITS for a removal before
+#   each of its first five saves (it needed them and hoped for them; it failed once in suite_f4). The guard is unchanged.
 # [2026-10-07] Claude Opus 5.5 (lane guardian-1051) — #1051 reconciled synapse gate: replays + concurrency proofs
 # What: (A) replays of the real incidents through SaveGate with a scripted removal stream: 2026-10-06 staged collapse
 #   (punch-list numbers 64,327 -> 34,652 -> 21,618, and the log-derived 55,260 -> 28,691 -> 21,274), with and without
@@ -513,6 +515,7 @@ def test_real_removals_racing_saves_count_exactly(on, ws, monkeypatch):
     ng.save()
     stop = threading.Event()
     removed = []
+    NEEDED = 5                                       # save intervals that must hold a removal
 
     def remover():
         while not stop.is_set() and len(ng.graph.synapses) > 3000:
@@ -524,6 +527,13 @@ def test_real_removals_racing_saves_count_exactly(on, ws, monkeypatch):
     try:
         outs = []
         for i in range(25):
+            if i < NEEDED:
+                # what the last assertion needs, waited for and not hoped for: at least one removal between this save and
+                # the one before (a legal schedule can run several saves with none between: outside review 6)
+                had, until = len(removed), time.monotonic() + 30.0
+                while len(removed) == had and t.is_alive() and time.monotonic() < until:
+                    time.sleep(0.0005)
+                assert len(removed) > had, "the remover made no removal before save %d" % i
             outs.append(ng.save(with_receipt=bool(i % 2)))
     finally:
         stop.set()
@@ -533,7 +543,7 @@ def test_real_removals_racing_saves_count_exactly(on, ws, monkeypatch):
     assert res and all(x == 0 for x in res), res     # every logged removal in exactly one interval
     h = read_guard_history(os.path.join(ws, "checkpoints", "main.msgpack"))
     assert sum(e["explained_synapses"] for e in h[1:]) == h[0]["synapses"] - h[-1]["synapses"]
-    assert sum(1 for e in h[1:] if e["explained_synapses"] > 0) >= 5   # removals really interleaved with the saves
+    assert sum(1 for e in h[1:] if e["explained_synapses"] > 0) >= NEEDED   # removals really interleaved with the saves
 
 
 def test_real_save_requested_mid_sleep_waits_for_the_whole_pass(on, ws):
