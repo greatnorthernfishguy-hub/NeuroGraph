@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 15:20] DudeMan CC (Claude Fable 5.2, laptop; the re-form) -- the incremental comparison also takes out the arrival
+#   line's counter ("arrival_occurrences", a key the frozen base predates) after asserting it is 0.
 # [2026-12-26 04:10] DudeMan CC (Claude Fable 5.2, laptop; the re-form, part B) -- ckpt_bytes reads a native save's currents in flight back into "delay_buffer" for the byte compare (tests/ckpt_one_section.py: the re-form keeps them in ONE section, "in_flight"; the dict store and the frozen bases keep the old place); the incremental compare leaves "in_flight" out (the bases' incrementals never held the currents). Why: the whole suite of 12-26, about thirty byte-comparison files failing on the candidate alone.
 # [2026-12-25 13:55] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the incremental compare leaves out the keys the frozen
 #   base predates ("arrival_line" since 12-25 04:14, "cause_record" since today), after asserting they hold nothing.
@@ -430,6 +432,7 @@ def test_incremental_and_subgraph(mode, seed):
         # [2026-12-25 13:55] keys the frozen base predates (the arrival line, the cause record): on the branch only,
         # and holding nothing in this rig. Taken out so the two saves are compared on what both write.
         assert inc.pop("arrival_line", []) == [] and not NF.Graph._cause_record_holds(inc.pop("cause_record", {}))
+        assert inc.pop("arrival_occurrences", 0) == 0   # [2026-12-26] and the line's counter: no number given here
         # [2026-12-26 04:46, outside review finding 9] the currents in flight are SEEN: folded to the older shape, and
         # beside a save that never held them, what that mind holds in flight (tests/ckpt_one_section.py)
         incremental_with_flight_folded(inc, g)

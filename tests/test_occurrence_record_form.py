@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 15:16] DudeMan CC (Claude Fable 5.2, laptop; the re-form) -- a case for when the save says the line's counter: not in
+#   a mind that never took an arrival, still there when every record has gone. Fails on engine 53f49f2 (key always).
 # [2026-12-26 13:33] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addendum 8 step 5: the findings marked)
 # What: three direct cases, each the outside reviewer's own: finding 2 (the mark replaced between the pieces of one
 #       hand-over: it begins once), finding 6 (an occurrence that begins while nothing is shown is held by nobody),
@@ -572,3 +574,21 @@ def test_a_firing_one_of_two_open_occurrences_of_a_cause_drove_is_that_ones_part
     assert (a["begun"], a["settled"]) == (2, 2)
     s = _scores(mon).get("n05") or {}
     assert (s.get("arrivals"), s.get("taken_part")) == (2, 1), "n05's count: %r" % ((s.get("arrivals"), s.get("taken_part")),)
+
+
+def test_the_save_says_the_lines_counter_only_once_it_has_given_a_number(tmp_path):
+    """A mind that never took an arrival saves the key set it always did. One that did keeps saying the counter after
+    its last record has gone, so a restored mind never gives a number again."""
+    g, mark, mon = _line_mind()
+    g.step()
+    path = str(tmp_path / "never.msgpack")
+    g.checkpoint(path)
+    assert "arrival_occurrences" not in _saved(path)
+    number = _hand(g, [["n06"]], 995)
+    T._steps(g, 3)
+    assert number > 0 and g.synapses.arrive_export() == []       # its record has gone
+    path = str(tmp_path / "once.msgpack")
+    g.checkpoint(path)
+    assert _saved(path)["arrival_occurrences"] == number
+    g2, _, _ = _cold(path)
+    assert _hand(g2, [["n06"]], 996) > number
