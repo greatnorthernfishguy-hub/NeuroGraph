@@ -3,6 +3,7 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-26 23:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19) -- the status names the bits an older save kept on its currents.
 # [2026-12-26 21:58] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- two names of the line's counts say what they count now.
 # [2026-12-26 17:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- the line's two new counts are named in the status (finding 5)
 # [2026-12-26 17:30] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 10, outside review 5 finding 3) -- cc_arrive(receipt=); the map of a cue's cause to its newest
@@ -5873,6 +5874,8 @@ def cc_cause_stats(graph, lock_wait_s=None) -> dict:
              out["cause_restored_left_out"], out["cause_restored_in_flight"],
              out["cause_restored_in_flight_with_a_cause"]) = _n[5:14]
             out["cause_restores_that_found_no_mark"], out["cause_records_waiting_for_a_mark"] = _n[14:16]
+            # [2026-12-26, brief addendum 19] bits an older save kept on its currents: not read, counted
+            out["cause_restored_bits_ignored"] = _n[16] if len(_n) > 16 else 0
         out["cause_record_not_saved"] = int(getattr(graph, "__dict__", {}).get("_cause_record_not_saved", 0))
         # [2026-12-25 17:22, second outside review of the landing, finding 6] act events the LAST capture held (None =
         # no capture made yet): what a save wrote, read after it

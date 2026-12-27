@@ -1,7 +1,8 @@
 # ---- Changelog ----
+# [2026-12-26 23:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19) -- finding 7 and its case are gone with the bit's carry.
 # [2026-12-26 21:54] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 17) -- CREATE
-# What: the outside review 6's own cases (review6_findings.md beside the brief), written BEFORE any repair: findings 3, 4, 5, 7
-#       and 8. (2 and 6 are DECLARED LIMITS, addendum 18: the counter's top refuses; a save of a rejected build is not known.)
+# What: the outside review 6's own cases (review6_findings.md beside the brief), written BEFORE any repair: findings 3, 4, 5
+#       and 8. (7 no longer exists: no bit is sent, addendum 19. 2 and 6 are DECLARED LIMITS, addendum 18: the counter's top refuses; a save of a rejected build is not known.)
 #       Finding 1 is no fault of the code (addendum 17: the tuner's sanctioned output is the entry ratio, the three weights
 #       and the two ceilings).
 # Why:  addendum 17: "Tests first, seen failing on the reviewed heads" (Rust eee2e92, engine fc01e27).
@@ -11,7 +12,7 @@ import neuro_foundation as NF
 import test_occurrence_record_form as F
 import test_surfacing_selftune as T
 from test_occurrence_record_form import EDGE, LIFE, PROMPT
-from test_review5_form import QUIET, _fires, _one_with_the_bit
+from test_review5_form import QUIET, _fires
 
 
 def _told(mon):
@@ -112,33 +113,6 @@ def test_a_cell_shown_for_more_hand_overs_than_were_ever_kept_is_left_out_of_eve
     T._steps(g, 2)
     a = F._arr(mon)
     assert (a["begun"], a["cues_told"], a["cues_for_no_held_arrival"]) == (64, 64, 6)
-
-
-# ---- finding 7: the bit is never discarded on the way
-
-def test_the_bit_goes_on_through_a_firing_whose_chosen_landing_has_no_cause():
-    """n01 holds an old mark and fires for no reason the mark can account for: what it sends names no driving cause. It is the
-    strongest input of n05. n02, a weaker one landing with it, carries the bit. n05's firing names no cause and carries
-    the bit, and so does the next cell's."""
-    g, mark, _ = F._line_mind()
-    g.create_synapse("n01", "n05", weight=1.2, delay=1)
-    g.create_synapse("n05", "n07", weight=2.0, delay=1)
-    g.create_synapse("n03", "n02", weight=1.5, delay=1)
-    g.create_synapse("n04", "n02", weight=0.5, delay=1)
-    g.create_synapse("n02", "n05", weight=0.3, delay=1)
-    g.step()
-    assert mark.seed(g.nodes, ["n01"], g.timestep, 960, EDGE, 1) == 1
-    T._steps(g, 6)                                              # past the look-back: that stimulation answers nothing now
-    F._hand(g, [["n03"]], 961)
-    F._hand(g, [["n04"]], 962)
-    assert _fires(g, "n03")
-    T._warm(g, "n01", 1.6)
-    fired = set(g.step().fired_node_ids)
-    assert {"n01", "n02"} <= fired and F._provenance(mark, g, "n02")[3] is True
-    assert _fires(g, "n05", 2)
-    assert F._provenance(mark, g, "n05") == (-1, 0, 0, True)
-    assert _fires(g, "n07", 2)
-    assert F._provenance(mark, g, "n07") == (-1, 0, 0, True)
 
 
 # ---- finding 8: the ties of a tick, over all its landings

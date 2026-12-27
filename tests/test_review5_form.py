@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 23:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19) -- no bit is sent: the cases of addendum 12 that said one was are
+#   replaced by one that says neither a group nor a cell passes it on.
 # [2026-12-26 19:22] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 16) -- which node is shown for which
 #   occurrence has one place, the hold: four cases (the move itself is a Rust unit test, surfacing_tune).
 # [2026-12-26 19:18] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 15) -- the tie of two occurrences is
@@ -375,8 +377,8 @@ def _through_the_group(g, mark):
 
 
 def test_a_group_carries_its_largest_weight_members_tuple_whatever_the_order_they_are_met():
-    """Two members of ONE cause and two occurrences fire together: the tuple is the heavier member's, with the bit (two
-    distinct occurrences contributed). Every pairing of weight, cell and hand-over order is asked."""
+    """Two members of ONE cause and two occurrences fire together: the target's firing carries
+    the heavier member's tuple. (One landing reached it, so no bit: that two met inside the group is a hop away, addendum 19.) Every pairing of weight, cell and hand-over order is asked."""
     for heavy, light in (("n01", "n02"), ("n02", "n01")):
         for first in (heavy, light):
             g, mark, _ = _group_mind()
@@ -384,7 +386,7 @@ def test_a_group_carries_its_largest_weight_members_tuple_whatever_the_order_the
             second = light if first == heavy else heavy
             occ = {first: F._hand(g, [[first]], 970)}
             occ[second] = F._hand(g, [[second]], 970)
-            assert _through_the_group(g, mark) == (970, EDGE, occ[heavy], True), (heavy, first)
+            assert _through_the_group(g, mark) == (970, EDGE, occ[heavy], False), (heavy, first)
 
 
 def test_members_of_one_weight_give_the_lowest_occurrence_number():
@@ -393,7 +395,7 @@ def test_members_of_one_weight_give_the_lowest_occurrence_number():
         _group(g, {"n01": 0.5, "n02": 0.5})
         low = F._hand(g, [[first]], 971)
         assert F._hand(g, [[second]], 971) > low
-        assert _through_the_group(g, mark) == (971, EDGE, low, True), first
+        assert _through_the_group(g, mark) == (971, EDGE, low, False), first
 
 
 def test_a_member_of_another_cause_than_the_chosen_one_neither_gives_the_tuple_nor_sets_the_bit():
@@ -417,35 +419,33 @@ def _one_with_the_bit(g):
     return one
 
 
-def test_a_group_passes_the_bit_of_a_contributing_member_that_is_not_the_heaviest():
-    """(A guard: the code before addendum 12 did this too, for any member.)"""
+def test_neither_a_group_nor_a_cell_passes_on_a_bit_that_an_input_carries():
+    """[addendum 19, in place of two cases of addendum 12] n02's own firing is of two occurrences and says so. The group it
+    is a member of, and the cell it helps to fire, are reached by ONE occurrence: their firings carry no bit."""
     g, mark, _ = _group_mind()
     _group(g, {"n01": 0.9, "n02": 0.2})
     one = _one_with_the_bit(g)
-    assert _through_the_group(g, mark) == (980, EDGE, one, True)
+    assert _through_the_group(g, mark) == (980, EDGE, one, False)
     assert F._provenance(mark, g, "n01")[3] is False and F._provenance(mark, g, "n02")[3] is True
-
-
-def test_a_cell_passes_the_bit_of_a_contributing_input_that_is_not_the_strongest():
     g, mark, _ = F._line_mind()
     g.step()
     g.create_synapse("n01", "n05", weight=1.2, delay=1)
     g.create_synapse("n02", "n05", weight=0.3, delay=1)
     one = _one_with_the_bit(g)
     assert _fires(g, "n05", 4)
-    assert F._provenance(mark, g, "n01") == (980, EDGE, one, False)
-    assert F._provenance(mark, g, "n05") == (980, EDGE, one, True)
+    assert F._provenance(mark, g, "n02")[3] is True
+    assert F._provenance(mark, g, "n05") == (980, EDGE, one, False)
 
 
-def test_an_input_a_cells_earlier_firing_used_up_passes_no_bit_to_the_next():
-    """(A guard.) The landing with the bit fired the cell and is used up by that firing; the next one is another
-    occurrence's alone."""
+def test_an_occurrence_a_cells_earlier_firing_used_up_is_none_of_the_next_ones():
+    """(A guard.) The first landing fired the cell and is used up by that firing; the next one is another occurrence's
+    alone: one occurrence each, no bit on either."""
     g, mark, _ = F._line_mind()
     g.step()
     g.nodes["n05"].refractory_period = 1
     g.create_synapse("n02", "n05", weight=2.0, delay=1)
-    one = _one_with_the_bit(g)
-    assert _fires(g, "n05", 4) and F._provenance(mark, g, "n05") == (980, EDGE, one, True)
+    first = F._hand(g, [["n02"]], 980)
+    assert _fires(g, "n05", 4) and F._provenance(mark, g, "n05") == (980, EDGE, first, False)
     T._steps(g, 2)
     g.create_synapse("n09", "n05", weight=2.0, delay=1)
     alone = F._hand(g, [["n09"]], 982)

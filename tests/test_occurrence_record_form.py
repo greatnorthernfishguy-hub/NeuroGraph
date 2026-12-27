@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 23:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19) -- the bit is a fact of the present firing: test 4's last clause is
+#   inverted, and three cases (a thread-driven firing fed by a meeting; a chosen landing with no occurrence; the saves).
 # [2026-12-26 21:58] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- a saved mark keeps no stimulations: the ring's events hold them.
 # [2026-12-26 18:55] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5 finding 1) -- a saved mark's ninth member is
 #   the stimulations a firing can still answer, each [step, cause, door, occurrence]: read so here.
@@ -376,10 +378,10 @@ def _provenance(mark, g, nid):
     return read(g.nodes, [nid])[0]
 
 
-def test_two_occurrences_on_one_cell_give_the_strongest_ones_tuple_with_the_bit_and_the_next_hop_keeps_it():
+def test_two_occurrences_on_one_cell_give_the_strongest_ones_tuple_with_the_bit_and_the_next_hop_carries_none():
     """Section 32, A5 test 4, the other three cases. The tuple of a firing is its strongest marked input's, whole;
-    the bit says more than one distinct occurrence was among the inputs weighed; a firing whose chosen input carries
-    the bit carries it; one occurrence reaching a cell by two inputs sets none."""
+    the bit says more than one distinct occurrence was among the inputs weighed FOR THAT FIRING, and is sent on to
+    nobody (addendum 19: before, the next hop kept it); one occurrence reaching a cell by two inputs sets none."""
     g, mark, mon = _line_mind()
     g.create_synapse("n01", "n05", weight=2.0, delay=1)
     g.create_synapse("n02", "n05", weight=1.0, delay=1)
@@ -397,7 +399,7 @@ def test_two_occurrences_on_one_cell_give_the_strongest_ones_tuple_with_the_bit_
     assert {"n01", "n02", "n03", "n04", "n05", "n07", "n08"} <= fired
     assert _provenance(mark, g, "n01") == (970, EDGE, one, False)            # a seeded cell: its own seed's
     assert _provenance(mark, g, "n05") == (970, EDGE, one, True)             # the strongest input's, and the bit
-    assert _provenance(mark, g, "n07") == (970, EDGE, one, True)             # kept downstream
+    assert _provenance(mark, g, "n07") == (970, EDGE, one, False)            # one occurrence reached it: no bit
     assert _provenance(mark, g, "n08") == (972, EDGE, same, False)           # one occurrence, twice: no bit
 
 
@@ -591,3 +593,83 @@ def test_the_save_says_the_lines_counter_only_once_it_has_given_a_number(tmp_pat
     assert _saved(path)["arrival_occurrences"] == number
     g2, _, _ = _cold(path)
     assert _hand(g2, [["n06"]], 996) > number
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# the bit is a fact of the PRESENT firing (brief addendum 19)
+# ---------------------------------------------------------------------------------------------------------------
+
+def _meeting(g):
+    """n01 and n02, each under its own hand-over, fire n05 together."""
+    g.create_synapse("n01", "n05", weight=2.0, delay=1)
+    g.create_synapse("n02", "n05", weight=1.0, delay=1)
+    g.step()
+    return _hand(g, [["n01"]], 975), _hand(g, [["n02"]], 976)
+
+
+def test_a_thread_driven_firing_fed_by_a_cell_where_two_occurrences_met_carries_no_bit():
+    """n05's firing is of two occurrences. It feeds n07, weakly, and the mind's own thread stimulates n07 and fires it: a
+    firing with no occurrence. It says nothing of a meeting, nor does the cell it fires. (On the copy of the live mind the
+    thread's own round kept the bit for good.)"""
+    g, mark, mon = _line_mind()
+    g.create_synapse("n05", "n07", weight=0.3, delay=1)
+    g.create_synapse("n07", "n08", weight=2.0, delay=1)
+    one, _two = _meeting(g)
+    for _ in range(4):
+        if "n05" in g.step().fired_node_ids:
+            break
+    assert _provenance(mark, g, "n05") == (975, EDGE, one, True)
+    assert mark.seed(g.nodes, ["n07"], g.timestep, 1, THREAD, 0) == 1
+    T._warm(g, "n07", 1.6)
+    fired = set()
+    for _ in range(3):
+        fired |= set(g.step().fired_node_ids)
+    assert {"n07", "n08"} <= fired
+    assert _provenance(mark, g, "n07") == (1, THREAD, 0, False)
+    assert _provenance(mark, g, "n08") == (1, THREAD, 0, False)
+
+
+def test_a_firing_whose_chosen_landing_has_no_occurrence_carries_no_bit_whatever_the_weaker_ones_carry():
+    g, mark, mon = _line_mind()
+    g.create_synapse("n03", "n05", weight=1.2, delay=1)
+    g.create_synapse("n01", "n05", weight=0.3, delay=1)
+    g.create_synapse("n02", "n05", weight=0.3, delay=1)
+    g.step()
+    _hand(g, [["n01"]], 977)
+    _hand(g, [["n02"]], 978)
+    assert mark.seed(g.nodes, ["n03"], g.timestep, 1, THREAD, 0) == 1
+    T._warm(g, "n03", 1.6)
+    fired = set()
+    for _ in range(3):
+        fired |= set(g.step().fired_node_ids)
+    assert {"n01", "n02", "n03", "n05"} <= fired
+    assert _provenance(mark, g, "n05") == (1, THREAD, 0, False)
+
+
+def test_no_save_says_the_bit_of_a_current_and_one_that_does_is_read_without_it_and_counted(tmp_path):
+    """A current in flight and a landed one say which cause, door and occurrence sent them, and no bit. A save of before,
+    which ends each with one, comes back with every bit ignored, counted."""
+    g, mark, mon = _line_mind()
+    g.create_synapse("n05", "n07", weight=2.0, delay=6)
+    one, _two = _meeting(g)
+    for _ in range(4):
+        if "n05" in g.step().fired_node_ids:
+            break
+    assert _provenance(mark, g, "n05")[3] is True
+    path = str(tmp_path / "now.msgpack")
+    g.checkpoint(path)
+    data = _saved(path)
+    landed = data["cause_record"]["mark"][5]
+    tags = [e[3] for _, row in data["in_flight"] for e in row if e[3] is not None]
+    assert landed and tags and {len(r) for r in landed} == {12} and {len(t) for t in tags} == {8}
+    for r in landed + tags:
+        r.append(True)
+    old = str(tmp_path / "before.msgpack")
+    with open(old, "wb") as f:
+        f.write(msgpack.packb(data, use_bin_type=True))
+    g2, mark2, _ = _cold(old)
+    assert g2.synapses.lived_stats()[16] == len(landed) + len(tags)
+    fired = False
+    for _ in range(8):
+        fired |= "n07" in g2.step().fired_node_ids
+    assert fired and _provenance(mark2, g2, "n07") == (975, EDGE, one, False)
