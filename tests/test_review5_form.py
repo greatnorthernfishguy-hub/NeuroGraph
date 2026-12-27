@@ -120,7 +120,16 @@ def test_one_senders_two_landings_on_one_tick_give_the_tuple_of_the_landing_the_
 
 # ---- finding 5 (b): the counter
 
-# (what a hand-over does at the counter's top: test_review6_form.py; it is not refused any more)
+def test_the_lines_counter_at_the_top_refuses_and_never_gives_0_or_a_used_number():
+    g, mark, mon = F._line_mind()
+    g.step()
+    top = 2 ** 32 - 1
+    g.synapses.arrive_import([], None, top)
+    thr = float(g.nodes["n06"].threshold)
+    for _ in range(2):
+        got = g.synapses.arrive_hand([[("n06", 1.6 * thr)]], 920, 1, 1, 0.0, PROMPT)
+        assert tuple(got) == (0, 0), "a hand-over past the last number was taken: %r" % (got,)
+    assert g.synapses.arrive_occurrences() == top and g.synapses.arrive_export() == []
 
 
 # ---- finding 6: an incremental save and its own currents in flight

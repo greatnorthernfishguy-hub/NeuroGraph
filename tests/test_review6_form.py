@@ -1,43 +1,21 @@
 # ---- Changelog ----
 # [2026-12-26 21:54] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 17) -- CREATE
-# What: the outside review 6's own cases (review6_findings.md beside the brief), written BEFORE any repair: findings 2 to 8.
+# What: the outside review 6's own cases (review6_findings.md beside the brief), written BEFORE any repair: findings 3, 4, 5, 7
+#       and 8. (2 and 6 are DECLARED LIMITS, addendum 18: the counter's top refuses; a save of a rejected build is not known.)
 #       Finding 1 is no fault of the code (addendum 17: the tuner's sanctioned output is the entry ratio, the three weights
 #       and the two ceilings).
 # Why:  addendum 17: "Tests first, seen failing on the reviewed heads" (Rust eee2e92, engine fc01e27).
 # How:  WRITTEN while the copy arms run; not run yet. The rig is test_occurrence_record_form's.
 # -------------------
-import logging
-
-import msgpack
-
 import neuro_foundation as NF
 import test_occurrence_record_form as F
 import test_surfacing_selftune as T
 from test_occurrence_record_form import EDGE, LIFE, PROMPT
 from test_review5_form import QUIET, _fires, _one_with_the_bit
 
-TOP = 2 ** 32 - 1
-
 
 def _told(mon):
     return mon.tuning_stats()["outcome"]
-
-
-# ---- finding 2: at the counter's top the stimulus still goes in
-
-def test_a_hand_over_past_the_last_number_stimulates_as_it_always_did_and_has_no_occurrence():
-    g, mark, mon = F._line_mind()
-    assert mon.note_shown(["n05"], learn=False) == 1
-    g.step()
-    g.synapses.arrive_import([], None, TOP)
-    for cause in (920, 921):
-        got = g.synapses.arrive_hand([[("n05", 1.6 * float(g.nodes["n05"].threshold))]], cause, 1, 1, 0.0, PROMPT)
-        assert tuple(got) == (1, 0), "refused, or given a number: %r" % (got,)
-    assert _fires(g, "n05"), "the counter's end changed which cells fire"
-    assert F._provenance(mark, g, "n05") == (921, EDGE, 0, False)
-    T._steps(g, 3)
-    assert g.synapses.arrive_occurrences() == TOP and g.synapses.arrive_export() == []
-    assert F._arr(mon)["begun"] == 0
 
 
 # ---- finding 3: ONE history of a stimulation, the ring
@@ -134,26 +112,6 @@ def test_a_cell_shown_for_more_hand_overs_than_were_ever_kept_is_left_out_of_eve
     T._steps(g, 2)
     a = F._arr(mon)
     assert (a["begun"], a["cues_told"], a["cues_for_no_held_arrival"]) == (64, 64, 6)
-
-
-# ---- finding 6: a save with only the rejected form's ends
-
-def test_a_save_that_names_an_occurrence_only_in_its_old_list_of_ends_is_refused_loudly_and_its_number_not_reused(
-        tmp_path, caplog):
-    g, mark, mon = F._line_mind()
-    g.step()
-    path = str(tmp_path / "ends_only.msgpack")
-    g.checkpoint(path)
-    data = F._saved(path)
-    data.pop("arrival_occurrences", None)
-    rec = data.setdefault("cause_record", {"mark": [None, None, [], [], [], [], [], []]})
-    rec["mark"] = list(rec["mark"])[:8] + [[[2.0, 7, False]]]    # [step, occurrence, interrupted]: 894f5dd's ninth list
-    with open(path, "wb") as f:
-        f.write(msgpack.packb(data, use_bin_type=True))
-    with caplog.at_level(logging.ERROR):
-        g2, _, _ = F._cold(path)
-    assert any("occurrence" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)
-    assert F._hand(g2, [["n06"]], 950) > 7
 
 
 # ---- finding 7: the bit is never discarded on the way
