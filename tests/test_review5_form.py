@@ -1,4 +1,9 @@
 # ---- Changelog ----
+# [2026-12-26 18:55] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5 finding 1) -- a saved mark's ninth member is
+#   the stimulations a firing can still answer, each [step, cause, door, occurrence]: read so here.
+# [2026-12-26 18:46] DudeMan CC (Claude Opus 5.6, laptop; the re-form) -- after the first run on the reviewed heads: the group rig
+#   gives the mark to the group store too (its cases failed for lack of it); the observes case seeds the engine's own
+#   draws and first shows that the rig repeats itself (it did not: it had failed on the reviewed head for that alone).
 # [2026-12-26 17:55] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 13) -- finding 2's case: the landing is the one the mark's own
 #   rule picks (the driving cause is the mind's, not this work's to change); what fails on the reviewed head is the bit.
 # [2026-12-26 17:45] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addenda 11 and 12: the form for findings 4, 7 (a) and
@@ -229,28 +234,26 @@ def test_a_cell_removed_and_made_again_under_its_id_is_one_part_of_one_occurrenc
     line was held are kept apart from the steps it worked."""
     g, mark, mon = F._line_mind()
     assert mon.note_shown(["n05"], learn=False) == 1
+    g.create_node("again")
+    for delay in (1, 4, 7):                                     # one firing of n06 reaches the cell three times
+        g.create_synapse("n06", "again", weight=2.0, delay=delay)
     g.step()
-    F._hand(g, [["n06"], [], ["n07"]], 951)
+    occ = F._hand(g, [["n06"], [], ["n07"]], 951)
     assert _fires(g, "n06")
     g.synapses.arrive_hold(True)
     was = int(g.timestep)
     for i in range(3):
-        if "again" in g.nodes:
-            g.remove_node("again")
-        g.create_node("again")
-        g.create_synapse("n06", "again", weight=2.0, delay=1)
-        g.nodes["n06"].refractory_remaining = 0
-        T._warm(g, "n06", 1.6)
-        fired = set()
-        for _ in range(2):
-            fired |= set(g.step().fired_node_ids)
-        assert {"n06", "again"} <= fired, "round %d: %r" % (i, fired)
+        assert _fires(g, "again", 4), "round %d" % i
+        assert F._provenance(mark, g, "again")[2] == occ, "round %d" % i
+        g.remove_node("again")
+        g.create_node("again")                                  # another making of the same cell
     paused = int(g.timestep) - was
     g.synapses.arrive_hold(False)
     T._steps(g, LIFE + 40)
     a = F._arr(mon)
     assert a["settled"] == 1
-    assert (a["parts_counted"], a["parts_for_a_gone_node"]) == (2, 0)          # n06 and "again", each once
+    assert (a["parts_counted"], a["parts_for_a_gone_node"]) == (3, 0)     # n06, n07 and "again", each ONCE
+    assert g.nodes.sf_usual(["again"])[0][:2] == (1.0, 1.0)
     assert a["open_steps_line_paused"] == paused
 
 
@@ -260,6 +263,7 @@ def _group_mind():
     g, _, mon = F._line_mind()
     mark = NF.ng_tract.EvokedMark(through_groups=True)
     g.synapses.set_cause_mark(mark)
+    g.hyperedges.set_cause_mark(mark)        # as the host does: the group pass asks the mark what its members carry
     g.step()
     return g, mark, mon
 
@@ -361,8 +365,11 @@ def test_nothing_in_the_step_reads_the_occurrence_or_the_bit():
     is ONE hand-over, so there is one number and no bit, and its numbers start elsewhere. They fire the same cells on
     the same steps and learn the same."""
     links = [("n01", "n05", 0.7), ("n02", "n05", 0.7), ("n05", "n07", 1.4), ("n07", "n08", 1.4), ("n01", "n09", 0.4)]
-    minds = []
-    for split in (True, False):
+    import random
+
+    def life(split):
+        """One mind's 120 steps, from the same seed of the engine's own draws."""
+        random.seed(7)
         g, mark, mon = F._line_mind()
         for a, b, w in links:
             g.create_synapse(a, b, weight=w, delay=1)
@@ -370,27 +377,25 @@ def test_nothing_in_the_step_reads_the_occurrence_or_the_bit():
         g.step()
         if not split:
             g.synapses.arrive_import([], None, 5000)
-        minds.append((g, mark))
-    trail = [[], []]
-    bits = [False, False]
-    for t in range(120):
-        for k, (g, mark) in enumerate(minds):
+        fired, bit = [], False
+        for t in range(120):
             if t % 24 == 0:
-                if k == 0:
+                if split:
                     F._hand(g, [["n01"], ["n03"]], 990 + t)
                     F._hand(g, [["n02"]], 990 + t)
                 else:
                     F._hand(g, [["n01", "n02"], ["n03"]], 990 + t)
-            trail[k].append(sorted(g.step().fired_node_ids))
-            bits[k] |= any(p is not None and p[3] for p in mark.provenance(g.nodes, ["n05", "n07", "n08"]))
-    assert bits == [True, False], "the two runs do not differ in what they carry: %r" % bits
-    assert trail[0] == trail[1] and sum(map(len, trail[0])) > 20
-    ends = []
-    for g, _ in minds:
-        ends.append(({n: (float(g.nodes[n].voltage), float(g.nodes[n].threshold)) for n in sorted(g.nodes.keys())},
-                     sorted((g.synapses[s].pre_node_id, g.synapses[s].post_node_id, float(g.synapses[s].weight))
-                            for s in list(g.synapses.keys()))))
-    assert ends[0] == ends[1]
+            fired.append(sorted(g.step().fired_node_ids))
+            bit |= any(p is not None and p[3] for p in mark.provenance(g.nodes, ["n05", "n07", "n08"]))
+        return (fired, {n: (float(g.nodes[n].voltage), float(g.nodes[n].threshold)) for n in sorted(g.nodes.keys())},
+                sorted((g.synapses[s].pre_node_id, g.synapses[s].post_node_id, float(g.synapses[s].weight))
+                       for s in list(g.synapses.keys()))), bit
+    again, _ = life(True)
+    two, bit_two = life(True)
+    one, bit_one = life(False)
+    assert again == two, "the rig itself does not repeat: nothing can be read from it"
+    assert (bit_two, bit_one) == (True, False), "the two runs do not differ in what they carry"
+    assert sum(map(len, two[0])) > 20 and one == two
 
 
 # ---- finding 5 (a): a save that names occurrences and does not say the line's counter
@@ -417,7 +422,8 @@ def test_a_save_that_names_occurrences_and_no_counter_has_them_refused_and_said(
     again = str(tmp_path / "again.msgpack")
     g2.checkpoint(again)
     back = F._saved(again)
-    named = [e[5] for e in back["cause_record"]["mark"][6]] + [s[8] for s in back["cause_record"]["mark"][2]]
+    named = [e[5] for e in back["cause_record"]["mark"][6]] + [x for s in back["cause_record"]["mark"][2]
+                                                             for x in [s[10]] + [e[3] for e in s[8]]]
     named += [e[3][7] for _, row in back["in_flight"] for e in row if e[3] is not None]
     assert named and not any(named), "occurrences of a save with no counter came back: %r" % (named,)
     assert any("occurrence" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)
