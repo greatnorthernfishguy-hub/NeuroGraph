@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 19:22] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 16) -- which node is shown for which
+#   occurrence has one place, the hold: four cases (the move itself is a Rust unit test, surfacing_tune).
 # [2026-12-26 19:18] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 15) -- the tie of two occurrences is
 #   counted (needs the wheel after fb682ba); a record first seen on the pass it begins still becomes ready.
 # [2026-12-26 18:55] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5 finding 1) -- a saved mark's ninth member is
@@ -278,6 +280,77 @@ def test_a_cell_removed_and_made_again_under_its_id_is_one_part_of_one_occurrenc
     assert (a["parts_counted"], a["parts_for_a_gone_node"]) == (3, 0)     # n06, n07 and "again", each ONCE
     assert g.nodes.sf_usual(["again"])[0][:2] == (1.0, 1.0)
     assert a["open_steps_line_paused"] == paused
+
+
+# ---- which node is shown for which occurrence: ONE place, the hold (addendum 16)
+
+def _out(mon):
+    return mon.tuning_stats()["outcome"]
+
+
+def test_a_cues_firing_is_known_as_the_cues_after_the_watch_that_was_told_of_it_has_closed():
+    """The watch and the hold each kept it, and parted here: the cell is shown for a long occurrence that has begun
+    (so its watch did not meet it and does not wait for it), that watch closes while the occurrence goes on, the cell is shown again for nothing, and then the occurrence itself fires it. It is
+    the cue's own firing (the hold says so), for whichever watch is open."""
+    g, mark, mon = F._line_mind()
+    g.step()
+    assert mon.note_shown(["n09"], learn=False) == 1            # something is shown when it is handed over
+    occ = F._hand(g, [["n06"]] + [[] for _ in range(44)] + [["n05"]], 961)
+    T._steps(g, 2)                                              # it has begun: this showing's watch does not meet it
+    assert mon.note_shown(["n05"], learn=False, cue_source=961, cue_occurrence=occ) == 1
+    T._steps(g, 38)                                             # past a watch's 30 steps
+    assert mon.note_shown(["n05"], learn=False) == 1
+    was = _out(mon)["cues_own_cause"]
+    assert _fires(g, "n05", 10)
+    T._steps(g, 2)
+    assert _out(mon)["cues_own_cause"] == was + 1
+
+
+def test_a_cues_firing_after_its_arrival_settled_is_no_such_arrivals():
+    """The occurrence is read out and let go. The cell is then shown for it (too late: counted), and a current it sent long
+    ago fires the cell. Nobody holds that occurrence: the firing is "no such arrival", not the cue's own."""
+    g, mark, mon = F._line_mind()
+    g.create_synapse("n06", "n05", weight=2.0, delay=LIFE + 12)
+    assert mon.note_shown(["n09"], learn=False) == 1
+    g.step()
+    occ = F._hand(g, [["n06"]], 962)
+    T._steps(g, LIFE + 6)
+    assert F._arr(mon)["settled"] == 1
+    assert mon.note_shown(["n05"], learn=False, cue_source=962, cue_occurrence=occ) == 1
+    was = _out(mon)
+    assert was["arrivals"]["cue_given_after_settlement"] == 1
+    assert _fires(g, "n05", 12) and F._provenance(mark, g, "n05")[2] == occ
+    T._steps(g, 2)
+    now = _out(mon)
+    assert (now["cues_own_cause"] - was["cues_own_cause"], now["no_such_arrival"] - was["no_such_arrival"]) == (0, 1)
+
+
+def test_a_showing_told_before_the_hold_is_there_leaves_its_cell_out_at_settlement():
+    """(A guard.) Told between the hand-over and the next pass: the number waits on the watch and the pass moves it."""
+    g, mark, mon = F._line_mind()
+    g.step()
+    occ = F._hand(g, [["n05", "n07"]], 963)
+    assert mon.note_shown(["n05"], learn=False, cue_source=963, cue_occurrence=occ) == 1
+    assert mon.note_shown(["n07"], learn=False) == 1
+    T._steps(g, LIFE + 6)
+    a = F._arr(mon)
+    assert (a["settled"], a["cues_told"], a["parts_own_cue"], a["parts_counted"]) == (1, 1, 1, 1)
+    assert [u[:2] for u in g.nodes.sf_usual(["n05", "n07"])] == [(0.0, 0.0), (1.0, 1.0)]
+
+
+def test_a_showing_whose_watch_closes_before_a_hold_exists_is_counted():
+    """The cell is shown for a hand-over; before any pass it is removed and made again and shown again: the first watch
+    closes, and the number it kept goes with it, told to nobody."""
+    g, mark, mon = F._line_mind()
+    g.step()
+    occ = F._hand(g, [["n07"]], 964)
+    assert mon.note_shown(["n05"], learn=False, cue_source=964, cue_occurrence=occ) == 1
+    g.remove_node("n05")
+    g.create_node("n05")
+    assert mon.note_shown(["n05"], learn=False) == 1
+    assert F._arr(mon)["cues_let_go_untold"] == 1
+    g.step()
+    assert F._arr(mon)["cues_told"] == 0
 
 
 # ---- a group's tuple, and the bit (addendum 12)

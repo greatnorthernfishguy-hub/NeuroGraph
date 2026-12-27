@@ -17,6 +17,7 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-26 19:22] DudeMan CC (Claude Opus 5.6, laptop; the re-form, addendum 16) -- the outcome names cues_let_go_untold.
 # [2026-12-26 17:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- the outcome names what readiness from the hand-over counts (design s32 A9)
 # [2026-12-26 17:30] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 10, outside review 5 finding 3) -- a comment: where the host has the cue's number from.
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
@@ -832,7 +833,9 @@ class SurfacingMonitor:
                 "parts_from_another_reader": c.get("parts_other_reader", 0),
                 "parts_thrown_away_waiting": c.get("parts_dropped", 0),
                 "parts_let_go_with_void": c["void_parts"], "watches_that_met_a_void": c["void_watches"],
-                "watches_never_bound": c["unbound"], "cues_told": c["cues_told"], "cues_not_kept_watch_full": c.get("cues_not_kept", 0),
+                "watches_never_bound": c["unbound"], "cues_told": c["cues_told"],
+                # [addendum 16] numbers a watch kept for a hold that was not there yet and that closed with it
+                "cues_let_go_untold": c.get("cues_let_go_untold", 0), "cues_not_kept_watch_full": c.get("cues_not_kept", 0),
                 "cue_given_after_settlement": c["cue_after_response"],
                 "watches_closed_node_replaced": c["replaced"],
                 # [2026-12-23 00:10] a queue item or cooldown whose id now names another node; and decisions the
