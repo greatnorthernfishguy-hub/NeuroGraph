@@ -20,6 +20,10 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-26 17:30] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 10, outside review 5 finding 3) -- feed(receipt=)
+# What: the request's own empty receipt travels with its text to the hand-over (the line's answer is written there).
+# Why:  the host looked the cue's number up by cause; two prompts of one text took each other's.
+# How:  one more member of the queued entry; nothing here reads it.
 # [2026-12-26 00:12] DudeMan CC (Claude Fable 5.2, laptop; SQ11; the re-form after the landing's third outside REJECT, part A)
 #   What: feed(text, source=None, channel=None). `before` is DELETED (17:29 today): nobody says an arrival before a
 #         text's first contact any more. `channel` (which door's hook gave this text; the host states it) travels
@@ -238,6 +242,7 @@ class StreamParser:
         self._cur_source: Any = None   # [2026-12-07] the source of the piece being processed (worker thread only)
         self._cur_hand: Any = None     # [2026-12-24] "nudge" (fed text) or "deposit" (fed items) while a piece is processed
         self._cur_channel: Any = None  # [2026-12-26 00:12] the channel the host stated for the fed text being processed, else None
+        self._cur_receipt: Any = None  # the fed text's own receipt, for the line's answer to its hand-over, else None
         self._lock = threading.Lock()
 
         # Stats
@@ -256,7 +261,7 @@ class StreamParser:
 
     # ── Public API ─────────────────────────────────────────────────────
 
-    def feed(self, text: str, source: Any = None, channel: Any = None) -> bool:
+    def feed(self, text: str, source: Any = None, channel: Any = None, receipt: Any = None) -> bool:
         """Queue text for asynchronous processing.
 
         Non-blocking.  If the queue is full, the oldest item is NOT
@@ -266,13 +271,15 @@ class StreamParser:
         [2026-12-26 00:12] `channel`: which door's hook gave this text, as the host states it (None: no hook's text). It
         travels with the piece to the arrival line, or to the cause observer; nothing here reads it. Returns
         whether the text was queued.
+        `receipt`: the caller's own, empty; it travels with THIS text to the hand-over, where the line's answer is
+        written into it (cc_arrive). Nothing here reads or writes it. Only with a channel.
         """
         if self._stopped:
             return False
         try:
             # [2026-12-07] with a source the piece is queued with it; without one the entry is the bare text, as before
             if channel is not None:
-                self._queue.put_nowait(("text", text, source, channel))
+                self._queue.put_nowait(("text", text, source, channel, receipt))
             else:
                 self._queue.put_nowait(text if source is None else ("text", text, source))
             return True
@@ -394,6 +401,7 @@ class StreamParser:
                     self._cur_source = text[2]
                     self._cur_hand = "nudge"      # [2026-12-24] text as it arrives: first contact
                     self._cur_channel = text[3] if len(text) > 3 else None   # [2026-12-26 00:12]
+                    self._cur_receipt = text[4] if len(text) > 4 else None
                     self._process_text(text[1])
                 elif isinstance(text, tuple):   # [2026-12-01] feed_items: ("items", [(text, vector)], exclude[, source])
                     self._cur_source = text[3] if len(text) > 3 else None
@@ -409,6 +417,7 @@ class StreamParser:
                 self._cur_source = None
                 self._cur_hand = None
                 self._cur_channel = None
+                self._cur_receipt = None
 
     def _process_text(self, text: str) -> None:
         """Process a single text through the full pipeline."""
@@ -471,8 +480,9 @@ class StreamParser:
                 try:
                     _ch = getattr(self, "_cur_channel", None)
                     if _ch is not None:
+                        _rc = getattr(self, "_cur_receipt", None)
                         taken = hand_over(pieces, getattr(self, "_cur_source", None), getattr(self, "_cur_hand", None),
-                                          channel=_ch)
+                                          channel=_ch, **({} if _rc is None else {"receipt": _rc}))
                     else:
                         taken = hand_over(pieces, getattr(self, "_cur_source", None), getattr(self, "_cur_hand", None))
                 except Exception as exc:  # noqa: BLE001 -- counted below as not taken
