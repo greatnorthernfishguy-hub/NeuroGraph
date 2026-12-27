@@ -17,6 +17,14 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-27 13:28] DudeMan CC (Claude Opus 5.6, laptop; law review 23, brief addendum 23) -- the step lock is OFF the queue's reads of the cause
+#   mark (scan, depths, sources): _mark_lock_take, its 0.2 s wait and the refusal are gone, the reads are as before cdf8a1b (12-26).
+# What: a read may see the mark one step stale (declared, not counted; within one read it is consistent). What replaces the lock: no
+#   reader holds a borrow of the mark or the node store across Python (kept in ng_tract). A read that still fails is left
+#   out by itself, counted and said (mark_ask_failed, 12-19); the surfacing goes out with the other reads' results.
+# Why:  5 of the first 17 surfacings after the 12-27 landing lost their whole queue to the refusal; 0 of 48 before it. A save's
+#   capture holds that lock 7 to 35 s: no wait is long enough.
+# How:  tests/test_surfacing_reads_without_the_step_lock.py.
 # [2026-12-27 04:29] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 20) -- status: made_on_the_stamp_the_queue_came_on_at.
 # [2026-12-26 21:57] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- names that lost their writer are gone (void_cue_record_full, cues_not_kept_watch_full,
 #   cue_given_after_settlement, watches_closed_broken); cues_for_no_held_arrival and made_before_the_queue_came_on are new.
@@ -330,7 +338,6 @@ from __future__ import annotations
 
 import heapq
 import logging
-import os
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -396,33 +403,17 @@ class SurfacingMonitor:
     _cause_in_force = _per_thread("cause", None)
     _one_place_in_force = _per_thread("one_place", False)
 
-    def _mark_lock_take(self) -> Any:
-        """[2026-12-26 00:11, brief addendum 3 / law review 19c] A read of the cause mark made OUTSIDE the step takes the mind's
-        step lock first, waiting at most CC_NG_MARK_READ_WAIT_S seconds (default 0.2): during a step the mark is
-        held only by the step, and it is the reader that yields. Returns the lock to give back (None: this graph
-        has none). Raises RuntimeError when the lock is busy: the caller's existing "the mark could not be asked"
-        path counts it and says it."""
-        lock = getattr(self._graph, "_step_lock", None)
-        if lock is None:
-            return None
-        try:
-            wait = float(os.environ.get("CC_NG_MARK_READ_WAIT_S", "") or 0.2)
-            wait = wait if wait >= 0.0 and wait == wait else 0.2
-        except ValueError:
-            wait = 0.2
-        if not lock.acquire(timeout=wait):
-            raise RuntimeError("the step lock is busy: the cause mark was not read")
-        return lock
-
     def _mark_ask_failed(self, what: str, exc: BaseException) -> None:
-        """Count a failed question to the cause mark and say it: first and every 100th (no silent failure)."""
+        """Count a read of the queue that failed and say what goes missing: first and every 100th (no silent failure)."""
         with _MARK_ASK_LOCK:   # [2026-12-19 second review] reads run on several threads
             n = self.__dict__.get("mark_ask_failed", 0) + 1
             self.__dict__["mark_ask_failed"] = n
         if n == 1 or n % 100 == 0:
-            logger.warning("surfacing: the cause mark could not be asked for %s (%s); %d such failures so far. "
-                           "The warm reading is %s for this read.", what, type(exc).__name__, n,
-                           "left out" if what in ("depths", "the queue's scan") else "left in its own order")
+            logger.warning("surfacing: the cause mark could not be asked for %s (%s); %d such failures so far. %s "
+                           "for this read; the rest of the queue is shown.", what, type(exc).__name__, n,
+                           {"scan": "The fired reading is left out", "queue": "The warm reading is left out",
+                            "weights": "The learned weights are not used", "depths": "The warm reading is left out"
+                            }.get(what, "The warm reading is left in its own order"))
 
     def __init__(
         self,
@@ -982,7 +973,11 @@ class SurfacingMonitor:
         w_v, w_e, w_h = (float(self._cfg.weight_voltage), float(self._cfg.weight_excitability),
                          float(self._cfg.weight_he_membership))
         caps: tuple = ()
-        tuned = self.tuned_weights() if graph_config.get("surfacing_selftune") else None
+        try:
+            tuned = self.tuned_weights() if graph_config.get("surfacing_selftune") else None
+        except RuntimeError as exc:                             # [law review 23 (e)] this read alone
+            self._mark_ask_failed("weights", exc)
+            tuned = None
         if tuned is not None:
             w_v, w_e, w_h, exc_cap, he_cap = tuned["values"]
             caps = (float(exc_cap), float(he_cap))
@@ -1062,24 +1057,15 @@ class SurfacingMonitor:
                     if not caps:
                         caps = (2.0, 10.0)
         results: List[Dict[str, Any]] = []
-        _lk = None
         while True:
             try:
-                # the scan READS the mark: under the step lock, for the length of the one call (law review 19c)
-                _lk = self._mark_lock_take() if mark_kw else None
-                try:
-                    rows, skipped = scan(nodes, he_arg, int(getattr(self._graph, 'timestep', 0)), float(decay_rate),
-                                         float(min_confidence), w_v, w_e, w_h,
-                                         top_n, float(self._cfg.min_confidence), *caps, **rise, **mark_kw, **shape_kw)
-                finally:
-                    if _lk is not None:
-                        _lk.release()
-                        _lk = None
-            except RuntimeError as exc:
-                if "step lock is busy" not in str(exc):
-                    raise
-                # the mark could not be read: nothing unmarked is shown in its place (counted, said)
-                self._mark_ask_failed("the queue's scan", exc)
+                # [2026-12-27, law review 23] no lock is taken for the mark: this read falls between two of a step's
+                # parts at worst, and may then see the mark one step stale
+                rows, skipped = scan(nodes, he_arg, int(getattr(self._graph, 'timestep', 0)), float(decay_rate),
+                                     float(min_confidence), w_v, w_e, w_h,
+                                     top_n, float(self._cfg.min_confidence), *caps, **rise, **mark_kw, **shape_kw)
+            except RuntimeError as exc:                         # [law review 23 (e)] this read alone: the warm one stands
+                self._mark_ask_failed("scan", exc)
                 self._native_scan_skipped = 0
                 return []
             except TypeError:
@@ -1143,6 +1129,7 @@ class SurfacingMonitor:
             if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
                 raise
             tuned = None
+            self._mark_ask_failed("queue", exc)                 # [law review 23 (e)] this read alone, counted
             if not self._selftune_read_warned:
                 self._selftune_read_warned = True
                 logger.error("the self-tuning surfacing queue could not be read (%s): the existing paths are used",
@@ -1154,12 +1141,7 @@ class SurfacingMonitor:
         _mk = getattr(self, "_mark_in_force", None)
         if tuned is not None and native is not None and _mk is not None and tuned:
             try:
-                _lk2 = self._mark_lock_take()
-                try:
-                    _d = _mk.depths(self._graph.nodes, [t["node_id"] for t in tuned], int(getattr(self._graph, "timestep", 0)))
-                finally:
-                    if _lk2 is not None:
-                        _lk2.release()
+                _d = _mk.depths(self._graph.nodes, [t["node_id"] for t in tuned], int(getattr(self._graph, "timestep", 0)))
                 tuned = [t for t, d in zip(tuned, _d) if int(d) >= 1]
             except Exception as exc:  # noqa: BLE001 -- the mark is busy or the read failed: show nothing unmarked
                 self._mark_ask_failed("depths", exc)
@@ -1195,13 +1177,8 @@ class SurfacingMonitor:
                     warm.append(e)
                 if _cause is not None and _mk is not None and warm:
                     try:
-                        _lk3 = self._mark_lock_take()
-                        try:
-                            _s = _mk.sources(self._graph.nodes, [e["node_id"] for e in warm],
-                                             int(getattr(self._graph, "timestep", 0)))
-                        finally:
-                            if _lk3 is not None:
-                                _lk3.release()
+                        _s = _mk.sources(self._graph.nodes, [e["node_id"] for e in warm],
+                                         int(getattr(self._graph, "timestep", 0)))
                         warm = [e for e, x in zip(warm, _s) if int(x) == _cause] + \
                                [e for e, x in zip(warm, _s) if int(x) != _cause]
                     except Exception as exc:  # noqa: BLE001 -- the mark is busy: the warm order stands
