@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-26 19:18] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 15) -- the tie of two occurrences is
+#   counted (needs the wheel after fb682ba); a record first seen on the pass it begins still becomes ready.
 # [2026-12-26 18:55] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5 finding 1) -- a saved mark's ninth member is
 #   the stimulations a firing can still answer, each [step, cause, door, occurrence]: read so here.
 # [2026-12-26 18:46] DudeMan CC (Claude Opus 5.6, laptop; the re-form) -- after the first run on the reviewed heads: the group rig
@@ -111,6 +113,7 @@ def test_one_senders_two_landings_on_one_tick_give_the_tuple_of_the_landing_the_
     assert _fires(g, "n01"), "the relay did not fire a second time"
     assert _fires(g, "n05", 3), "the receiver did not fire"
     assert F._provenance(mark, g, "n05") == (910, EDGE, one, True)
+    assert mark.provenance_stats()["tick_ties_of_two_occurrences"] == 1         # addendum 15: the tie is counted
 
 
 # ---- finding 5 (b): the counter
@@ -224,6 +227,26 @@ def test_an_occurrence_that_ends_without_ever_beginning_releases_its_hold_at_its
     a = F._arr(mon)
     assert (a["held_not_begun"], a["ended_never_begun"], a["begun"], a["open"]) == (0, 1, 0, 0)
     assert g.synapses.arrive_export() == []
+
+
+def test_a_record_first_seen_on_the_pass_it_begins_still_becomes_ready():
+    """(A guard, addendum 15.) Handed over and begun with no pass between: readiness is taken first, then it begins, in
+    that one pass. And the order holds for a deposit of its cause that lands two passes before a second hand-over's
+    first marked piece: that one is ready from its first pass, so the deposit is seen as before first contact."""
+    g, mark, mon = F._line_mind()
+    assert mon.note_shown(["n05"], learn=False) == 1
+    g.step()
+    F._hand(g, [["n05"]], 953)
+    fired = _fires(g, "n05")                                    # ONE pass: seen, made ready, begun
+    a = F._arr(mon)
+    assert fired and (a["begun"], a["open"], a["held_not_begun"], a["begun_unwatched"]) == (1, 1, 0, 0)
+    F._hand(g, [[], [], ["n07"]], 954)
+    F._hand(g, [["n06"]], 954, channel=0, hand=2)
+    g.step()
+    a = F._arr(mon)
+    assert (a["held_not_begun"], a["deposits_before_first_contact"]) == (1, 1)
+    T._steps(g, 3)
+    assert (F._arr(mon)["begun"], F._arr(mon)["held_not_begun"]) == (2, 0)
 
 
 # ---- finding 7 (a): what took part is one entry a node IDENTITY; the paused span is kept apart
