@@ -3,7 +3,8 @@
 # What: the outside review 5's own cases (review5_form_findings.md beside the brief), written BEFORE any repair: finding 1
 #       (three), 2 (the tie of one sender's two landings), 5 (b), 6, 7 (b), 8 (a and b); and, for the question of form
 #       the parent takes to the law review, one case each for finding 4 and finding 7 (a): NOTHING is built for those
-#       two until the form is sent. Still to be written: 2's group bit, 3 (through the host), 5 (a).
+#       two until the form is sent. 5 (a) too; 3 is in the daemon tests (test_cc_ng_daemon_cue_receipt.py). Still to be
+#       written: 2's group bit (a question to the parent stands).
 # Why:  addendum 10: "REPAIR, each test-first, seen failing on 59f92e4 / 0f8761b / e6ee655ff for its own reason".
 # How:  the line rig of test_occurrence_record_form.
 # -------------------
@@ -215,3 +216,33 @@ def test_form_question_7a_what_took_part_is_bounded_while_the_line_is_paused():
     a = F._arr(mon)
     assert occ and a["settled"] == 1
     assert a["parts_for_a_gone_node"] == 0, "%d removed cells were kept as parts" % a["parts_for_a_gone_node"]
+
+
+# ---- finding 5 (a): a save that names occurrences and does not say the line's counter
+
+def test_a_save_that_names_occurrences_and_no_counter_has_them_refused_and_said(tmp_path, caplog):
+    """5 (a). A save of the rejected form (never a live format) names occurrences and keeps no high-water mark, so a number
+    in it could be given again. The restore refuses the occurrences, says so once as an error, and no holder in the
+    restored mind names one."""
+    import logging
+    import msgpack
+    g, mark, mon = F._line_mind()
+    g.create_synapse("n01", "n05", weight=0.85, delay=6)
+    g.step()
+    F._hand(g, [["n01"]], 960)
+    assert _fires(g, "n01")
+    path = str(tmp_path / "no_counter.msgpack")
+    g.checkpoint(path)
+    data = F._saved(path)
+    assert data.pop("arrival_occurrences") == 1
+    with open(path, "wb") as f:
+        f.write(msgpack.packb(data, use_bin_type=True))
+    with caplog.at_level(logging.ERROR):
+        g2, mark2, _ = F._cold(path)
+    again = str(tmp_path / "again.msgpack")
+    g2.checkpoint(again)
+    back = F._saved(again)
+    named = [e[5] for e in back["cause_record"]["mark"][6]] + [s[8] for s in back["cause_record"]["mark"][2]]
+    named += [e[3][7] for _, row in back["in_flight"] for e in row if e[3] is not None]
+    assert named and not any(named), "occurrences of a save with no counter came back: %r" % (named,)
+    assert any("occurrence" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)
