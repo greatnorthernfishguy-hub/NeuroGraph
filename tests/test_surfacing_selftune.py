@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-27 04:40] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 20) -- a hand-over before the mind's first pass is not taken, counted.
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
 # What: the rig follows the form: an arrival is held only while a watch is open (helpers _onlook; _usual shows the
 #       mind's last node meanwhile), and a cue is the OCCURRENCE the line gave its hand-over (_hand_over, _occ; the
@@ -1509,7 +1510,11 @@ def test_a_showing_before_the_minds_first_step_is_not_moved_over_a_step_nobody_r
     assert mon.engagement_scores() == []
     # [12-26] void either way. [the new form] The step with no mark is a delivery pass with no report: void for
     # THAT (before: the mark's report after the hole did not read the response whole)
-    assert _why(mon.tuning_stats()["outcome"]) == (1, 0, 0, 1)
+    # [2026-12-27, outside review 7 M1; addendum 20] handed over before the first pass there ever was (before = 0): the queue
+    # cannot know that it was on by then, so that arrival is not taken at all, and is counted
+    out = mon.tuning_stats()["outcome"]
+    assert _why(out) == ((1, 0, 0, 1) if before else (0, 0, 0, 1))
+    assert out["arrivals"]["made_on_the_stamp_the_queue_came_on_at"] == 1 - before
 
 
 # ---- [2026-12-26, the re-form] the door no longer SAYS an arrival (cc_ng_organism.cc_surfacing_arrived and
