@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-27 00:09] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addenda 17 to 19) -- the tie's firing carries no occurrence and so no bit.
 # [2026-12-26 23:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19) -- finding 7 and its case are gone with the bit's carry.
 # [2026-12-26 21:54] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 17) -- CREATE
 # What: the outside review 6's own cases (review6_findings.md beside the brief), written BEFORE any repair: findings 3, 4, 5
@@ -135,5 +136,6 @@ def test_a_tie_of_two_occurrences_is_counted_though_the_first_landing_of_the_tic
             g.step()
     was = mark.provenance_stats()["tick_ties_of_two_occurrences"]
     fired = _fires(g, "n05", 3)
-    assert fired and F._provenance(mark, g, "n05")[3] is True
+    # (the rule picks the first delivered of the tick, which carries no occurrence: no bit, addendum 19 point 4)
+    assert fired and F._provenance(mark, g, "n05") == (970, EDGE, 0, False)
     assert mark.provenance_stats()["tick_ties_of_two_occurrences"] == was + 1
