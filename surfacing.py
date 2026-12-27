@@ -17,6 +17,7 @@ Usage::
     context = monitor.format_context()
 
 # ---- Changelog ----
+# [2026-12-26 17:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 5) -- the outcome names what readiness from the hand-over counts (design s32 A9)
 # [2026-12-26 17:30] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 10, outside review 5 finding 3) -- a comment: where the host has the cue's number from.
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
 # What: note_shown takes cue_occurrence (the number the arrival line gave the cue's own hand-over: the host has it
@@ -804,6 +805,14 @@ class SurfacingMonitor:
                 "parts_first_contact": c.get("parts_first_contact", 0),
                 "parts_after_deposit": c.get("parts_after_deposit", 0),
                 "deposit_landings": c.get("deposit_landings", 0),
+                # [2026-12-26, design s32 A9] observation readiness runs from the hand-over: deposits of a held cause
+                # that came before its first contact (they make no part an after-deposit one); occurrences held and
+                # not begun now, ended without ever beginning, let go before they began (a load, the queue off, the
+                # line replaced); of the open steps, those on which the line was off or held
+                "deposits_before_first_contact": c.get("deposits_before_first_contact", 0),
+                "held_not_begun": c.get("held_not_begun", 0), "ended_never_begun": c.get("ended_never_begun", 0),
+                "let_go_not_begun": c.get("let_go_not_begun", 0),
+                "open_steps_line_paused": c.get("open_steps_line_paused", 0),
                 # how long settled arrivals stood open, first landing to end, in engine steps
                 "open_steps_longest": c.get("open_steps_longest", 0), "open_steps_sum": c.get("open_steps_sum", 0),
                 # queue steps on which two open occurrences shared a cause: their parts count for both
