@@ -357,6 +357,10 @@ Design principles (PRD §2.1):
     - Persistence-native: all state is serializable
 
 # ---- Changelog ----
+# [2026-12-26 15:16] DudeMan CC (Claude Fable 5.2, laptop; the re-form, the new form) -- the full save writes "arrival_occurrences"
+#   only once the line has given a number (written always since 0901428, as 0, by a mind that never took an arrival).
+# Why:  the save's own convention for an optional section (arrival_line, cause_record: only when it holds something); the
+#       extra key broke about 35 files of byte comparisons in suite_f1. How: one condition; restore is unchanged.
 # [2026-12-25 04:00] DudeMan CC (Claude Fable 5.2, laptop; SQ11) -- the arrival line's waiting pieces in an INCREMENTAL checkpoint
 # What: _serialize_incremental writes "arrival_line" too, always (an empty list = nothing waits). The restore replaces
 #       the line when the key is there or the checkpoint is a full one; an incremental without the key (written
@@ -11056,8 +11060,9 @@ class Graph:
             **({"interneurons": _il_packed} if _il_packed is not None else {}),
             # [2026-12-25] experience still arriving (only when pieces wait: otherwise the key set above, unchanged)
             **({"arrival_line": _arr_line} if _arr_line else {}),
-            # [2026-12-26, design s32 A8] the line's counter of occurrences (only from a store that keeps one)
-            **({"arrival_occurrences": _occ_n} if (_occ_n := self._arrival_occurrences()) is not None else {}),
+            # [2026-12-26, design s32 A8] the line's counter of occurrences (only once it has given a number: a mind
+            # that never took an arrival has the key set above, unchanged; a restore reads "absent" as none given)
+            **({"arrival_occurrences": _occ_n} if (_occ_n := self._arrival_occurrences()) else {}),
             # [2026-12-25 12:58] the cause record (only when it holds something: otherwise the key set above)
             **({"cause_record": _cause_rec} if _cause_rec is not None and self._cause_record_holds(_cause_rec) else {}),
             # [2026-12-25 23:35] the currents in flight, each with what it carries: the one section that holds them
