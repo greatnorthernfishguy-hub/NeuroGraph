@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-27 15:46] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 27) -- WORDING ONLY, no code: the comments no longer say that the daemon's
+#   drain asks the same guard. What: five places. Why: the drain of the mind's own experience has no settling and no guard any more
+#   (addendum 26). How: comments and docstrings; the module's code compares equal with them left out.
 # [2026-10-24] Claude Code (Opus 5.5, laptop; #1173 law review C-2, Josh ~00:15 "narrow it")
 # What: find_synapse_id(..., match=None): an optional predicate a candidate must also satisfy. None = any synapse on the
 #   pair, exactly as before (Leg 2's _synapse_exists passes nothing, so the merge is unchanged).
@@ -608,8 +611,7 @@ def merge_cc_topology(
     (+1 per blocked batch), `consolidation_skipped_unbound_arrivals` (this
     merge's arrivals still unbound at a skip) and
     `consolidation_skipped_unbound_preexisting` (the held cohort nodes not delivered
-    by this merge, summed per blocked batch). Same hold as the daemon's drain
-    (`held_unbound_nodes`, no `merge_landed`). Wording note (#905 round 2):
+    by this merge, summed per blocked batch). The hold is `held_unbound_nodes`. Wording note (#905 round 2):
     "pre-existing" means NOT in `merge_landed` (not delivered by this merge). A node
     the conduit re-sent that the receiver already held IS in `merge_landed`, so it is
     counted under "from this merge" / `consolidation_skipped_unbound_arrivals`.
@@ -1082,8 +1084,8 @@ def merge_cc_topology(
             else:
                 # #905 part D: the per-slice guard re-checks the held set before
                 # EACH 25-step slice, inside the shared _cc_callosum_consolidate
-                # (the daemon's drain builds the SAME guard from
-                # whole_graph_guard). The check above is the OUTER one: it decides
+                # (the guard is built by whole_graph_guard; since 2026-12-27
+                # this merge is its only caller). The check above is the OUTER one: it decides
                 # whether the pass starts; the per-slice one decides whether it
                 # continues. A pass held part-way is reported, not counted as
                 # consolidated; the function already logged its own loud record.
@@ -1376,7 +1378,7 @@ def held_unbound_nodes(graph: Any, node_ids: Set[str], merge_landed: Optional[Se
 
     The cohort is the once-read static id set named by CC_NG_IN_TRANSIT_IDS_PATH (see the
     block above); `merge_landed` is the arrival set of the merge whose consolidation is asking
-    (None when the caller has no such set: the daemon's drain passes none and so holds the
+    (None when the caller has no such set: it then holds the
     cohort only). KNOWN EXPOSURE, flagged for ruling (not solved here): a merge's arrivals that
     await a LATER batch's binding are protected only from THAT merge's own consolidation; a
     drain pass running concurrently in the same process does not see them (it has no
@@ -1461,12 +1463,12 @@ def whole_graph_guard(graph: Any, merge_landed: Optional[Set[str]] = None):
 
     Returns a zero-argument callable that evaluates
     `held_unbound_nodes(graph, set(graph.nodes), merge_landed)` -- the same held set
-    as the merge's batch-end check and the daemon's drain (#905-DELTA: the sweep-eligible
+    as the merge's batch-end check (#905-DELTA: the sweep-eligible
     unbound nodes whose binding is IN TRANSIT; with CC_NG_IN_TRANSIT_IDS_PATH unset, or
     unusable, exactly `_unbound_nodes(graph, set(graph.nodes))`: the whole-graph hold of
     #897/#905) -- under `graph._step_lock` (an RLock), taken ONLY for the read.
-    `merge_landed` is an ADDITIVE keyword: the merge passes its own arrivals; the daemon's
-    existing `whole_graph_guard(graph)` call keeps working and holds the cohort only.
+    `merge_landed` is an ADDITIVE keyword: the merge passes its own arrivals; a plain
+    `whole_graph_guard(graph)` call holds the cohort only.
     The result is a set of currently blocking node ids (empty = clear). The ids
     are for COUNTING ONLY by the consumer, `cc_ng_organism._cc_callosum_consolidate`,
     which never logs them. The callable holds no lock between calls.
