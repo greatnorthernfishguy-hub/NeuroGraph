@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-27 15:28] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 26) -- drain_ingest_tract has no batch_nodes.
+# Why: the callosum's pacing is off the drain of the mind's own experience. How: see cc-ng-daemon.py's entry of this date.
 # [2026-10-23 night] Claude Code (Opus 5.5, laptop) — #1173 / #1176: (1) the signature pin allows drain_ingest_tract's new last
 #   keyword `per_text` (default False) after hold_on_failure; (2) the byte-identity guard's file-write-opens check now pins the
 #   #1176 change (the tract is never opened for writing: trim = temp file + rename under the tract lock); returns, bytes,
@@ -223,8 +225,8 @@ def _split(result, rc):
 def test_signature_hold_on_failure_is_last_and_defaults_false():
     """FAILS on base: no such parameter (KeyError).
 
-    N8 (NG trial integration): on a tree that also carries D24 the two D24 keyword
-    parameters `batch_nodes, receipt` sit between `max_entries` and `hold_on_failure`.
+    N8 (NG trial integration): `receipt` sits between `max_entries` and `hold_on_failure`
+    ([2026-12-27] `batch_nodes` stood before it; the drain has no node batch any more).
     What this pins is unchanged: every parameter the old pin listed is still there, in
     order, and `hold_on_failure` is the LAST one and defaults to False. The prefix is
     therefore asserted explicitly (a dropped or reordered parameter fails), then the
@@ -235,7 +237,7 @@ def test_signature_hold_on_failure_is_last_and_defaults_false():
     assert params[-1] == "per_text" and sig.parameters["per_text"].default is False
     params = params[:-1]
     assert params[:-1] == ["graph", "vector_db", "state", "tract_path", "return_consumed",
-                           "max_entries", "batch_nodes", "receipt",
+                           "max_entries", "receipt",
                            "max_seconds",   # MVP 2026-10-03: the wall-time cap per pass
                            "retry_tract_path",   # MVP 2026-10-03: failed turns move aside, nothing dropped
                            "defer_tract_path", "defer_over_bytes",   # MVP 2026-10-03: oversize turns wait aside

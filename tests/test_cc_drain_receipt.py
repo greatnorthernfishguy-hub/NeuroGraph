@@ -1,23 +1,12 @@
 # ---- Changelog ----
-# [2026-10-01] Claude Sonnet 5.5 (Z12 builder, lane drain-pacing-d24, dispatch #12731) -- D24 (re-scoped, Exec P471/P472/P473/P476) NG-side tests
-# What: tests for drain_ingest_tract's optional node-count pacing (batch_nodes) + out-parameter receipt,
-#   and for _cc_callosum_consolidate's now-loud failure log.
-# Why: Exec P471 (the first-drain cap is 25 NODES, a turn's dual pass is ATOMIC), P476 (two-phase: the drain stays
-#   caller-locked and DEPOSIT-ONLY; the daemon consolidates after its lock is released), P476(e) (the
-#   DEBUG-swallow in _cc_callosum_consolidate is fixed where the drain's phase 2 reuses it).
-# How: a real neuro_foundation.Graph (tiny, in memory) with run_conversational_dual_pass stubbed to create a KNOWN
-#   number of nodes per turn; tract bytes written through the real ng_tract; the base module for the byte-identity
-#   proof is loaded from `git show e4ebf982:cc_ng_organism.py` into a temp dir. No checkpoint, no data/ path, no
-#   daemon, no embedder (ng_embed.embed is stubbed).
+# [2026-12-27] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 26) -- was test_cc_drain_pacing.py. The node batch is gone from the
+#   drain of the mind's own experience (the corpus callosum's pacing had been put on it by 81807e7 and docs 9703a6b4b); its tests went
+#   with it. Kept: the receipt (the daemon's retry rule reads how a pass ended), the caller's lock, deposit only, and the drain being
+#   byte-identical to e4ebf982, the module as it was BEFORE that pacing. Kept too: _cc_callosum_consolidate's loud failure (the merge's).
+# What: a real Graph (tiny, in memory), run_conversational_dual_pass stubbed to make a KNOWN number of nodes a turn, tract bytes through
+#   the real ng_tract. No checkpoint, no daemon, no embedder.
 # -------------------
-"""D24 NG-side tests. Which tests FAIL on the base e4ebf982 and why:
-
-  * every pacing / receipt / lock-contract test passes `batch_nodes=` / `receipt=`; the base signature has no such
-    parameters -> TypeError (the feature is missing).
-  * test_consolidate_failure_is_loud_*: the base logs the failure at DEBUG only -> no WARNING+ record.
-  * GUARDS that PASS on both (they are identity proofs, not features): test_unset_parameters_are_byte_identical_*,
-    test_consolidate_success_path_is_unchanged, test_drain_default_return_types_unchanged.
-"""
+"""drain_ingest_tract: its receipt, its caller's lock, and its identity with the drain before the callosum's pacing."""
 import logging
 import os
 import subprocess
@@ -136,109 +125,31 @@ def _drain(rig, **kw):
     return cc_ng_organism.drain_ingest_tract(rig.graph, None, rig.state, tract_path=str(rig.path), **kw)
 
 
-# ---------------------------------------------------------------- pacing by NODES
-
-def test_batch_ends_on_whole_turn_boundary_at_or_over_size(rig):
-    rig.write(("a", 10), ("b", 10), ("c", 10), ("d", 10))
-    receipt = {}
-    absorbed = _drain(rig, batch_nodes=25, receipt=receipt)
-    # a(10) b(20) c(30>=25): c is absorbed WHOLE (never split), the batch ends; d stays.
-    assert absorbed == 3
-    assert len(rig.graph.nodes) == 30
-    assert receipt["nodes_created"] == 30
-    assert receipt["ended_on_size"] is True
-    assert receipt["reason"] == "size_reached"
-    assert len(rig.remaining()) == 1 and rig.remaining()[0].startswith("d|")
-
-
-def test_next_call_takes_the_remainder_and_reports_exhausted(rig):
-    rig.write(("a", 10), ("b", 10), ("c", 10), ("d", 10))
-    _drain(rig, batch_nodes=25, receipt={})
-    receipt = {}
-    absorbed = _drain(rig, batch_nodes=25, receipt=receipt)
-    assert absorbed == 1
-    assert receipt["nodes_created"] == 10
-    assert receipt["ended_on_size"] is False
-    assert receipt["reason"] == "tract_exhausted"
-    assert rig.remaining() == []
-
-
-def test_single_turn_alone_over_size_is_one_batch(rig):
-    rig.write(("big", 40), ("small", 5))
-    receipt = {}
-    absorbed = _drain(rig, batch_nodes=25, receipt=receipt)
-    assert absorbed == 1
-    assert receipt["nodes_created"] == 40
-    assert receipt["ended_on_size"] is True
-    assert [t.split("|")[0] for t in rig.remaining()] == ["small"]
-
-
-def test_exactly_size_ends_the_batch(rig):
-    rig.write(("a", 25), ("b", 5))
-    receipt = {}
-    assert _drain(rig, batch_nodes=25, receipt=receipt) == 1
-    assert receipt["ended_on_size"] is True
-    assert len(rig.remaining()) == 1
-
-
-def test_exact_repeat_turn_creates_no_nodes_and_does_not_advance_the_cap(rig):
-    # content-hashed ids: the second 'a' lands on the same nodes -> delta 0.
-    rig.write(("a", 20), ("a", 20), ("b", 20))
-    receipt = {}
-    absorbed = _drain(rig, batch_nodes=25, receipt=receipt)
-    assert absorbed == 3          # a(20) a(+0 = 20) b(+20 = 40 >= 25)
-    assert receipt["nodes_created"] == 40
-    assert receipt["ended_on_size"] is True
-
-
 def test_consumed_bytes_are_exactly_the_removed_span(rig):
     rig.write(("a", 10), ("b", 10), ("c", 10), ("d", 10))
     original = rig.path.read_bytes()
-    absorbed, consumed = _drain(rig, batch_nodes=25, receipt={}, return_consumed=True)
+    absorbed, consumed = _drain(rig, max_entries=3, receipt={}, return_consumed=True)
     assert absorbed == 3
     assert consumed + rig.path.read_bytes() == original   # byte-exact: nothing lost, nothing claimed twice
     assert consumed and rig.path.read_bytes()
 
 
-def test_max_entries_and_batch_nodes_both_apply_whichever_first(rig):
-    rig.write(("a", 1), ("b", 1), ("c", 1), ("d", 1))
-    receipt = {}
-    assert _drain(rig, batch_nodes=25, max_entries=2, receipt=receipt) == 2
-    assert receipt["ended_on_size"] is False
-    assert receipt["reason"] == "entries_cap_reached"
-    assert len(rig.remaining()) == 2
-
-
-@pytest.mark.parametrize("bad", [0, -5, "nope", None])
-def test_nonpositive_or_invalid_batch_nodes_is_unpaced(rig, bad):
-    rig.write(("a", 30), ("b", 30))
-    receipt = {}
-    assert _drain(rig, batch_nodes=bad, receipt=receipt) == 2    # whole file, exactly as with no pacing
-    assert receipt["ended_on_size"] is False
-    assert receipt["reason"] == "tract_exhausted"
-    assert rig.remaining() == []
-
-
 # ---------------------------------------------------------------- the receipt
 
-def test_receipt_arrivals_are_the_set_difference_of_node_ids(rig):
-    rig.graph.create_node(node_id="pre-existing", metadata={})
-    rig.write(("a", 3), ("b", 2))
-    receipt = {}
-    _drain(rig, batch_nodes=25, receipt=receipt)
-    assert receipt["arrivals"] == {"a::0", "a::1", "a::2", "b::0", "b::1"}
-    assert "pre-existing" not in receipt["arrivals"]
-    assert receipt["turns_taken"] == 2
-
-
 def test_receipt_is_reset_on_early_return_never_stale(rig):
-    receipt = {"nodes_created": 99, "ended_on_size": True, "arrivals": {"stale"}, "reason": "size_reached"}
-    absorbed = _drain(rig, batch_nodes=25, receipt=receipt)   # no tract file at all
+    receipt = {"stale": True, "turns_taken": 9, "reason": "entries_cap_reached"}
+    absorbed = _drain(rig, receipt=receipt)   # no tract file at all
     assert absorbed == 0
-    assert receipt["nodes_created"] == 0
-    assert receipt["ended_on_size"] is False
-    assert receipt["arrivals"] == set()
-    assert receipt["reason"] == "no_batch"
+    assert receipt == {"turns_taken": 0, "reason": "no_batch"}
+
+
+def test_the_receipt_says_how_many_turns_were_taken_and_why_the_pass_ended(rig):
+    rig.write(("a", 30), ("b", 30), ("c", 30))
+    receipt = {}
+    assert _drain(rig, max_entries=2, receipt=receipt) == 2
+    assert receipt == {"turns_taken": 2, "reason": "entries_cap_reached"} and len(rig.remaining()) == 1
+    assert _drain(rig, receipt=receipt) == 1
+    assert receipt == {"turns_taken": 1, "reason": "tract_exhausted"} and rig.remaining() == []
 
 
 class _RaisingReceipt(dict):
@@ -256,7 +167,7 @@ def test_raising_receipt_changes_nothing_and_logs_class_only(rig, caplog):
     rig.write(("a", 10), ("b", 10), ("c", 10), ("d", 10))
     before = rig.path.read_bytes()
     with caplog.at_level(logging.DEBUG, logger=cc_ng_organism.logger.name):
-        absorbed = _drain(rig, batch_nodes=25, receipt=_RaisingReceipt())
+        absorbed = _drain(rig, max_entries=3, receipt=_RaisingReceipt())
     assert absorbed == 3                                   # same result as with a good receipt
     assert len(rig.graph.nodes) == 30
     assert len(rig.remaining()) == 1                       # same truncation
@@ -279,13 +190,13 @@ def test_drain_is_deposit_only_and_never_touches_the_callers_lock(rig, monkeypat
     lock = rig.graph._concurrent_lock
     steps_before = rig.graph.timestep
     with lock:                                   # the CALLER holds it, exactly as the daemon's autosave does
-        absorbed = _drain(rig, batch_nodes=25, receipt={})
-    assert absorbed == 2
+        absorbed = _drain(rig, receipt={})
+    assert absorbed == 3
     # The drain made ZERO acquire/release calls of its own: only the caller's pair.
     assert lock.events == ["acquire", "release"]
     # Every deposit ran while the caller's hold was in force (held for the deposit exactly as at the base).
     assert held and all(held)
-    # Deposit-only: no step, no consolidation inside the drain, even though the batch ended on size.
+    # Deposit-only: no step, no consolidation inside the drain.
     assert rig.graph.timestep == steps_before
     assert consolidations == []
 
@@ -298,34 +209,13 @@ def test_drain_default_return_types_unchanged(rig):
     assert isinstance(out, tuple) and out[0] == 1 and isinstance(out[1], bytes)
 
 
-def test_receipt_and_batch_nodes_do_not_change_the_return_shape(rig):
+def test_a_receipt_does_not_change_the_return_shape(rig):
     rig.write(("c", 1))
-    out = _drain(rig, batch_nodes=25, receipt={})
+    out = _drain(rig, receipt={})
     assert out == 1 and isinstance(out, int)
     rig.write(("d", 1))
-    out = _drain(rig, batch_nodes=25, receipt={}, return_consumed=True)
+    out = _drain(rig, receipt={}, return_consumed=True)
     assert isinstance(out, tuple) and out[0] == 1 and isinstance(out[1], bytes)
-
-
-# ---------------------------------------------------------------- the guard, arrival-scoped (reuse of the merge's own predicate)
-
-def test_receipt_arrivals_feed_the_merges_unbound_guard_and_scope_is_arrivals_only(rig):
-    # A node that was ALREADY unbound before this drain (the laptop's ~806, CC-CALLOSUM-TRUTH.md:310) ...
-    rig.graph.create_node(node_id="pre-existing-orphan", metadata={})
-    rig.write(("ok", 4, "bound"))
-    receipt = {}
-    _drain(rig, batch_nodes=25, receipt=receipt)
-    unbound = cc_topology_merge._unbound_nodes(rig.graph, receipt["arrivals"])
-    # ... must NOT trip an arrival-scoped guard; a whole-graph guard WOULD (this is why the scope is the arrivals).
-    assert unbound == set()
-    assert cc_topology_merge._unbound_nodes(rig.graph, set(rig.graph.nodes)) == {"pre-existing-orphan"}
-
-
-def test_unbound_arrival_is_visible_to_the_guard(rig):
-    rig.write(("ok", 3, "bound"), ("bare", 2, "unbound"))
-    receipt = {}
-    _drain(rig, batch_nodes=25, receipt=receipt)
-    assert cc_topology_merge._unbound_nodes(rig.graph, receipt["arrivals"]) == {"bare::0", "bare::1"}
 
 
 # ---------------------------------------------------------------- P476(e): the DEBUG-swallow fix

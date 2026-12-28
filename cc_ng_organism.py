@@ -3,6 +3,11 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-27 15:28] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 26) -- RESTORE: drain_ingest_tract has no node batch.
+# What: `batch_nodes` and its cap are gone; the receipt says turns_taken and reason (nodes_created / ended_on_size / arrivals served the
+#   callosum's pacing only, and cost two copies of every node id a pass). Why: 81807e7 (2026-09-30, D24) put the corpus callosum's pacing
+#   on the mind's own experience; Josh ruled 12-27 that the two roads are different things. How: _cc_callosum_consolidate and
+#   cc_topology_merge are not touched. With no option given the drain is byte-identical to e4ebf982, before D24 (test_cc_drain_receipt.py).
 # [2026-12-26 23:54] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19a) -- the status names the group firings in which two occurrences met.
 # [2026-12-26 23:51] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 19) -- the status names the bits an older save kept on its currents.
 # [2026-12-26 21:58] DudeMan CC (Claude Opus 5.6, laptop; the re-form, outside review 6, brief addendum 17) -- two names of the line's counts say what they count now.
@@ -9090,17 +9095,6 @@ def _drain_turn_tags(frame: bytes, text: str):
     return turn, "entry:%s" % _drain_frame_key(frame)[:12]
 
 
-def _cc_drain_size_cap(batch_nodes) -> int:
-    """Normalise drain_ingest_tract's `batch_nodes`: a positive int enables node-count pacing; None, <= 0 or
-    anything non-integer means unpaced (0). The caller owns the loud warning for a bad value (the daemon names
-    both env variables once); this stays a pure normaliser."""
-    try:
-        n = int(batch_nodes) if batch_nodes is not None else 0
-    except (TypeError, ValueError):
-        return 0
-    return n if n > 0 else 0
-
-
 def _cc_drain_receipt_write(receipt, **fields) -> None:
     """Guarded write of drain_ingest_tract's out-parameter receipt (756b-reporter style). Replaces the receipt's
     contents wholesale so a caller can never read a stale one. A receipt that raises changes NOTHING about the
@@ -9117,7 +9111,7 @@ def _cc_drain_receipt_write(receipt, **fields) -> None:
 
 def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
                         return_consumed: bool = False, max_entries: int = 0,
-                        batch_nodes: int = None, receipt: dict = None,
+                        receipt: dict = None,
                         max_seconds: float = 0, retry_tract_path: str = None,
                         defer_tract_path: str = None, defer_over_bytes: int = 0,
                         should_stop=None, max_retries: int = None, prepared: dict = None,
@@ -9183,34 +9177,17 @@ def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
 
     Locking: the caller holds graph._concurrent_lock (punchlist #643, the
     autosave-loop caller) for the whole call -- that lock is what makes the
-    dual pass's mutation of the graph safe. UNCHANGED by D24: this function
+    dual pass's mutation of the graph safe. This function
     acquires and releases nothing, never steps and never consolidates.
 
-    batch_nodes (D24, Exec P471/P476; default None = unpaced, byte-identical to
-    the previous behaviour): a positive int paces the drain by NODES, the
-    FatherGraph 25/250 rule. WHOLE turns are taken until the nodes created in
-    this call (the len(graph.nodes) delta around each atomic dual pass) reach
-    it; the turn that crosses it is absorbed whole and the batch ends, and a
-    single turn alone over the size is ONE batch. The remainder stays in the
-    file through the same partial truncate max_entries uses. Both caps may be
-    set; whichever is reached first ends the call.
-
-    receipt (D24; default None): an OUT-PARAMETER dict the caller reads after
-    the call -- chosen over changing the return so the default return (int /
-    (int, bytes)) stays byte-identical. Replaced wholesale on every call:
-      nodes_created  int  -- len(graph.nodes) delta over the call
-      ended_on_size  bool -- the batch ended on the batch_nodes rule
-      arrivals       set  -- ids of the nodes this call landed (ids after
-                             minus ids before, taken once per call); the
-                             caller's guard (since the D24 FOLD, #896)
-                             covers the WHOLE graph; these are the subset
-                             that names this batch
+    receipt (default None): an OUT-PARAMETER dict the caller reads after the call, so the return (int / (int, bytes))
+    stays as it is. Replaced wholesale on every call:
       turns_taken    int
-      reason         str  -- hardcoded: size_reached | entries_cap_reached |
+      reason         str  -- hardcoded: entries_cap_reached | time_cap_reached | host_stopping | unprepared |
                              tract_exhausted | parse_failed | no_batch
     Writes are guarded (a raising receipt changes nothing; class name only).
-    The idle steps are NOT run here -- see the 2026-10-01 changelog entry:
-    the caller releases its lock, then consolidates.
+    [2026-12-27] NOTHING settles after this drain. It is the mind's own experience; the 25-node batch and the idle steps
+    are the corpus callosum's (cc_topology_merge), for topology that comes from the other mind.
 
     Fails soft -- an ingest-tract drain failure must never break the
     daemon's autosave pulse.
@@ -9265,26 +9242,12 @@ def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
     def _ret(absorbed_n: int, consumed: bytes = b""):
         return (absorbed_n, consumed) if return_consumed else absorbed_n
 
-    size_cap = _cc_drain_size_cap(batch_nodes)
     # A fresh, empty-batch receipt BEFORE any early return, so a caller never reads a stale one.
-    _cc_drain_receipt_write(receipt, nodes_created=0, ended_on_size=False, arrivals=set(),
-                            turns_taken=0, reason="no_batch")
-    ids_before = None   # set only when pacing or a receipt asked us to track arrivals
+    _cc_drain_receipt_write(receipt, turns_taken=0, reason="no_batch")
     ended = "tract_exhausted"
     bounded = None      # #920: the retry bound, live only on a rotating hold pass with a positive int max_retries
     retry_counts = None
     retry_counts_dirty = False
-
-    def _fill_receipt(reason: str, taken_n: int) -> None:
-        if receipt is None:
-            return
-        try:
-            arrivals = (set(graph.nodes) - ids_before) if ids_before is not None else set()
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("CC drain receipt arrivals unavailable (receipt left empty): %s", type(exc).__name__)
-            arrivals = set()
-        _cc_drain_receipt_write(receipt, nodes_created=len(arrivals), ended_on_size=(reason == "size_reached"),
-                                arrivals=arrivals, turns_taken=taken_n, reason=reason)
 
     path = tract_path or cc_gateway_tract_path()
     if not os.path.exists(path):
@@ -9345,8 +9308,6 @@ def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
     # flag is off, so the default path is unchanged.
     safe_offset = 0
     try:
-        if size_cap or receipt is not None:
-            ids_before = set(graph.nodes)
         _t_start = time.monotonic()
         reader = ng_tract.TractReader(data)
         for entry in reader:
@@ -9532,11 +9493,6 @@ def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
                     "and everything after it kept in the tract for the next cycle",
                     hold_reason, hold_exc_type)
                 break
-            # D24: the node-count rule is checked AFTER the atomic dual pass returned, so the turn that crosses
-            # the size is absorbed whole and only then does the batch end. Unset (0) -> never true.
-            if size_cap and (len(graph.nodes) - len(ids_before)) >= size_cap:
-                ended = "size_reached"
-                break
             if max_entries and taken >= max_entries:
                 ended = "entries_cap_reached"
                 break
@@ -9563,7 +9519,7 @@ def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
         # the default level, this is exactly how a laptop/VPS ng_tract format
         # skew would look -- every file failing the same way, invisibly.
         logger.warning("CC ingest-tract parse failed (non-fatal, file untouched): %s", exc)
-        _fill_receipt("parse_failed", taken)
+        _cc_drain_receipt_write(receipt, turns_taken=taken, reason="parse_failed")
         return _ret(absorbed)  # consumed=b"" -- nothing was truncated
 
     if retry_counts_dirty or (per_text and bounded is not None and any(not k.startswith("text:") for k in retry_counts)):
@@ -9572,7 +9528,7 @@ def drain_ingest_tract(graph, vector_db, state: dict, tract_path: str = None,
         _drain_retries_save(path, retry_counts)   # #920: before the rewrite; a crash in between = one extra attempt
     if qtexts_dirty:
         _drain_qtexts_save(qbase, qtexts)   # after the quarantine appends' fsync; stamped with the file size
-    _fill_receipt(ended, taken)
+    _cc_drain_receipt_write(receipt, turns_taken=taken, reason=ended)
     # Truncate only the bytes we actually consumed. miniTID is a separate
     # process that only appends; if it appends between our initial read and
     # this truncation, a blind `open(path, "wb")` would erase those new bytes
