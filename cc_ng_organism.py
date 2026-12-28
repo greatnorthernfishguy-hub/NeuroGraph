@@ -9654,8 +9654,8 @@ def _cc_callosum_consolidate(graph, idle_steps: int, *, guard=None, progress=Non
     import_trickle (cc-ng-sync.py), which already do exactly this.
     Returns True if the steps ran. Fails soft.
 
-    PER-SLICE GUARD (#905 part D, Exec P490 -- both callers, the Leg 2 merge
-    and the daemon's drain, get it from here, at the source):
+    PER-SLICE GUARD (#905 part D, Exec P490 -- the Leg 2 merge gets it from
+    here, at the source; since 2026-12-27 it is the only caller):
       guard    zero-argument callable returning an iterable/set of the node ids
                that currently BLOCK the clock (empty = clear). Build it with
                cc_topology_merge.whole_graph_guard -- there is no predicate in
@@ -9739,7 +9739,7 @@ def _cc_callosum_consolidate(graph, idle_steps: int, *, guard=None, progress=Non
         _fill(done)
         return True
     except Exception as exc:
-        # D24 / Exec P476(e) (P370: fixed where the drain's phase 2 reuses it): this used to be logger.debug --
+        # D24 / Exec P476(e) (P370): this used to be logger.debug --
         # the silent class (plan-002 7A item 5c): a failed consolidation looked identical to a skipped one.
         # Loud now, hardcoded message, the exception CLASS NAME only (never str(exc)). The RETURN VALUE (False)
         # and every other behaviour are unchanged; the merge and Syl's process share this function.
