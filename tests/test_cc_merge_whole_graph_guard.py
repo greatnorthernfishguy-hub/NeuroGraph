@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # ---- Changelog ----
+# [2026-12-27 23:40] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 28) -- the gated comparison with the base module knows the merge's four later stats.
 # [2026-11-16] DudeMan CC (Claude Fable 5.2, laptop; NG suite repair #761) -- stale spy scope: 06b8a5e ("#905-DELTA: the whole-graph clock hold
 #   covers ONLY nodes whose binding is in transit") routes both GUARD asks (the batch-end check in merge_cc_topology and the per-slice `_guard`)
 #   through `held_unbound_nodes`, so the frame that calls `_unbound_nodes` is now `held_unbound_nodes` and the two spies (which looked one frame up
@@ -522,7 +523,10 @@ def test_d_every_existing_stat_key_and_the_timestep_are_identical_to_the_base_mo
     for k, v in b_st.items():
         assert n_st[k] == v, (k, v, n_st[k])
     assert set(n_st) - set(b_st) == {"consolidation_skipped_unbound_preexisting", "consolidation_blocked_batches",
-                                     "consolidation_held_midpass"}
+                                     "consolidation_held_midpass",
+                                     # later additions of the merge, seen only with the gate set
+                                     "banned_meta_dropped", "reoffered_unbound", "reoffer_streak_warnings",
+                                     "reoffer_streak_nodes_at_or_over"}
 
 
 # ---------------------------------------------------------------- (e) the real consequence (proves the tests are not vacuous)

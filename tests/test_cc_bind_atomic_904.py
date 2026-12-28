@@ -1,4 +1,7 @@
 # ---- Changelog ----
+# [2026-12-27 23:22] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 28, outside review 9) -- the two gated daemon-loop tests follow the restored drain.
+# What: the rig names no pacing (the daemon has none), and the exact call holds the receipt that is always passed. Why: finding 4; the
+#   gate Z12_904_DAEMON_UNDER_TEST was not set in the whole suites, so they were SKIPPED there and nobody saw them broken.
 # [2026-12-19] DudeMan CC (Claude Fable 5.2, laptop; punch #1297) -- RETIRED test_ng_embed_is_unedited_vendored_file (Josh 2026-12-19:
 #   "yes, sounds good"). It asserted ng_embed.py, neuro_foundation.py, openclaw_hook.py, stream_parser.py and activation_persistence.py
 #   were byte-identical to the October base c5684334: a guard for that ONE build. All five have been changed on purpose since, with
@@ -573,19 +576,18 @@ def daemon_rig(world, tmp_path, monkeypatch):
     monkeypatch.setattr(org, 'trickle_gateway_conduit', lambda data, *a, **k: trickled.append(data))
     for name in ('cc_update_probation', 'surface_wants', 'generate_emergent_want', 'persist_cc_commons'):
         monkeypatch.setattr(org, name, lambda *a, **k: None)
-    drain_calls = []
+    drain_calls, receipts = [], []
     real_drain = org.drain_ingest_tract
-    monkeypatch.setattr(org, 'drain_ingest_tract', lambda *a, **k: (drain_calls.append(dict(k)), real_drain(*a, **k))[1])
+    monkeypatch.setattr(org, 'drain_ingest_tract', lambda *a, **k: (drain_calls.append({n: v for n, v in k.items() if n not in ('receipt', 'prepared')}), receipts.append(k['receipt']),
+                                                                  real_drain(*a, **k))[2])
     _DAEMON_COUNT[0] += 1
     spec = importlib.util.spec_from_file_location('z12_904_daemon_%d' % _DAEMON_COUNT[0], DAEMON_ENV)
     d = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = d
     spec.loader.exec_module(d)
-    assert d.DRAIN_PACING is None                 # this NG base predates D24 (no batch_nodes/receipt): the unpaced call is the real one
     w.graph._concurrent_lock = threading.RLock()
     d.STATE = types.SimpleNamespace(running=True, lock=threading.Lock(), stats={}, conv_state=w.state,
-                                    ng=types.SimpleNamespace(graph=w.graph, vector_db=w.vdb),
-                                    pending_consolidation=None, pending_consolidation_batch=None)
+                                    ng=types.SimpleNamespace(graph=w.graph, vector_db=w.vdb))
     monkeypatch.setattr(d, '_guarded_save', lambda *a, **k: True)
     cyc = {'n': 0, 'max': 1}
 
@@ -601,7 +603,7 @@ def daemon_rig(world, tmp_path, monkeypatch):
         d.STATE.running = True
         d._autosave_loop()
 
-    return types.SimpleNamespace(d=d, tract=tr, w=w, run=run, drain_calls=drain_calls, trickled=trickled)
+    return types.SimpleNamespace(d=d, tract=tr, w=w, run=run, drain_calls=drain_calls, trickled=trickled, receipts=receipts)
 
 
 @needs_daemon
@@ -611,7 +613,8 @@ def test_daemon_loop_with_the_flag_on_holds_the_failed_turn_and_the_retry_equals
     w.vdb.fail_ids = lambda i: i.endswith('::tree::second concept two')
     with caplog.at_level(logging.DEBUG, logger=org.logger.name):
         r.run(1)
-    assert r.drain_calls == [{'return_consumed': True, 'hold_on_failure': True}]
+    assert r.drain_calls == [{'return_consumed': True, 'hold_on_failure': True, 'prepared_only': True}]      # prepared outside the lock (#920)
+    assert r.receipts == [{'turns_taken': 2, 'reason': 'tract_exhausted'}]      # the receipt is always passed, and filled
     assert r.tract.read() == r.tract.frames[1] + r.tract.frames[2]
     assert r.trickled == [r.tract.frames[0]]            # the Leg 1 conduit gets ONLY the bytes that left the file, never the held turn
     assert len(_hold_records(caplog)) == 1 and len(_loud(caplog)) == 1
@@ -629,7 +632,8 @@ def test_daemon_loop_with_the_flag_off_is_the_pre_904_call_and_truncates(daemon_
     w.vdb.fail_ids = lambda i: i.endswith('::tree::second concept two')
     with caplog.at_level(logging.DEBUG, logger=org.logger.name):
         r.run(1)
-    assert r.drain_calls == [{'return_consumed': True}]   # byte-identical call: the kwarg is not passed at all
+    assert r.drain_calls == [{'return_consumed': True, 'prepared_only': True}]   # nothing of holding
+    assert r.receipts == [{'turns_taken': 3, 'reason': 'tract_exhausted'}]
     assert r.tract.read() == b'' and r.trickled == [b''.join(r.tract.frames)]
     assert _hold_records(caplog) == []
 

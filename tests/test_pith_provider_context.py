@@ -1,4 +1,6 @@
 # ---- Changelog ----
+# [2026-12-27 23:40] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 28) -- the gated host/daemon parity: quest_focus is no part of the contract. Card 8 (2026-11-22) made the
+#   engine accept and ignore it; the laptop daemon stopped sending it (docs 3b49aac70), the VPS host still does. Seen only with the gate set.
 # [2026-10-04] Claude (lane 922) — host/daemon parity covers the lock-free prepare (#922).
 # What: the fake _Lock gains acquire/release (the laptop daemon's bounded wait, daa7d2cf, made the
 #   parity test raise AttributeError); both wrappers must call pith_provider_context_prepare with
@@ -566,12 +568,15 @@ def test_vps_host_and_laptop_daemon_have_identical_closed_contract(monkeypatch, 
         "conv_state": conv, "commons": commons,
         "budget_chars": 1000, "root_count": 4,
     }
+    # accepted and ignored by the engine since Card 8: the host still sends it, the daemon does not; everything else is the same
+    said = lambda kwargs: {k: v for k, v in kwargs.items() if k != "quest_focus"}  # noqa: E731
+    request.pop("quest_focus")
     for got_ng, kwargs in prepared_calls:
         assert got_ng is ng
-        assert kwargs == request
+        assert said(kwargs) == request
     for got_ng, kwargs in seen:
         assert got_ng is ng
-        assert kwargs == {**request, "prepared": prepared_token}
+        assert said(kwargs) == {**request, "prepared": prepared_token}
 
 
 def test_same_graph_context_is_model_agnostic_without_transcript_replay(monkeypatch):
