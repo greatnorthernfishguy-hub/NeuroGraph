@@ -152,11 +152,19 @@ def two_minds(tmp_path, monkeypatch):
     return path, dict(local_machine_id="laptop", expected_embedding_model="test-model", membership_path=str(tmp_path / "m.txt"))
 
 
-def test_a_merge_from_the_other_mind_settles_for_its_250_steps(two_minds):
+def test_a_merge_from_the_other_mind_settles_for_its_250_steps_and_asks_its_guard(two_minds, monkeypatch):
+    """A real merge_cc_topology batch: its unbound check runs before the pass and again before each of the ten slices."""
     path, kw = two_minds
     g = M.Graph()
+    asked, real = [], M.tmg.held_unbound_nodes
+
+    def held(graph, ids, landed=None):
+        asked.append((graph.timestep, set(ids) == set(graph.nodes), bool(landed)))
+        return real(graph, ids, landed)
+    monkeypatch.setattr(M.tmg, "held_unbound_nodes", held)
     st = M.tmg.merge_cc_topology(g, M.SimpleVectorDB(), path, **kw)
     assert st["consolidation_steps"] == 250 and st["consolidation_passes"] == 1 and g.timestep == 250
+    assert asked == [(0, True, True)] + [(t, True, True) for t in range(0, 250, 25)]
 
 
 def test_a_merge_does_not_settle_over_a_node_that_is_not_bound(two_minds):
