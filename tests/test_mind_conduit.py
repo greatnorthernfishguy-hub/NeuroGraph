@@ -1,6 +1,8 @@
 """The mind's conduit to its own body (brief conduit1229 PART A): what is written, when, and what happens when it cannot be.
 
 # ---- Changelog ----
+# [2026-12-29 14:10] DudeMan CC (same brief, addendum 2 point 3) -- every fired node's vector on the entry: order, no cap, nil for a node
+#       without one (counted, said), no lookup (counted, said once), the Rust reader's numbers unchanged, a printed measurement.
 # [2026-12-29 13:40] DudeMan CC (Claude Fable 5.2, laptop; brief conduit1229 PART A) -- created
 # What: tests of ng_topology_delta.py, the note at Graph.step()'s exit, the Tonic's after-cycle call on every cycle,
 #       and the restored hook in openclaw_hook.py.
@@ -209,9 +211,117 @@ def test_the_restored_hook_in_openclaw_hook_writes_to_the_one_conduit(tmp_path):
     b = ng.graph.step()
     hook(None)
     assert [_raw(e)["timestep"] for e in _entries()] == [a.timestep, b.timestep]
+    assert all(_raw(e)["fired_node_embeddings"] == [] for e in _entries()), "the hook hands the lookup over: the field is there"
+    import numpy as np
+    from types import SimpleNamespace
+    vec = np.linspace(-1.0, 1.0, 768, dtype=np.float32)
+    ng.vector_db.embeddings["n-has"] = vec                   # the mind's own vector store, the class SimpleVectorDB
+    ng.graph._mind_did(SimpleNamespace(timestep=991, fired_node_ids=["n-has", "n-has-not"], fired_hyperedge_ids=[],
+                                       synapses_pruned=0, synapses_sprouted=0, predictions_confirmed=0, predictions_surprised=0))
+    hook(None)
+    last = _raw(_entries()[-1])
+    assert last["timestep"] == 991 and last["fired_node_embeddings"] == [vec.tobytes(), None]
+    assert td.conduit_stats(ng.graph)["embeddings_missing"] == 1 and td.conduit_stats(ng.graph)["entries_without_embeddings"] == 0
     made = sorted(os.listdir(os.path.dirname(td.conduit_path())))
     assert made == ["proto_unibrain.tract"], "ONE conduit: no peer fan-out (%r)" % made
     assert sorted(os.listdir(str(tmp_path / "tracts"))) == ["neurograph"]
+
+
+# --------------------------------------------------------------------------- every fired node's own vector
+def _fired(n, t=1):
+    from types import SimpleNamespace
+    return SimpleNamespace(timestep=t, fired_node_ids=["n%04d" % i for i in range(n)], fired_hyperedge_ids=["h1"],
+                           synapses_pruned=2, synapses_sprouted=3, predictions_confirmed=1, predictions_surprised=4)
+
+
+def _vectors(n, dim=768, missing=()):
+    import numpy as np
+    rng = np.random.default_rng(7)
+    return {"n%04d" % i: rng.standard_normal(dim).astype(np.float32) for i in range(n) if i not in missing}
+
+
+def test_the_entry_carries_every_fired_nodes_vector_in_firing_order_with_no_cap(caplog):
+    import numpy as np
+    g, _ = _graph()
+    line = _on(g)
+    vs = _vectors(300, missing=(5, 211))                     # far more than 32: nothing is cut, nothing is chosen
+    sr = _fired(300)
+    line(sr)
+    with caplog.at_level(logging.WARNING, logger="neurograph.mind_conduit"):
+        assert td.deposit_step_deltas(g, embedding_of=vs.get) == 1
+    d = _raw(_entries()[0])
+    assert set(d) == FIELDS | {"fired_node_embeddings"}, "raw: the vectors and the step's own fields, no label, no verdict"
+    assert d["fired_node_ids"] == sr.fired_node_ids and len(d["fired_node_embeddings"]) == 300
+    for nid, got in zip(d["fired_node_ids"], d["fired_node_embeddings"]):
+        if nid in vs:
+            assert np.array_equal(np.frombuffer(got, dtype="<f4"), vs[nid]), "the mind's own vector, bit for bit"
+        else:
+            assert got is None
+    st = td.conduit_stats(g)
+    assert (st["fired_nodes_written"], st["embeddings_written"], st["embeddings_missing"]) == (300, 298, 2)
+    assert st["embedding_bytes_written"] == 298 * 768 * 4 and st["entry_bytes_max"] == st["bytes_written"]
+    assert "2 fired node(s)" in caplog.text and "SimpleVectorDB" in caplog.text, "a fired node without a vector is said"
+
+
+def test_a_lookup_that_raises_costs_one_vector_not_the_entry():
+    g, _ = _graph()
+    line = _on(g)
+    vs = _vectors(4)
+    def lookup(n):
+        if n == "n0002":
+            raise RuntimeError("boom")
+        return vs[n]
+    line(_fired(4))
+    assert td.deposit_step_deltas(g, embedding_of=lookup) == 1
+    embs = _raw(_entries()[0])["fired_node_embeddings"]
+    assert [e is None for e in embs] == [False, False, True, False]
+    assert td.conduit_stats(g)["embeddings_missing"] == 1 and td.conduit_stats(g)["write_errors"] == 0
+
+
+def test_with_no_lookup_handed_over_the_field_is_absent_counted_and_said_once(caplog):
+    g, _ = _graph()
+    line = _on(g)
+    with caplog.at_level(logging.WARNING, logger="neurograph.mind_conduit"):
+        for t in (1, 2, 3):
+            line(_fired(3, t))
+            td.deposit_step_deltas(g)
+    assert all(set(_raw(e)) == FIELDS for e in _entries())
+    assert td.conduit_stats(g)["entries_without_embeddings"] == 3 and caplog.text.count("no lookup of the mind's vectors") == 1
+
+
+def test_the_rust_reader_gives_the_same_eight_numbers_with_the_vectors_on_the_entry():
+    g, _ = _graph()
+    line = _on(g)
+    line(_fired(40, 1))
+    td.deposit_step_deltas(g)                                # without the vectors
+    line(_fired(40, 1))
+    td.deposit_step_deltas(g, embedding_of=_vectors(40).get) # the same step with them
+    a, b = _entries()
+    fa, fb = ng_tract.extract_topology_features(a, 8), ng_tract.extract_topology_features(b, 8)
+    assert [list(map(float, x)) for x in fa[1:]] == [list(map(float, x)) for x in fb[1:]] and len(fa[1]) == 8
+    assert type(b).__name__ == "PyTopologyEntry" and len(bytes(b.raw())) > len(bytes(a.raw())) + 40 * 768 * 4
+
+
+def test_what_an_entry_weighs_and_what_its_append_costs(capsys):
+    """A measurement, printed (run with -s): the entry's bytes and the append's time by fired nodes a step."""
+    import time
+    g, _ = _graph()
+    line = _on(g, mind_conduit_max_bytes=0)
+    rows = []
+    for n in (0, 10, 50, 100, 250, 500, 1000):
+        vs = _vectors(n)
+        before = td.conduit_stats(g)["bytes_written"]
+        t0 = time.perf_counter()
+        for t in range(5):                                   # a tick's five steps, appended back to back
+            line(_fired(n, t))
+        td.deposit_step_deltas(g, embedding_of=vs.get)
+        ms = (time.perf_counter() - t0) * 1000.0
+        size = (td.conduit_stats(g)["bytes_written"] - before) // 5
+        rows.append((n, size, ms))
+        assert size >= n * 768 * 4
+    with capsys.disabled():
+        for n, size, ms in rows:
+            print("MEASURE fired=%d entry_bytes=%d five_entries_ms=%.2f" % (n, size, ms))
 
 
 # --------------------------------------------------------------------------- the conduit changes nothing in the mind

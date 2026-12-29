@@ -10,6 +10,16 @@ carries, so nothing walks the mind a second time:
     timestep, fired_node_ids, fired_hyperedge_ids, synapses_pruned, synapses_sprouted,
     predictions_confirmed, predictions_surprised
 
+and, since 2026-12-29 14:10 (brief conduit1229 addendum 2 point 3), an eighth field:
+
+    fired_node_embeddings   one item per fired node, in the mind's own firing order (the order of fired_node_ids):
+                            the node's own vector as the mind holds it (class SimpleVectorDB), raw little-endian
+                            float32 bytes; nil where the mind holds no vector for that node (counted and warned).
+
+EVERY fired node is carried: there is no cap and nothing chooses among them. The vectors are read where the entry
+is written (the Tonic's thread, after the cycle, no mind lock held), by the lookup the mind's host hands over; with
+no lookup handed over the field is absent, which is counted (``entries_without_embeddings``) and said once.
+
 Raw, no labels, no verdicts (LAW 7). One reader only: the mind's own body (Elmer core/proto_brain_socket.py).
 
 How it is driven (LAW 8: the mind's own clock, never a conversation):
@@ -35,6 +45,18 @@ The switch is ``mind_conduit`` in the mind's config, read live. Absent = off, an
 host that never sets it (Syl's) is unchanged (Tonic Charter I11). The laptop daemon sets it on by default.
 
 # ---- Changelog ----
+# [2026-12-29 14:10] DudeMan CC (Claude Fable 5.2, laptop; brief conduit1229 addendum 2 point 3) -- the entry carries every fired node's vector
+# What: an eighth field, fired_node_embeddings: one item per fired node in firing order, the mind's own vector as raw float32 bytes, nil where
+#       the mind holds none. No cap, nothing chosen. fired_embeddings(), pack_step(.., embeddings), deposit_step_deltas(.., embedding_of).
+#       Counts: fired_nodes_written, embeddings_written, embeddings_missing (WARN), embedding_bytes_written, entries_without_embeddings
+#       (WARN once), entry_bytes_max.
+# Why:  the Executive's order after law review 33: on a conduit to one body a cap would drop fired nodes silently and choose among them
+#       outside the mind. The vectors are raw (LAW 7); they are read after the cycle, outside the step lock (Charter I1).
+# How:  the host hands over its vector store's get_embedding (openclaw_hook._tonic_post_cycle). The existing entry type and Rust writer.
+#       Measured (tests/test_mind_conduit.py, the real wheel): an entry is 156 bytes + 3,081 a fired node; a tick's five entries append
+#       in 6 ms at 10 fired nodes a step, 12 ms at 50, 19 ms at 100, 59 ms at 250, 264 ms at 1,000. The live mind's own counts
+#       (12-28 15:32 to 12-29 14:22): 37.5 fired nodes a step on average, so about 116 kB an entry, 3.0 MB a minute, 4.3 GB a day
+#       through the file (the body's reader empties it each minute). No bound on the vectors was added: the numbers go to the Executive.
 # [2026-12-29 13:12] DudeMan CC (Claude Fable 5.2, laptop; brief conduit1229 PART A) -- created
 # What: MindLine (the bounded line a step's result waits in), ensure_line(), deposit_step_deltas(), conduit_path(),
 #       conduit_stats(). The file name is the one the 2026-03-27 design gave (prd/river-based-tier3-implementation.md).
@@ -84,7 +106,14 @@ _STATS0 = {
     "write_ms_sum": 0.0,               # time spent in the appends of all cycles
     "write_ms_max": 0.0,               # the slowest single cycle's appends
     "last_timestep": None,
+    "fired_nodes_written": 0,          # fired nodes on the entries written
+    "embeddings_written": 0,           # of those, how many went with their vector
+    "embeddings_missing": 0,           # a fired node the mind holds no vector for (or its lookup failed): nil on the entry
+    "embedding_bytes_written": 0,
+    "entries_without_embeddings": 0,   # entries written with no lookup handed over: the eighth field is absent
+    "entry_bytes_max": 0,              # the largest single entry so far
 }
+EMBEDDINGS_FIELD = "fired_node_embeddings"
 
 
 def conduit_path() -> str:
@@ -163,10 +192,23 @@ def _warn(graph: Any, kind: str, msg: str, *args: Any) -> None:
         logger.warning(msg, *args)
 
 
-def pack_step(step_result: Any) -> bytes:
-    """One step's raw entry: the fields its own result carries, nothing looked up, nothing judged."""
+def fired_embeddings(step_result: Any, embedding_of: Any) -> list:
+    """The vector of every fired node, in firing order: raw little-endian float32 bytes, or None where there is none."""
+    import numpy as np
+    out = []
+    for n in (getattr(step_result, "fired_node_ids", None) or []):
+        try:
+            v = embedding_of(str(n))
+            out.append(None if v is None else np.ascontiguousarray(v, dtype="<f4").tobytes())
+        except Exception:  # noqa: BLE001 -- one node's lookup never costs the entry; the nil is counted by the caller
+            out.append(None)
+    return out
+
+
+def pack_step(step_result: Any, embeddings: Optional[list] = None) -> bytes:
+    """One step's raw entry: the fields its own result carries and, when given, each fired node's own vector. Nothing judged."""
     import msgpack
-    return msgpack.packb({
+    d = {
         "timestep":              int(getattr(step_result, "timestep", 0) or 0),
         "fired_node_ids":        [str(n) for n in (getattr(step_result, "fired_node_ids", None) or [])],
         "fired_hyperedge_ids":   [str(h) for h in (getattr(step_result, "fired_hyperedge_ids", None) or [])],
@@ -174,11 +216,17 @@ def pack_step(step_result: Any) -> bytes:
         "synapses_sprouted":     int(getattr(step_result, "synapses_sprouted", 0) or 0),
         "predictions_confirmed": int(getattr(step_result, "predictions_confirmed", 0) or 0),
         "predictions_surprised": int(getattr(step_result, "predictions_surprised", 0) or 0),
-    }, use_bin_type=True)
+    }
+    if embeddings is not None:
+        d[EMBEDDINGS_FIELD] = embeddings
+    return msgpack.packb(d, use_bin_type=True)
 
 
-def deposit_step_deltas(graph: Any) -> int:
+def deposit_step_deltas(graph: Any, embedding_of: Any = None) -> int:
     """Write every step waiting in the line to the conduit, oldest first. Returns how many entries were written.
+
+    ``embedding_of(node_id)`` gives the mind's own vector for a node, or None (the host hands over its
+    SimpleVectorDB.get_embedding). Every fired node of every entry is looked up: none is left out.
 
     Called at the end of a Tonic cycle, in the Tonic's thread, with no mind lock held. Never raises: a failure is
     counted and warned about, and the cycle goes on.
@@ -221,7 +269,8 @@ def deposit_step_deltas(graph: Any) -> int:
                            path, st["entries_skipped_conduit_full"])
         try:
             import ng_tract
-            raw = pack_step(sr)
+            embs = fired_embeddings(sr, embedding_of) if embedding_of is not None else None
+            raw = pack_step(sr, embs)
             ng_tract.deposit_topology(raw, SOURCE, [path])
         except Exception as exc:  # noqa: BLE001 -- the Tonic never stops for the conduit; counted and said below
             st["write_errors"] += 1
@@ -233,6 +282,22 @@ def deposit_step_deltas(graph: Any) -> int:
         st["entries_written"] += 1
         st["bytes_written"] += len(raw)
         st["last_timestep"] = int(getattr(sr, "timestep", 0) or 0)
+        st["entry_bytes_max"] = max(st["entry_bytes_max"], len(raw))
+        if embs is None:
+            st["entries_without_embeddings"] += 1
+            if st["entries_without_embeddings"] == 1:
+                logger.warning("mind conduit: no lookup of the mind's vectors was handed over; entries go without "
+                               "the fired nodes' embeddings (counted: entries_without_embeddings)")
+        else:
+            had = sum(1 for e in embs if e is not None)
+            st["fired_nodes_written"] += len(embs)
+            st["embeddings_written"] += had
+            st["embedding_bytes_written"] += sum(len(e) for e in embs if e is not None)
+            if had < len(embs):
+                st["embeddings_missing"] += len(embs) - had
+                _warn(graph, "missing", "mind conduit: %d fired node(s) of step %s have no vector in the mind's "
+                      "vector store (SimpleVectorDB); written as nil; %d so far",
+                      len(embs) - had, st["last_timestep"], st["embeddings_missing"])
     if written:
         ms = (time.perf_counter() - t0) * 1000.0
         st["cycles_written"] += 1
