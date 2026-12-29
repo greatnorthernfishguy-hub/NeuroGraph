@@ -20,6 +20,11 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-29 05:11] DudeMan CC (Claude Opus 5.6, laptop; law review 30, brief addendum 56 B) -- a paused parser keeps what it is fed.
+# What: while paused the thread takes nothing from the queue; an entry it had taken when the pause came goes back at the head. Until now the
+#       loop took each entry off and dropped it, against pause()'s own words ("thread stays alive, queue accumulates").
+# Why:  what arrived during a pause was lost without a word; a queue that is full refuses through feed()'s own False, which its caller sees.
+# How:  _process_loop only. Test: tests/test_stream_parser_pause_and_endings.py.
 # [2026-12-26 17:30] DudeMan CC (Claude Opus 5.6, laptop; the re-form, brief addendum 10, outside review 5 finding 3) -- feed(receipt=)
 # What: the request's own empty receipt travels with its text to the hand-over (the line's answer is written there).
 # Why:  the host looked the cue's number up by cause; two prompts of one text took each other's.
@@ -383,6 +388,12 @@ class StreamParser:
     def _process_loop(self) -> None:
         """Main loop: dequeue text, chunk, embed, nudge, trigger."""
         while not self._stopped:
+            # Respect pause: the queue accumulates
+            with self._lock:
+                paused = self._paused
+            if paused:
+                time.sleep(0.05)
+                continue
             try:
                 text = self._queue.get(timeout=1.0)
             except queue.Empty:
@@ -391,10 +402,13 @@ class StreamParser:
             if text is None:  # sentinel
                 break
 
-            # Respect pause
             with self._lock:
-                if self._paused:
-                    continue
+                paused = self._paused
+            if paused:          # the pause came while this one was being taken: back to the head, in its place
+                with self._queue.mutex:
+                    self._queue.queue.appendleft(text)
+                    self._queue.not_empty.notify()
+                continue
 
             try:
                 if isinstance(text, tuple) and text and text[0] == "text":   # [2026-12-07] feed(text, source)
