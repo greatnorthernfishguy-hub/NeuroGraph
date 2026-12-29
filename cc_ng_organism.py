@@ -3,10 +3,6 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
-# [2026-12-28 16:20] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 38, build 1) -- cc_gateway_deposit: one conversation text onto the gateway's tract.
-# What: writes a turn as the gateway's writer does (same tract, entry type and append), with the source id of its line. For the daemon's
-#   stop: the replies that still wait for a place are taken in by the drain at the next start instead of being lost.
-# Why:  docs/superpowers/specs/2026-12-28-a-deposit-waits-its-turn-design.md section 7, condition 4. How: tests/test_cc_gateway_deposit.py.
 # [2026-12-27 15:28] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 26) -- RESTORE: drain_ingest_tract has no node batch.
 # What: `batch_nodes` and its cap are gone; the receipt says turns_taken and reason (nodes_created / ended_on_size / arrivals served the
 #   callosum's pacing only, and cost two copies of every node id a pass). Why: 81807e7 (2026-09-30, D24) put the corpus callosum's pacing
@@ -13234,15 +13230,6 @@ def cc_deposit_pith_failure(exc: BaseException, tract_path: Optional[str] = None
     import ng_tract
     ng_tract.deposit_experience(cc_pith_failure_text(exc).encode("utf-8"),
                                 "cc_gateway", [tract_path or cc_gateway_tract_path()])
-
-
-def cc_gateway_deposit(text: str, line: Optional[str] = None) -> None:
-    """One conversation text onto the gateway's tract, by the append the gateway's own writer uses (one lock with it and with the drain's
-    cut), so drain_ingest_tract takes it as it takes a turn. `line`: the line the text came by ("in", "out"), said by the source id; None
-    states none. Raises when the text cannot be written, or when no source id stands for `line`."""
-    import ng_tract
-    source = {known: wire for wire, known in _CC_GATEWAY_SOURCES.items()}[line]
-    ng_tract.deposit_experience(text.encode("utf-8"), source, [cc_gateway_tract_path()])
 
 
 def _cc_pin_guard_failed(node_id: Any, exc: BaseException, failed: Optional[Dict[Any, str]] = None) -> bool:
