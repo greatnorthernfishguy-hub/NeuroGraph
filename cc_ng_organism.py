@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-29 06:44] DudeMan CC (Claude Opus 5.6, laptop; law review 31, brief addendum 58) -- cc_arrive says its own refusal in the receipt.
+# What: a hand-over cc_arrive refuses before it reaches the store (the line is not in force; no piece with a current) puts receipt["refused"].
+# Why:  the store counts only what reaches it, so the parser read this host's state to learn the cause. How: one key in the caller's own dict.
 # [2026-12-27 15:28] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 26) -- RESTORE: drain_ingest_tract has no node batch.
 # What: `batch_nodes` and its cap are gone; the receipt says turns_taken and reason (nodes_created / ended_on_size / arrivals served the
 #   callosum's pacing only, and cost two copies of every node id a pass). Why: 81807e7 (2026-09-30, D24) put the corpus callosum's pacing
@@ -6242,7 +6245,8 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None, channel=None, re
     hand-over itself is the OCCURRENCE (the line numbers it; nothing here can state one): its first piece to land
     with a channel begins an arrival for the self-tuning queue, its later pieces continue that one.
     `receipt`: a dict the caller made for THIS hand-over; the line's number is put in it as "occurrence" (left out
-    when nothing was taken or no channel is recorded). The number is kept nowhere else on this side."""
+    when nothing was taken or no channel is recorded). The number is kept nowhere else on this side. What this function refuses itself,
+    before the store is asked, it says there as "refused"; what the store refuses the store counts."""
     _ch = _cc_channel(graph, channel)
     try:
         lock = getattr(graph, "_step_lock", None)
@@ -6253,6 +6257,8 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None, channel=None, re
             st = graph.__dict__.get("_cc_arrive_state") or {}
             if not st.get("in_force"):
                 _CC_ARRIVE_COUNTS["asked_while_refused" if st.get("refused") else "asked_while_off"] += 1
+                if receipt is not None:
+                    receipt["refused"] = "the line is not in force"
                 return 0
             out = []
             for piece in pieces:
@@ -6266,6 +6272,8 @@ def cc_arrive(graph, pieces, source=None, door=None, hand=None, channel=None, re
                 out.append(kept)                      # an empty piece is a silent step, in its place
             if not any(out):
                 _CC_ARRIVE_COUNTS["arrivals_with_no_usable_piece"] += 1
+                if receipt is not None:
+                    receipt["refused"] = "no piece with a current"
                 return 0
             key = source if source is not None else graph.__dict__.get("_evoked_source")
             dn, hn = _cc_door_hand(graph, door, hand, "cc_arrive")
