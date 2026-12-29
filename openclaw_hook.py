@@ -28,6 +28,15 @@ Usage:
     print(ng.stats())
 
 # ---- Changelog ----
+# [2026-12-29 13:18] DudeMan CC (Claude Fable 5.2, laptop; brief conduit1229 PART A) -- the after-cycle hook is restored, to ONE conduit
+# What: _tonic_post_cycle (a bare `return` since the 2026-06-07 emergency throttle) again writes after each Tonic
+#       cycle: ng_topology_delta.deposit_step_deltas(graph) puts one raw entry per step the mind took on the ONE conduit
+#       to the mind's own body (<tracts>/neurograph/proto_unibrain.tract). Switch: "mind_conduit" in the mind's config,
+#       read live; absent = off = the hook does nothing (Syl's host unchanged).
+# Why:  Josh 2026-12-29: a part of the mind is connected to the mind directly. What the throttle removed, and what is
+#       NOT restored, is the addressed fan-out: N peer paths from _get_registered_peers. This is one path, one reader.
+# How:  the hook body is one guarded call; no peer list, no vector lookup, no second walk of the mind. The
+#       per-on_message post-step deposit further down stays throttled (it is gated on a conversation: LAW 8).
 # [2026-11-27] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-11-27 "Yes to all 3 of your proposals")
 # (PROTECTED CHANGE on branch cc-laptop-cue-ng-embed-20261127; its own commit)
 # What: _harvest_associations(query_vec_override=None). When the caller hands in the cue's vector, the harvest
@@ -1120,23 +1129,12 @@ class NeuroGraphMemory:
                 _vdb_ref = self.vector_db
                 _self_ref = self
                 def _tonic_post_cycle(propagation_result):
-                    # EMERGENCY THROTTLE 2026-06-07 — disabled.
-                    # This was a fan-out path same shape as
-                    # neurograph_rpc.py:_deposit_topology_to_river (also no-op'd
-                    # in pt3 commits 4f827f1 + 5ae32b9): constructs N peer-
-                    # addressed tract paths from _get_registered_peers and
-                    # writes the same topology delta to all of them per Tonic
-                    # ouroboros cycle. Under Josh's pool/water reframe
-                    # (2026-06-07), NG addressed-fan-out is substrate-bypass
-                    # regardless of which file the call lives in. Commons Pool
-                    # restoration (~/docs/prd/commons-pool-architecture-v0.2.md)
-                    # will replace with medium-propagation; until then no-op.
-                    # Tonic ouroboros cycle itself is UNAFFECTED — only this
-                    # post-cycle broadcast is silenced. Local SNN learning,
-                    # tonic propagation, latent tokens all continue.
-                    # DO NOT re-enable as addressed fan-out — restore via
-                    # Commons Pool.
-                    return
+                    # [2026-12-29] RESTORED, to ONE conduit (was: a bare return since the 2026-06-07 emergency
+                    # throttle of the N-peer addressed fan-out; that fan-out stays gone). After each Tonic cycle the
+                    # mind writes what its steps did, raw, on the one conduit to its own body. Off unless the mind's
+                    # config has "mind_conduit" (read live in ng_topology_delta). Never raises into the cycle.
+                    import ng_topology_delta
+                    ng_topology_delta.deposit_step_deltas(_graph_ref)
                 self._tonic_thread._post_cycle_hook = _tonic_post_cycle
 
                 # Latent engine (surgical model) — provides the push
