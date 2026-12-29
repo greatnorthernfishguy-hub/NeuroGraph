@@ -20,6 +20,10 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-29 06:44] DudeMan CC (Claude Opus 5.6, laptop; law review 31, brief addendum 58) -- why a text was not taken is no longer read from the host's state.
+# What: _why_not_taken reads the store's counts and what the hand-over itself put in the receipt ("refused"); graph._cc_arrive_state is not read.
+# Why:  the parser is the engine's; what a host keeps on the graph is the host's (LAW 4: whoever refuses says so).
+# How:  cc_ng_organism.cc_arrive writes "refused" where it refuses before the store is asked.
 # [2026-12-29 05:12] DudeMan CC (Claude Opus 5.6, laptop; law review 30, brief addendum 56 A) -- the receipt says how a text ended.
 # What: a text fed with a receipt gets receipt["ended"] when the thread is through with it, always, one of ENDINGS. "not embedded" is an
 #       ending of its own: a text of which a chunk could not be embedded and nothing was recognised is not known to touch nothing (it counted
@@ -237,13 +241,12 @@ def _line_refusals(graph: Any) -> Tuple[int, ...]:
         return ()
 
 
-def _why_not_taken(graph: Any, before: Tuple[int, ...], raised: bool) -> str:
-    """[2026-12-29] Why the line did not take a text, asked under the step lock that held it: the count that moved says it. No count moved and
-    the host's own state says the line is not in force: it is off. Neither: it failed."""
+def _why_not_taken(graph: Any, before: Tuple[int, ...], receipt: Any) -> str:
+    """[2026-12-29] Why the line did not take a text, asked under the step lock that held it: the count that moved says it; a hand-over that
+    refused before it asked the store says it in the receipt. Neither: it failed."""
     after = _line_refusals(graph)
     off, no_mark, no_number, busy = tuple(a - b for a, b in zip(after, before)) if len(after) == len(before) == 4 else (0, 0, 0, 0)
-    state = getattr(graph, "__dict__", {}).get("_cc_arrive_state")
-    if off or no_mark or no_number or (isinstance(state, dict) and not state.get("in_force") and not raised):
+    if off or no_mark or no_number or (receipt and receipt.get("refused")):
         return "the line cannot take it"
     return "the line was busy" if busy else "the line failed"
 
@@ -539,7 +542,6 @@ class StreamParser:
                 pieces.append(piece)
             if any(pieces):
                 _before = _line_refusals(self._graph)
-                _raised = False
                 try:
                     _ch = getattr(self, "_cur_channel", None)
                     if _ch is not None:
@@ -550,10 +552,9 @@ class StreamParser:
                         taken = hand_over(pieces, getattr(self, "_cur_source", None), getattr(self, "_cur_hand", None))
                 except Exception as exc:  # noqa: BLE001 -- counted below as not taken
                     taken = 0
-                    _raised = True
                     logger.warning("Stream parser: the arrival line raised (%s: %s)", type(exc).__name__, exc)
                 if not taken:
-                    self._cur_end = _why_not_taken(self._graph, _before, _raised)
+                    self._cur_end = _why_not_taken(self._graph, _before, getattr(self, "_cur_receipt", None))
         finally:
             if _step_lock is not None:
                 _step_lock.release()
