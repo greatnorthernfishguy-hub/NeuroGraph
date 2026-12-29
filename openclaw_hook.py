@@ -1126,6 +1126,7 @@ class NeuroGraphMemory:
                 # Same thread as the propagation — no concurrency risk.
                 # Lightweight: read fired nodes, build delta, append to tract files.
                 _graph_ref = self.graph
+                _vectors_ref = self.vector_db
                 _vdb_ref = self.vector_db
                 _self_ref = self
                 def _tonic_post_cycle(propagation_result):
@@ -1133,8 +1134,10 @@ class NeuroGraphMemory:
                     # throttle of the N-peer addressed fan-out; that fan-out stays gone). After each Tonic cycle the
                     # mind writes what its steps did, raw, on the one conduit to its own body. Off unless the mind's
                     # config has "mind_conduit" (read live in ng_topology_delta). Never raises into the cycle.
+                    # [2026-12-29 14:10] each entry carries every fired node's own vector: the lookup is this
+                    # mind's vector store (SimpleVectorDB.get_embedding), read after the cycle, outside the step lock.
                     import ng_topology_delta
-                    ng_topology_delta.deposit_step_deltas(_graph_ref)
+                    ng_topology_delta.deposit_step_deltas(_graph_ref, embedding_of=_vectors_ref.get_embedding)
                 self._tonic_thread._post_cycle_hook = _tonic_post_cycle
 
                 # Latent engine (surgical model) — provides the push
