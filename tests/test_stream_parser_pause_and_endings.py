@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-29 07:39] DudeMan CC (Claude Opus 5.6, laptop; law review 31, brief addendum 58) -- a hand-over says its own refusal; the host's state is not read; arrive_hand's one caller holds the step lock.
 # [2026-12-29 05:11] DudeMan CC (Claude Opus 5.6, laptop; law review 30, brief addendum 56) -- CREATE: what is fed during a pause arrives after it, in order, once.
 # -------------------
 import threading
@@ -86,10 +87,39 @@ def test_a_text_the_line_does_not_take_says_why(moves, said):
     finally: p.stop()
 
 
-def test_a_line_that_is_not_in_force_cannot_take_it():
-    g = Graph(); g.synapses = Store(); g.__dict__['_cc_arrive_state'] = {'in_force': False}; p = _parser(g); _line(g, [], lambda r: 0)
+def test_a_hand_over_that_refuses_before_the_store_says_so_itself():
+    g = Graph(); g.synapses = Store(); p = _parser(g); _line(g, [], lambda r: r.update(refused='the line is not in force') or 0)
     try: assert _end(p)['ended'] == 'the line cannot take it'
     finally: p.stop()
+
+
+def test_what_a_host_keeps_on_the_graph_is_not_read():
+    g = Graph(); g.synapses = Store(); g.__dict__['_cc_arrive_state'] = {'in_force': False}; p = _parser(g); _line(g, [], lambda r: 0)
+    try: assert _end(p)['ended'] == 'the line failed'       # nobody said why
+    finally: p.stop()
+
+
+def test_the_organisms_hand_over_says_what_it_refuses_itself(monkeypatch):
+    import cc_ng_organism as org
+    g = Graph(); monkeypatch.setattr(org, 'cc_cause_mark', lambda graph: None); g.__dict__['_cc_arrive_state'] = {'in_force': False, 'refused': None}
+    r = {}; assert org.cc_arrive(g, [[('n', 1.0)]], channel='prompt', receipt=r) == 0 and r == {'refused': 'the line is not in force'}
+    g.__dict__['_cc_arrive_state'] = {'in_force': True}; r = {}
+    assert org.cc_arrive(g, [[('n', 0.0)]], channel='prompt', receipt=r) == 0 and r == {'refused': 'no piece with a current'}
+    assert org.cc_arrive(g, [[('n', 0.0)]], channel='prompt') == 0
+
+
+def test_every_hand_over_to_the_store_runs_under_the_step_lock(monkeypatch):
+    """The parser's counts, before and after, name this text's refusal alone only so. Asked of the one caller of arrive_hand there is."""
+    import cc_ng_organism as org, pathlib, re, threading
+    root = pathlib.Path(org.__file__).parent
+    calls = [(f.name, l.strip()) for f in root.glob('*.py') for l in f.read_text(encoding='utf-8').splitlines() if re.search(r'\.arrive_hand\(', l) and not l.lstrip().startswith('#')]
+    assert calls and {f for f, _ in calls} == {'cc_ng_organism.py'}
+    g = Graph(); lock = threading.RLock(); g._step_lock = lock; free = []
+    class Hand(Store):
+        def arrive_hand(self, *a):
+            t = threading.Thread(target=lambda: free.append(lock.acquire(blocking=False))); t.start(); t.join(); return (1, 5)
+    g.synapses = Hand(); monkeypatch.setattr(org, 'cc_cause_mark', lambda graph: types.SimpleNamespace(channel_stats=1)); g.__dict__['_cc_arrive_state'] = {'in_force': True}
+    r = {}; assert org.cc_arrive(g, [[('n', 1.0)]], source='s', channel='prompt', receipt=r) == 1 and r == {'occurrence': 5} and free == [False]
 
 
 def test_the_other_endings():
