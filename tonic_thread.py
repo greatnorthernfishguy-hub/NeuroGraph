@@ -26,6 +26,14 @@ Laws observed:
     - All thresholds are bootstrap scaffolding the substrate will supersede.
 
 # ---- Changelog ----
+# [2026-12-29 13:18] DudeMan CC (Claude Fable 5.2, laptop; brief conduit1229 PART A) -- the after-cycle hook is called on every cycle
+# What: ouroboros_cycle() calls _post_cycle_hook at the end of EVERY cycle: also a cycle in which nothing fired, and
+#       the early exit when nothing is active (the constitutional whisper and the engine's drive have stepped by
+#       then). The hook gets the cycle's propagation result, or None at the early exit. A hook that raises is counted
+#       (_unified_stats["post_cycle_errors"]) and said at WARNING, no longer at DEBUG.
+# Why:  the hook is where the mind writes what its steps did for its own body (openclaw_hook.py, ng_topology_delta.py).
+#       Called only when something fired, a silent step waited for the next firing one, and a failure was unseen.
+# How:  one helper, _after_cycle(); with no hook set (the default) it does nothing. The cycle itself is unchanged.
 # [2026-12-24 13:39] DudeMan CC (Claude Fable 5.2, laptop; SQ11; design 2026-12-24 "what arrived, and what the mind made" 3.1) -- the door
 # What: tonic_unified_drive(.., door=None) leaves the name of the door on the graph ("_evoked_door") beside the source
 #       it already leaves, for the length of the observer's call, under the same hold of the step lock; the thread's
@@ -645,6 +653,7 @@ class TonicThread:
                 _st["reseed"] = _st.get("reseed", 0) + 1
 
         if not active_nodes:
+            self._after_cycle(None)   # [2026-12-29] the steps this tick took are written out on a resting cycle too
             return {
                 "active_count": 0,
                 "fired": 0,
@@ -681,12 +690,8 @@ class TonicThread:
         self._total_firings += fired_count
         self._cycle_count += 1
 
-        # Deposit topology changes to the River
-        if self._post_cycle_hook and fired_count > 0:
-            try:
-                self._post_cycle_hook(result)
-            except Exception as exc:
-                logger.debug("Post-cycle deposit error: %s", exc)
+        # [2026-12-29] the after-cycle hook, every cycle (it was: only when something fired)
+        self._after_cycle(result)
 
         # UPDATE THREAD: refresh with current graph state
         self._update_thread(active_nodes, result, he_index)
@@ -697,6 +702,19 @@ class TonicThread:
             "thread_size": len(self._thread),
             "cycle": self._cycle_count,
         }
+
+    def _after_cycle(self, result: Any) -> None:
+        """[2026-12-29] Call the after-cycle hook, if one is set. Never raises: a failure is counted and said."""
+        hook = self._post_cycle_hook
+        if hook is None:
+            return
+        try:
+            hook(result)
+        except Exception as exc:  # noqa: BLE001 -- the Tonic never stops for its hook
+            _us = self._unified_stats
+            _us["post_cycle_errors"] = _us.get("post_cycle_errors", 0) + 1
+            logger.warning("Tonic after-cycle hook failed (%s: %s); %d so far",
+                           type(exc).__name__, exc, _us["post_cycle_errors"])
 
     # -----------------------------------------------------------------
     # Constitutional participation — her self in the ouroboros
