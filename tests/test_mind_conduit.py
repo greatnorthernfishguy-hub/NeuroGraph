@@ -152,6 +152,33 @@ def test_the_tonic_cycle_writes_at_its_end_also_when_nothing_fired_and_when_noth
     assert len(es) == td.conduit_stats(g)["steps_told"] == g.timestep, "every step the mind took is on the conduit"
 
 
+def test_an_active_cycle_in_which_nothing_fires_still_writes_its_steps():
+    g, ids = _graph()
+    _on(g)
+    for n in g.nodes.values():
+        n.threshold = 1e9                       # nothing can fire
+    th = _thread(g)
+    calls = []
+    th._post_cycle_hook = lambda r: calls.append(r) or td.deposit_step_deltas(g)
+    th._read_active_nodes = lambda he_index: [(ids[0], 0.5), (ids[1], 0.4)]
+    out = th.ouroboros_cycle()
+    assert out["active_count"] == 2 and out["fired"] == 0
+    assert len(calls) == 1 and calls[0] is not None, "the hook is called though nothing fired"
+    es = _entries()
+    assert len(es) == g.timestep >= 1 and all(_raw(e)["fired_node_ids"] == [] for e in es)
+
+
+def test_the_line_keeps_the_newest_steps_result():
+    g, _ = _graph()
+    line = _on(g)
+    assert line.last is None
+    g.step()
+    sr = g.step()
+    assert line.last is sr
+    td.deposit_step_deltas(g)
+    assert line.last is sr, "writing the entries out does not take it away"
+
+
 def test_a_failing_hook_is_counted_and_said_and_the_cycle_goes_on(caplog):
     g, ids = _graph()
     th = _thread(g)

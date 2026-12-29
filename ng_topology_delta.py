@@ -45,6 +45,9 @@ host that never sets it (Syl's) is unchanged (Tonic Charter I11). The laptop dae
 # How:  the pre-throttle hook's own entry (msgpack of the step's scalar fields and fired ids) and the same Rust
 #       writer; measured on the laptop 12-29: 0.2 ms an unsynced append, 12 ms with the writer's once-a-second sync
 #       (9 kB entry), against a tick of about 12 s.
+# [2026-12-29 13:39] DudeMan CC (same brief, PART C 2) -- MindLine.last: the newest step's own result is kept on the line
+# What: one attribute. Why: the host's substrate-metrics deposit (the laptop daemon, on its own clock) needs a step's
+#       result and no step hands one to the host. How: set where the step is told; nothing else reads or changes it.
 # -------------------
 """
 
@@ -111,16 +114,18 @@ def conduit_stats(graph: Any) -> Dict[str, Any]:
 class MindLine:
     """Where a step's raw result waits until the cycle that took it ends. Bounded; a full line is counted."""
 
-    __slots__ = ("_q", "_stats")
+    __slots__ = ("_q", "_stats", "last")
 
     def __init__(self, stats: Dict[str, Any], maxlen: int = LINE_MAX):
         self._q: deque = deque()
         self._stats = stats
         self._stats["line_max"] = int(maxlen)
+        self.last: Any = None      # the newest step's own result (read by the host's substrate-metrics deposit)
 
     def __call__(self, step_result: Any) -> None:
         st = self._stats
         st["steps_told"] += 1
+        self.last = step_result
         if len(self._q) >= st["line_max"]:
             st["steps_lost_line_full"] += 1
             return
