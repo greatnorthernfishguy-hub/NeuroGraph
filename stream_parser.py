@@ -20,6 +20,14 @@ Usage::
     parser.stop()
 
 # ---- Changelog ----
+# [2026-12-29 05:12] DudeMan CC (Claude Opus 5.6, laptop; law review 30, brief addendum 56 A) -- the receipt says how a text ended.
+# What: a text fed with a receipt gets receipt["ended"] when the thread is through with it, always, one of ENDINGS. "not embedded" is an
+#       ending of its own: a text of which a chunk could not be embedded and nothing was recognised is not known to touch nothing (it counted
+#       as "nothing recognised", so an embedder that was down looked like a mind that knew none of it). "not taken" is said by its cause.
+# Why:  the host keeps a prompt until its nudge is accounted for; an empty receipt meant "still at work", "touched nothing", "refused" and
+#       "failed" alike.
+# How:  set on the worker thread, written last, outside the step lock; the cause from the store's own counters, read before and after the
+#       hand-over under the step lock. What the parser does to the mind is unchanged. ENDINGS is what a host asks for at its start.
 # [2026-12-29 05:11] DudeMan CC (Claude Opus 5.6, laptop; law review 30, brief addendum 56 B) -- a paused parser keeps what it is fed.
 # What: while paused the thread takes nothing from the queue; an entry it had taken when the pause came goes back at the head. Until now the
 #       loop took each entry off and dropped it, against pause()'s own words ("thread stays alive, queue accumulates").
@@ -212,6 +220,34 @@ _BOUNDARY_RE = re.compile(
 )
 
 
+# [2026-12-29] how a fed text can end, as its receipt says it ("ended"). The first four are final; after the others the text can be fed again.
+ENDINGS = ("handed over",               # the arrival line took it (the receipt's "occurrence" is its number)
+           "laid directly",             # no arrival line on this graph: the nudge was laid at once, there is no number
+           "nothing recognised",        # every chunk was looked up and touches nothing: nothing was laid
+           "the line cannot take it",   # the line is off, carries no cause mark, or has no number left
+           "not embedded", "the line was busy", "the line failed", "failed")
+
+
+def _line_refusals(graph: Any) -> Tuple[int, ...]:
+    """[2026-12-29] The store's own counts of hand-overs it did not take: (off, no cause mark, no number left, busy). () = not known."""
+    try:
+        n = graph.synapses.arrive_stats(0.0)[0]
+        return n[17], n[7], (n[39] if len(n) > 39 else 0), n[16]
+    except Exception:  # noqa: BLE001 -- a graph without the store's line: the cause is then not known
+        return ()
+
+
+def _why_not_taken(graph: Any, before: Tuple[int, ...], raised: bool) -> str:
+    """[2026-12-29] Why the line did not take a text, asked under the step lock that held it: the count that moved says it. No count moved and
+    the host's own state says the line is not in force: it is off. Neither: it failed."""
+    after = _line_refusals(graph)
+    off, no_mark, no_number, busy = tuple(a - b for a, b in zip(after, before)) if len(after) == len(before) == 4 else (0, 0, 0, 0)
+    state = getattr(graph, "__dict__", {}).get("_cc_arrive_state")
+    if off or no_mark or no_number or (isinstance(state, dict) and not state.get("in_force") and not raised):
+        return "the line cannot take it"
+    return "the line was busy" if busy else "the line failed"
+
+
 class StreamParser:
     """Background stream parser that nudges the SNN graph in real-time.
 
@@ -247,6 +283,7 @@ class StreamParser:
         self._cur_source: Any = None   # [2026-12-07] the source of the piece being processed (worker thread only)
         self._cur_hand: Any = None     # [2026-12-24] "nudge" (fed text) or "deposit" (fed items) while a piece is processed
         self._cur_channel: Any = None  # [2026-12-26 00:12] the channel the host stated for the fed text being processed, else None
+        self._cur_end: Any = None      # [2026-12-29] how the fed text being processed ended (ENDINGS), else None
         self._cur_receipt: Any = None  # the fed text's own receipt, for the line's answer to its hand-over, else None
         self._lock = threading.Lock()
 
@@ -416,6 +453,7 @@ class StreamParser:
                     self._cur_hand = "nudge"      # [2026-12-24] text as it arrives: first contact
                     self._cur_channel = text[3] if len(text) > 3 else None   # [2026-12-26 00:12]
                     self._cur_receipt = text[4] if len(text) > 4 else None
+                    self._cur_end = None
                     self._process_text(text[1])
                 elif isinstance(text, tuple):   # [2026-12-01] feed_items: ("items", [(text, vector)], exclude[, source])
                     self._cur_source = text[3] if len(text) > 3 else None
@@ -427,11 +465,14 @@ class StreamParser:
                     self._process_text(text)
             except Exception as exc:
                 logger.debug("Stream parser error: %s", exc)
+                self._cur_end = "failed"
             finally:
                 self._cur_source = None
                 self._cur_hand = None
                 self._cur_channel = None
-                self._cur_receipt = None
+                _rc, self._cur_receipt = getattr(self, "_cur_receipt", None), None
+                if isinstance(_rc, dict):       # [2026-12-29] last, whatever happened: the text's own answer
+                    _rc["ended"] = getattr(self, "_cur_end", None) or "failed"
 
     def _process_text(self, text: str) -> None:
         """Process a single text through the full pipeline."""
@@ -446,14 +487,18 @@ class StreamParser:
         if _hand_over is not None:
             self._hand_text_over(chunks, _hand_over)
             return
+        self._cur_end = "nothing recognised"
         for chunk in chunks:
             embedding = self._embed_chunk(chunk)
             if embedding is None:
+                if self._cur_end != "laid directly":
+                    self._cur_end = "not embedded"
                 continue
 
             similar = self._find_similar(embedding)
             if similar:
                 self._apply(similar)
+                self._cur_end = "laid directly"
 
             self._chunks_processed += 1
 
@@ -466,9 +511,11 @@ class StreamParser:
         and the seed. Here no charge is laid, no observer is called and no completion pass is run. When the line
         does not take the text nothing else is done with it: counted and said (law check 16, condition 3)."""
         found: List[List[Tuple[str, float]]] = []
+        unread = False                  # [2026-12-29] a chunk that could not be embedded: what it touches is not known
         for chunk in chunks:
             embedding = self._embed_chunk(chunk)
             if embedding is None:
+                unread = True
                 self._arrive_chunks_not_embedded = getattr(self, "_arrive_chunks_not_embedded", 0) + 1
                 found.append([])
             else:
@@ -491,6 +538,8 @@ class StreamParser:
                                                  else similarity * self._cfg.nudge_strength)))
                 pieces.append(piece)
             if any(pieces):
+                _before = _line_refusals(self._graph)
+                _raised = False
                 try:
                     _ch = getattr(self, "_cur_channel", None)
                     if _ch is not None:
@@ -501,14 +550,19 @@ class StreamParser:
                         taken = hand_over(pieces, getattr(self, "_cur_source", None), getattr(self, "_cur_hand", None))
                 except Exception as exc:  # noqa: BLE001 -- counted below as not taken
                     taken = 0
+                    _raised = True
                     logger.warning("Stream parser: the arrival line raised (%s: %s)", type(exc).__name__, exc)
+                if not taken:
+                    self._cur_end = _why_not_taken(self._graph, _before, _raised)
         finally:
             if _step_lock is not None:
                 _step_lock.release()
         if not any(pieces):
+            self._cur_end = "not embedded" if unread else "nothing recognised"
             self._arrive_texts_nothing_recognised = getattr(self, "_arrive_texts_nothing_recognised", 0) + 1
             return
         if isinstance(taken, int) and not isinstance(taken, bool) and taken > 0:
+            self._cur_end = "handed over"
             self._arrive_texts_handed_over = getattr(self, "_arrive_texts_handed_over", 0) + 1
             self._arrive_pieces_handed = getattr(self, "_arrive_pieces_handed", 0) + taken
             _last = max(i for i, p in enumerate(pieces) if p)
