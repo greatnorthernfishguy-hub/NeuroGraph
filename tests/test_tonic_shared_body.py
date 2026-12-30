@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-30 14:07] DudeMan CC (laptop; brief conduit1229 addendum 23 point 6) -- start() answers whether its worker is alive
 # [2026-12-30 10:18] DudeMan CC (laptop; brief conduit1229 addendum 22 point 3) -- a stop that comes before the start is kept, and said
 # [2026-09-23] Claude Code (Opus 4.8, Tonic CC) — Packet 086(2) heuristic-collapse updates.
 # What: stripped every test reference to the removed `_heuristic_inference` method and
@@ -172,7 +173,7 @@ def test_a_stop_before_the_start_is_kept_and_the_refusal_is_said(loader, caplog)
     engine = _engine(require_shared_body=True)
     assert engine.stop() is True, "nothing runs"
     with caplog.at_level("ERROR"):
-        engine.start()
+        assert not engine.start()
     worker = engine._engine_thread
     engine.stop()
     assert worker is None and "start REFUSED" in caplog.text
@@ -181,9 +182,19 @@ def test_a_stop_before_the_start_is_kept_and_the_refusal_is_said(loader, caplog)
 def test_a_start_with_no_stop_before_it_runs_and_its_stop_ends_it(loader, caplog):
     engine = _engine(require_shared_body=True)
     with caplog.at_level("ERROR"):
-        engine.start()
+        assert engine.start() is True and engine.start() is True, "and again: it runs already"
     assert engine._engine_thread.is_alive() and "REFUSED" not in caplog.text
     assert engine.stop() is True and not engine._engine_thread.is_alive()
+
+
+def test_a_worker_that_has_ended_at_once_is_no_start(loader, monkeypatch, caplog):
+    engine = _engine(require_shared_body=True)
+    monkeypatch.setattr(engine, "_generation_loop", lambda: None)
+    real = threading.Thread.start
+    monkeypatch.setattr(threading.Thread, "start", lambda self: (real(self), self.join(5))[0])
+    with caplog.at_level("ERROR"):
+        assert engine.start() is False
+    assert "has already ended" in caplog.text
 
 
 def test_fallback_inference_returns_empty_under_shared_required_mode(loader):

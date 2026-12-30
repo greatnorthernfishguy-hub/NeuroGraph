@@ -37,6 +37,10 @@ Laws observed:
     - All thresholds are bootstrap scaffolding.
 
 # ---- Changelog ----
+# [2026-12-30 14:05] DudeMan CC (laptop; brief conduit1229 addendum 23 point 6; outside review 5 M4) -- start() answers whether its worker is alive
+#   What: True = the worker was seen alive after its start (or ran already); False = refused, or it had already ended, each said at ERROR here.
+#   Why:  a host said "latent tokens flowing" after a start this engine had refused. How: one look at the thread. The callers that ignore the answer
+#         (openclaw_hook.py, cc_ng_host.py) see no difference: until now it was None.
 # [2026-12-30 10:15] DudeMan CC (laptop; brief conduit1229 addendum 22 point 3 D; outside review 4 H3) -- a stop that was asked stays asked
 #   What: stop() sets its event also when nothing runs yet, and start() does not clear it: a start after a stop is refused, at ERROR.
 #   Why:  a host that starts this engine from a thread of its own could be told to stop first; start() then cleared the stop and ran.
@@ -1358,13 +1362,13 @@ class TonicEngine:
     # Lifecycle — continuous latent token generation
     # -----------------------------------------------------------------
 
-    def start(self) -> None:
-        """Start continuous latent token generation."""
+    def start(self) -> bool:
+        """Start continuous latent token generation. True = its worker is alive."""
         if self._running:
-            return
+            return self._engine_thread is not None and self._engine_thread.is_alive()
         if self._shutdown_event.is_set():
             logger.error("Tonic engine: start REFUSED: this engine was told to stop")
-            return
+            return False
 
         self._running = True
 
@@ -1456,7 +1460,11 @@ class TonicEngine:
             name="tonic-engine",
         )
         self._engine_thread.start()
+        if not self._engine_thread.is_alive():
+            logger.error("Tonic engine: its worker has already ended; no tokens flow")
+            return False
         logger.info("Tonic engine running — latent tokens flowing")
+        return True
 
     def stop(self) -> bool:
         """Stop latent token generation. False = its worker is still in a tick (and may be using the shared body)."""
