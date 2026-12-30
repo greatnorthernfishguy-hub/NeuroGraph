@@ -369,8 +369,8 @@ def test_the_sync_for_a_host_that_leaves_without_exit_hooks():
 def test_two_drains_at_once_write_each_step_once(monkeypatch):
     g, _ = _graph()
     _on(g)
-    real = ng_tract.deposit_topology
-    monkeypatch.setattr(ng_tract, "deposit_topology", lambda *a: (time.sleep(0.01), real(*a)))
+    real = td.pack_step                                         # the window: an entry was looked at and has not left the queue yet
+    monkeypatch.setattr(td, "pack_step", lambda *a: (time.sleep(0.01), real(*a))[1])
     for _ in range(20):
         g.step()
     ts = [threading.Thread(target=td.deposit_step_deltas, args=(g,)) for _ in range(4)]
