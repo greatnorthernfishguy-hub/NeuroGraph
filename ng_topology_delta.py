@@ -21,7 +21,9 @@ THE STEP NEVER WAITS FOR THE CONDUIT (Charter I1). Two halves:
     takes no lock of the mind. The host calls it from a clock of its own (the laptop daemon's own-clock tick): it
     hangs on no Tonic cycle, no loaded body and no conversation (LAW 8). It must never be called by a thread that is
     stepping the mind.
-A node that the firing step itself removes (an orphan) is carried too: its vector is taken before its row goes (``going``).
+A node that the firing step itself removes (an orphan) is carried too: its vector is taken before its row goes (``going``). That is
+the one place that does wait: one lookup under the vector store's lock per removed node, as the delete beside it does (measured
+2026-12-30: 0.003 ms for one node, 0.16 ms for a hundred). What a sleep's own sweep removes is held until the next step.
 A reference is enough because the vector store never overwrites a row in place: insert() and load() put a NEW array
 under the id (its class contract; shown by a test here), so what was taken at the firing stays what it was.
 
@@ -40,6 +42,11 @@ Nothing is silent: every loss is a count in ``conduit_stats()`` and an ERROR or 
 a minute per kind.
 
 # ---- Changelog ----
+# [2026-12-30 05:22] DudeMan CC (laptop; brief conduit1229 addendum 21; outside review 3: H1, L1) -- the entry in flight is named
+# What: entries_in_flight / in_flight_step: set before an entry leaves the queue for its append, cleared when the append answered. A
+#       bound of 0 is said at WARNING. The words on what the step waits for are what is true.
+# Why:  an append that blocked at the shutdown with an empty queue was neither queued nor written nor said.
+# How:  two plain values in the counts, written by the one drain; no lock.
 # [2026-12-30 02:09] DudeMan CC (laptop; brief conduit1229 addendum 20 points 3, 4, 8; outside review 2: W1, W2, W3, F1) -- smaller promises, kept
 # What: (1) MindLine.going(node_ids): the vectors of nodes the running step removes are taken before their rows go (openclaw_hook's
 #       nodes_collected handler calls it), so the entry carries them; it said nil, as though the mind had held none.
@@ -135,6 +142,8 @@ _STATS0 = {
     "at_the_bound_length": 0,          # the file's length when that began: writing resumes only once it is shorter
     "bound_bytes": None,               # the bound in force; 0 = no bound
     "appends_failed": 0,               # the wheel's append raised: the entry is not tried again; whether it is on the file is not known (ERROR)
+    "entries_in_flight": 0,            # taken off the queue, its append has not answered yet: its outcome is not known
+    "in_flight_step": None,
     "drains_failed": 0,                # a drain that raised: what was queued stays queued (ERROR)
     "stat_errors": 0,                  # the file could not be looked at: nothing written this time, entries stay queued (ERROR)
     "drains": 0,                       # calls that wrote at least one entry
@@ -279,8 +288,8 @@ def arm(graph: Any, vectors: Any = None) -> Optional[MindLine]:
         graph.__dict__[LINE_ATTR] = line
     bound = _bound(graph)
     if line.queueing:
-        logger.info("mind conduit: armed before the first step; %s; %s", conduit_path(),
-                    "bound %d bytes" % bound if bound else "NO BOUND (mind_conduit_max_bytes is 0)")
+        logger.log(logging.INFO if bound else logging.WARNING, "mind conduit: armed before the first step; %s; %s", conduit_path(),
+                   "bound %d bytes" % bound if bound else "NO BOUND (mind_conduit_max_bytes is 0): while nobody reads, the file grows until the disk is full")
     else:
         logger.info("mind conduit: switched off; only the newest step's result is kept for the host's metrics")
     return line
@@ -409,6 +418,7 @@ def _drain(graph: Any, line: MindLine, on: bool) -> int:
         if bound and not _fits(graph, st, path, bound, size, frame):
             line.done()
             continue
+        st["in_flight_step"], st["entries_in_flight"] = getattr(sr, "timestep", None), 1     # before it leaves the queue: it is always in one of the two
         line.done()
         try:
             ng_tract.deposit_topology(raw, SOURCE, [path])
@@ -417,6 +427,8 @@ def _drain(graph: Any, line: MindLine, on: bool) -> int:
             _say(graph, logging.ERROR, "append", "mind conduit: the append of step %s to %s failed (%s: %s); it is not tried again; %d so "
                  "far", getattr(sr, "timestep", None), path, type(exc).__name__, exc, st["appends_failed"])
             continue
+        finally:
+            st["entries_in_flight"] = 0
         written += 1
         _count_written(graph, st, sr, vectors, frame)
     if written:

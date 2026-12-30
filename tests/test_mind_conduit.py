@@ -2,6 +2,7 @@
 what happens when it cannot be.
 
 # ---- Changelog ----
+# [2026-12-30 05:25] DudeMan CC (laptop; addendum 21, outside review 3 H1) -- the entry in flight; a bound of 0 at WARNING
 # [2026-12-30 02:14] DudeMan CC (laptop; addendum 20, outside review 2: W2, W3, F1) -- a node collected in the step it fired in; one append an entry;
 #       losses said while a drain hangs
 # [2026-12-29 22:06] DudeMan CC (laptop; addendum 15, outside review 1: H1, H2, M1, M4, M6, M7) -- rewritten for the shipped lifecycle
@@ -430,7 +431,7 @@ def test_a_failed_append_is_said_and_never_tried_again(monkeypatch, caplog, on_t
         assert td.deposit_step_deltas(g) == 2
         assert td.deposit_step_deltas(g) == 0
     st = td.conduit_stats(g)
-    assert len(calls) == 3 and st["appends_failed"] == 1 and st["entries_written"] == 2 and len(g.__dict__["_mind_did"]) == 0
+    assert st["entries_in_flight"] == 0 and len(calls) == 3 and st["appends_failed"] == 1 and st["entries_written"] == 2 and len(g.__dict__["_mind_did"]) == 0
     assert "the append of step 2" in caplog.text and "not tried again" in caplog.text
     assert [_raw(e)["timestep"] for e in _entries()] == [3]
 
@@ -449,9 +450,11 @@ def test_losses_are_said_while_a_drain_hangs(monkeypatch, caplog):
         g.step()
     with caplog.at_level(logging.ERROR, logger=LOG):
         td.say_losses(g)                                       # from the host's other clock
+    st = td.conduit_stats(g)
+    assert (st["entries_in_flight"], st["in_flight_step"], st["entries_written"]) == (1, 1, 0), "off the queue, not answered: named"
     go.set()
     t.join(5)
-    assert "steps were LOST" in caplog.text
+    assert "steps were LOST" in caplog.text and st["entries_in_flight"] == 0
 
 
 def test_a_file_that_cannot_be_looked_at_is_a_failure_not_an_empty_file(tmp_path, monkeypatch, caplog):
@@ -532,7 +535,7 @@ def test_what_the_bound_means(value, bound, refused, caplog):
         _on(g, mind_conduit_max_bytes=value)
     assert td.conduit_stats(g)["bound_bytes"] == bound
     assert ("REFUSED" in caplog.text) == refused, "said when the mind is built"
-    assert ("NO BOUND" in caplog.text) == (bound == 0)
+    assert ("NO BOUND" in caplog.text) == (bound == 0) == any(r.levelno == logging.WARNING for r in caplog.records)
 
 
 # --------------------------------------------------------------------------- the conduit changes nothing in the mind
