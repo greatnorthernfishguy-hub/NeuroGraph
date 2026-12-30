@@ -324,6 +324,17 @@ def test_a_slow_append_holds_no_lock_of_the_mind_and_no_step(tmp_path, monkeypat
     assert len(_entries()) == g.timestep and td.conduit_stats(g)["steps_lost_line_full"] == 0
 
 
+def test_the_sync_for_a_host_that_leaves_without_exit_hooks():
+    g, _ = _graph()
+    _on(g)
+    ng_tract.sync_tracts()
+    for _ in range(3):
+        g.step()
+    td.deposit_step_deltas(g)
+    td.sync_conduit()
+    assert ng_tract.sync_tracts() == 0, "nothing is left unsynced"
+
+
 def test_two_drains_at_once_write_each_step_once(monkeypatch):
     g, _ = _graph()
     _on(g)

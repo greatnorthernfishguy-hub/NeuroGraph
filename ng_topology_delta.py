@@ -39,6 +39,8 @@ Nothing is silent: every loss is a count in ``conduit_stats()`` and an ERROR or 
 a minute per kind.
 
 # ---- Changelog ----
+# [2026-12-30 01:21] DudeMan CC (laptop; brief conduit1229) -- sync_conduit(): the shutdown's sync lives here, not in the daemon (its origin
+#       guard forbids it the wheel: test_cc_ng_root_trial_s4)
 # [2026-12-29 22:04] DudeMan CC (laptop; brief conduit1229 addendum 15, outside review 1: H1, H2, M1, M4, M6) -- the step never waits
 # What: (1) arm(graph, vectors) installs the line when the mind is built; the drain no longer installs it. (2) The line
 #       takes references to the fired nodes' vectors at the step, never waiting for the vector store's lock.
@@ -329,6 +331,13 @@ def deposit_step_deltas(graph: Any) -> int:
         return 0
     finally:
         line.draining.release()
+
+
+def sync_conduit() -> int:
+    """Everything this process appended to its tracts is on the disk when this returns (the wheel syncs at most once a second
+    on its own, and at the interpreter's exit). For a host that leaves by os._exit, where no exit hook runs. May raise."""
+    import ng_tract
+    return ng_tract.sync_tracts()
 
 
 def _drain(graph: Any, line: MindLine, on: bool) -> int:
