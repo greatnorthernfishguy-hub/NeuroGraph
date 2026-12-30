@@ -1701,6 +1701,9 @@ class NeuroGraphMemory:
                     self._first_contact_at_capture = dict(_fcs()) if _fcs is not None else None
                 except Exception as _fexc:  # noqa: BLE001
                     self._first_contact_at_capture = {"read_error": type(_fexc).__name__}
+                # [2026-12-30 14:05] DudeMan CC (brief conduit1229 addendum 23 point 1) -- the step this capture holds, for the host's line at its exit;
+                # the same lock hold, kept in memory only, not part of the checkpoint.
+                self._step_at_capture = captured["counts"]["timestep"]
             if _vdb_refs is not None:
                 stage = "vectors"
                 # the metadata was detached at the instant (capture_refs above), so no second copy
