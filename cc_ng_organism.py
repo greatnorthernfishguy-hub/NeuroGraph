@@ -3,6 +3,8 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2026-12-29 22:48] DudeMan CC (laptop; brief conduit1229 addendum 18 B; law review 36) -- stop_cc_modules(wait_s): the hosted organs' own stop()
+#   at the host's shutdown, all within one share of its time. See its docstring.
 # [2026-12-29 06:44] DudeMan CC (Claude Opus 5.6, laptop; law review 31, brief addendum 58) -- cc_arrive says its own refusal in the receipt.
 # What: a hand-over cc_arrive refuses before it reaches the store (the line is not in force; no piece with a current) puts receipt["refused"].
 # Why:  the store counts only what reaches it, so the parser read this host's state to learn the cause. How: one key in the caller's own dict.
@@ -2948,6 +2950,48 @@ def bootstrap_cc_modules(workspace_dir: str) -> List[str]:
         logger.error("CC modules: sys.modules['ng_embed'] is incomplete after module loads (%r)", _emb)
     return started
 
+
+
+def stop_cc_modules(wait_s: float) -> Dict[str, str]:
+    """Stop every organ bootstrap_cc_modules hosts in this process, through its own stop(), within `wait_s` seconds in all.
+
+    [2026-12-29 22:48] DudeMan CC (laptop; brief conduit1229 addendum 18 B; law review 36) -- a restore of the stop that was meant and never joined.
+    What: each retained instance's own stop(), all at once, each on its own daemon thread, one deadline for all. Returns
+          {module_id: "stopped" | "has no stop" | "failed: ..." | "still running after N s"}. A failure or an overrun is an ERROR and
+          is left behind: this returns by the deadline whatever they do. Never raises.
+    Why:  _cc_module_instances keeps the instances for "GC + status/shutdown" (2026-07-15) and nothing read it: the daemon ended by
+          os._exit and what a hosted organ saves at its stop (Elmer's substrate) was never saved.
+    How:  the organs' own stops, nothing of theirs is reached into. The host decides the share and calls this before its own save.
+    """
+    todo = dict(_cc_module_instances)
+    out: Dict[str, str] = {}
+    threads = {}
+
+    def one(module_id: str, stop: Any) -> None:
+        try:
+            stop()
+            out[module_id] = "stopped"
+            _cc_module_instances.pop(module_id, None)
+        except BaseException as exc:  # noqa: BLE001 -- one organ's stop never costs another's, nor the mind's own save
+            out[module_id] = "failed: %s: %s" % (type(exc).__name__, exc)
+    deadline = time.monotonic() + max(0.0, float(wait_s))
+    for module_id, instance in todo.items():
+        stop = getattr(instance, "stop", None)
+        if not callable(stop):
+            out[module_id] = "has no stop"
+            continue
+        threads[module_id] = threading.Thread(target=one, args=(module_id, stop), name="cc-stop-%s" % module_id, daemon=True)
+        threads[module_id].start()
+    for module_id, t in threads.items():
+        t.join(max(0.0, deadline - time.monotonic()))
+    result = {}
+    for module_id in todo:
+        how = result[module_id] = out.get(module_id) or "still running after %.1f s" % max(0.0, float(wait_s))
+        if how in ("stopped", "has no stop"):
+            logger.info("CC organ at the shutdown: %s: %s", module_id, how)
+        else:
+            logger.error("CC organ at the shutdown: %s: %s; the shutdown goes on without it", module_id, how)
+    return result
 
 def bootstrap_lenia(graph: Any, vector_db: Any, workspace_dir: str) -> Dict[str, Optional[Any]]:
     """Construct CC's own Lenia FlowGraph stack -- continuous field dynamics

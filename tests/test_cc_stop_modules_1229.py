@@ -1,0 +1,55 @@
+"""stop_cc_modules: the hosted organs' own stop, within one share of the host's time (brief conduit1229 addendum 18 B).
+
+# ---- Changelog ----
+# [2026-12-29 22:48] DudeMan CC (laptop) -- created
+# What: each organ's stop() is called; one that hangs, one that raises and one without a stop cost neither the others nor the deadline.
+# Why:  the instances were retained for a shutdown nobody called.
+# How:  made-up organs in the module's own registry of instances.
+# -------------------
+"""
+import logging
+import os
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import cc_ng_organism as org  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _own(monkeypatch):
+    monkeypatch.setattr(org, "_cc_module_instances", {})
+
+
+def test_every_organ_is_stopped_and_let_go():
+    done = []
+    for m in ("a", "b"):
+        org._cc_module_instances[m] = SimpleNamespace(stop=lambda m=m: done.append(m))
+    assert org.stop_cc_modules(5.0) == {"a": "stopped", "b": "stopped"} and sorted(done) == ["a", "b"] and org._cc_module_instances == {}
+
+
+def test_one_that_hangs_one_that_raises_and_one_without_a_stop_cost_nobody_else(caplog):
+    done, go = [], threading.Event()
+
+    def boom():
+        raise RuntimeError("no")
+    org._cc_module_instances.update(hangs=SimpleNamespace(stop=lambda: go.wait(30)), raises=SimpleNamespace(stop=boom), none=SimpleNamespace(),
+                                    good=SimpleNamespace(stop=lambda: done.append(1)))
+    t0 = time.monotonic()
+    with caplog.at_level(logging.ERROR):
+        got = org.stop_cc_modules(0.5)
+    took = time.monotonic() - t0
+    go.set()
+    assert 0.4 < took < 2.0, "back by its deadline"
+    assert got["good"] == "stopped" and done == [1] and got["none"] == "has no stop"
+    assert got["raises"] == "failed: RuntimeError: no" and got["hangs"].startswith("still running")
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 2 and any("hangs" in e for e in errors) and any("raises" in e for e in errors)
+
+
+def test_nothing_hosted_is_nothing_to_do():
+    assert org.stop_cc_modules(0.0) == {}
