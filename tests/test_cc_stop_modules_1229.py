@@ -51,5 +51,11 @@ def test_one_that_hangs_one_that_raises_and_one_without_a_stop_cost_nobody_else(
     assert len(errors) == 2 and any("hangs" in e for e in errors) and any("raises" in e for e in errors)
 
 
+def test_an_organ_that_calls_it_shutdown_is_stopped_too():
+    done = []
+    org._cc_module_instances["immunis"] = SimpleNamespace(shutdown=lambda: done.append(1))
+    assert org.stop_cc_modules(5.0) == {"immunis": "stopped"} and done == [1]
+
+
 def test_nothing_hosted_is_nothing_to_do():
     assert org.stop_cc_modules(0.0) == {}

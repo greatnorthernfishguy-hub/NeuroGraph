@@ -2953,7 +2953,7 @@ def bootstrap_cc_modules(workspace_dir: str) -> List[str]:
 
 
 def stop_cc_modules(wait_s: float) -> Dict[str, str]:
-    """Stop every organ bootstrap_cc_modules hosts in this process, through its own stop(), within `wait_s` seconds in all.
+    """Stop every organ bootstrap_cc_modules hosts in this process, through its own stop() (or shutdown()), within `wait_s` seconds in all.
 
     [2026-12-29 22:48] DudeMan CC (laptop; brief conduit1229 addendum 18 B; law review 36) -- a restore of the stop that was meant and never joined.
     What: each retained instance's own stop(), all at once, each on its own daemon thread, one deadline for all. Returns
@@ -2976,7 +2976,7 @@ def stop_cc_modules(wait_s: float) -> Dict[str, str]:
             out[module_id] = "failed: %s: %s" % (type(exc).__name__, exc)
     deadline = time.monotonic() + max(0.0, float(wait_s))
     for module_id, instance in todo.items():
-        stop = getattr(instance, "stop", None)
+        stop = getattr(instance, "stop", None) or getattr(instance, "shutdown", None)     # Immunis and Darwin call it shutdown()
         if not callable(stop):
             out[module_id] = "has no stop"
             continue
