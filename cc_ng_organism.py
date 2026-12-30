@@ -2955,26 +2955,28 @@ def bootstrap_cc_modules(workspace_dir: str) -> List[str]:
 def stop_cc_modules(wait_s: float) -> Dict[str, str]:
     """Stop every organ bootstrap_cc_modules hosts in this process, through its own stop() (or shutdown()), within `wait_s` seconds in all.
 
-    [2026-12-29 22:48] DudeMan CC (laptop; brief conduit1229 addendum 18 B; law review 36) -- a restore of the stop that was meant and never joined.
-    What: each retained instance's own stop(), all at once, each on its own daemon thread, one deadline for all. Returns
-          {module_id: "stopped" | "has no stop" | "failed: ..." | "still running after N s"}. A failure or an overrun is an ERROR and
-          is left behind: this returns by the deadline whatever they do. Never raises.
+    [2026-12-30 02:10] DudeMan CC (laptop; brief conduit1229 addenda 18 B, 19, 20; law reviews 36 and 37) -- a restore of the stop that was meant and never joined.
+    What: each retained instance's own stop(), all at once, each on its own daemon thread, one deadline for all, each started once. Returns
+          {module_id: "ended" | "NOT ended: ..." | "has no stop" | "failed: ..." | "still running after N s" | "no time"}. "ended" is said only
+          of an organ whose stop() came back without answering False (Elmer answers False when a worker of its own has not ended or its last
+          save was not verified). Everything else is an ERROR and is left behind: this returns by the deadline whatever they do. Never raises.
     Why:  _cc_module_instances keeps the instances for "GC + status/shutdown" (2026-07-15) and nothing read it: the daemon ended by
           os._exit and what a hosted organ saves at its stop (Elmer's substrate) was never saved.
-    How:  the organs' own stops, nothing of theirs is reached into. The host decides the share and calls this before its own save.
+    How:  the organs' own stops, nothing of theirs is reached into. The host decides the share.
     """
+    if wait_s <= 0:
+        return {m: "no time" for m in _cc_module_instances}
     todo = dict(_cc_module_instances)
+    _cc_module_instances.clear()                        # each is stopped once, also if this is called again meanwhile
     out: Dict[str, str] = {}
     threads = {}
 
     def one(module_id: str, stop: Any) -> None:
         try:
-            stop()
-            out[module_id] = "stopped"
-            _cc_module_instances.pop(module_id, None)
+            out[module_id] = "ended" if stop() is not False else "NOT ended: a worker of its own is alive or its save was not verified"
         except BaseException as exc:  # noqa: BLE001 -- one organ's stop never costs another's, nor the mind's own save
             out[module_id] = "failed: %s: %s" % (type(exc).__name__, exc)
-    deadline = time.monotonic() + max(0.0, float(wait_s))
+    deadline = time.monotonic() + float(wait_s)
     for module_id, instance in todo.items():
         stop = getattr(instance, "stop", None) or getattr(instance, "shutdown", None)     # Immunis and Darwin call it shutdown()
         if not callable(stop):
@@ -2982,16 +2984,17 @@ def stop_cc_modules(wait_s: float) -> Dict[str, str]:
             continue
         threads[module_id] = threading.Thread(target=one, args=(module_id, stop), name="cc-stop-%s" % module_id, daemon=True)
         threads[module_id].start()
-    for module_id, t in threads.items():
+    for t in threads.values():
         t.join(max(0.0, deadline - time.monotonic()))
     result = {}
     for module_id in todo:
-        how = result[module_id] = out.get(module_id) or "still running after %.1f s" % max(0.0, float(wait_s))
-        if how in ("stopped", "has no stop"):
+        how = result[module_id] = out.get(module_id) or "still running after %.1f s" % float(wait_s)
+        if how in ("ended", "has no stop"):
             logger.info("CC organ at the shutdown: %s: %s", module_id, how)
         else:
             logger.error("CC organ at the shutdown: %s: %s; the shutdown goes on without it", module_id, how)
     return result
+
 
 def bootstrap_lenia(graph: Any, vector_db: Any, workspace_dir: str) -> Dict[str, Optional[Any]]:
     """Construct CC's own Lenia FlowGraph stack -- continuous field dynamics
