@@ -42,6 +42,14 @@ Nothing is silent: every loss is a count in ``conduit_stats()`` and an ERROR or 
 a minute per kind.
 
 # ---- Changelog ----
+# [2026-12-30 14:05] DudeMan CC (laptop; brief conduit1229 addendum 23 points 2 and 4; outside review 5 H2, M2) -- the wheel's frame cap; no count outlives its line
+# What: (1) _cap_problem(): the wheel takes a frame over its cap (NG_TRACT_DRAIN_CHUNK_BYTES, 64 MiB when unset) for a torn tail and cuts it. While the
+#       cap is below this conduit's bound (or there is no bound) such a frame can be written: the conduit does not arm, at ERROR with both numbers.
+#       (2) _say(at=step): what is held back in the quiet minute is counted with its first and last step; the next line of the kind carries it, or
+#       say_losses() once the minute is over.
+# Why:  an acknowledged frame could be cut and replaced by one of its length; the last of several losses had a count and no line.
+# How:  a look at one environment value; the counts wait in the dict that keeps the time of the last line's kin. No new limit on an entry: the
+#       bound is one already (_fits: an entry larger than it is not written).
 # [2026-12-30 10:15] DudeMan CC (laptop; brief conduit1229 addendum 22 point 4; outside review 4 M1) -- a loss is "said" only when its line was written
 # What: _say() answers whether it wrote; say_losses() moves its mark only then. Why: a loss inside the quiet minute was marked as said and, if
 #       no other followed, never appeared. How: one return value.
@@ -103,6 +111,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -119,6 +128,7 @@ STATS_ATTR = "_mind_conduit_stats"             # on the graph: the counts below
 LINE_MAX = 1024                                # steps waiting for the drain (four of the drain's 250-step idle batches)
 SAY_EVERY_S = 60.0                             # after the first, one line a minute per kind (the counts are exact)
 SOURCE = "neurograph"
+MORE = "; %d more of this kind since the last line, the first at step %s, the last at step %s"
 READER = "proto_unibrain"
 EMBEDDINGS_FIELD = "fired_node_embeddings"
 # What the wheel's writer adds around the payload: the 24-byte envelope and three length-prefixed parts
@@ -143,7 +153,7 @@ _STATS0 = {
     "at_the_bound": False,             # the state now: True = nothing is being written
     "at_the_bound_times": 0,
     "at_the_bound_length": 0,          # the file's length when that began: writing resumes only once it is shorter
-    "bound_bytes": None,               # the bound in force; 0 = no bound
+    "bound_bytes": None,               # the bound in force; 0 = no bound (not armed)
     "appends_failed": 0,               # the wheel's append raised: the entry is not tried again; whether it is on the file is not known (ERROR)
     "entries_in_flight": 0,            # taken off the queue, its append has not answered yet: its outcome is not known
     "in_flight_step": None,
@@ -172,7 +182,7 @@ def resolve_bound(value: Any) -> Tuple[int, Optional[str]]:
     """What the configured bound means, in one place: (bytes, what is wrong with the value or None).
 
     None or ""      the default (64 MiB)
-    0               no bound: the file grows for as long as nobody reads it
+    0               no bound. The conduit does not arm with it: the wheel's frame cap is below it (_cap_problem)
     1 MiB or more   the bound
     anything else   (negative, under 1 MiB, not a number) refused: the default stands and the caller says so
     """
@@ -277,13 +287,35 @@ class MindLine:
         self._q.popleft()
 
 
+def wheel_frame_cap() -> int:
+    """The largest frame the wheel's tail repair leaves standing, by its own reading of the variable (ng-tract-rs e848af1 src/tract_write.rs, env_u64
+    and cadence: not a whole number, or under one envelope = its default)."""
+    v = os.environ.get("NG_TRACT_DRAIN_CHUNK_BYTES", "").strip()
+    n = int(v) if re.fullmatch(r"\+?[0-9]+", v) else 0
+    return n if 24 <= n < 2 ** 64 else 64 * 1024 * 1024
+
+
+def _cap_problem(graph: Any) -> Optional[str]:
+    """Why this conduit must not run under the wheel's frame cap, or None. No frame is larger than the bound (_fits)."""
+    bound, cap = _bound(graph), wheel_frame_cap()
+    if bound and bound <= cap:
+        return None
+    return "the wheel cuts a last frame over %d bytes (NG_TRACT_DRAIN_CHUNK_BYTES) as torn, and the conduit's bound (%s) allows larger ones: %s" % (
+        cap, MAX_BYTES_KEY, "%d bytes" % bound if bound else "0, no bound")
+
+
 def arm(graph: Any, vectors: Any = None) -> Optional[MindLine]:
     """Install the observer on the graph. Called when the mind is built, before its first step.
 
-    Returns the line, or None when the switch is absent from the mind's config (nothing is installed).
+    Returns the line, or None when the switch is absent from the mind's config (nothing is installed) or the wheel's frame cap is
+    below the conduit's bound (nothing is installed, said at ERROR).
     """
     cfg = getattr(graph, "config", None) or {}
     if SWITCH_KEY not in cfg:
+        return None
+    problem = _cap_problem(graph) if cfg.get(SWITCH_KEY) else None
+    if problem is not None:
+        logger.error("mind conduit: NOT ARMED: %s. Its steps are not written", problem)
         return None
     line = graph.__dict__.get(LINE_ATTR)
     if line is None:
@@ -291,21 +323,25 @@ def arm(graph: Any, vectors: Any = None) -> Optional[MindLine]:
         graph.__dict__[LINE_ATTR] = line
     bound = _bound(graph)
     if line.queueing:
-        logger.log(logging.INFO if bound else logging.WARNING, "mind conduit: armed before the first step; %s; %s", conduit_path(),
-                   "bound %d bytes" % bound if bound else "NO BOUND (mind_conduit_max_bytes is 0): while nobody reads, the file grows until the disk is full")
+        logger.info("mind conduit: armed before the first step; %s; bound %d bytes", conduit_path(), bound)
     else:
         logger.info("mind conduit: switched off; only the newest step's result is kept for the host's metrics")
     return line
 
 
-def _say(graph: Any, level: int, kind: str, msg: str, *args: Any) -> bool:
-    """At once the first time a kind happens, then at most one line a minute for it. True = the line was written. Never on the step path."""
-    seen = graph.__dict__.setdefault("_mind_conduit_said", {})
+def _say(graph: Any, level: int, kind: str, msg: str, *args: Any, at: Any = None) -> bool:
+    """At once the first time a kind happens, then at most one line a minute for it. True = the line was written. Never on the step path.
+    With `at` (the step it happened to) what is held back waits, counted, for the next line of its kind or for say_losses()."""
+    seen, held = graph.__dict__.setdefault("_mind_conduit_said", {}), graph.__dict__.setdefault("_mind_conduit_held", {})
     now = time.monotonic()
     if now - seen.get(kind, -1e18) >= SAY_EVERY_S:
         seen[kind] = now
-        logger.log(level, msg, *args)
+        more = held.pop(kind, None)
+        logger.log(level, msg + ("" if more is None else MORE % more[1:]), *args)
         return True
+    if at is not None:
+        h = held.get(kind) or (level, 0, at, at)
+        held[kind] = (level, h[1] + 1, h[2], at)
     return False
 
 
@@ -377,6 +413,10 @@ def sync_conduit() -> int:
 
 def _drain(graph: Any, line: MindLine, on: bool) -> int:
     st = conduit_stats(graph)
+    problem = _cap_problem(graph) if on and not line.queueing else None
+    if problem is not None:
+        _say(graph, logging.ERROR, "cap", "mind conduit: NOT switched on: %s", problem)
+        return 0
     if on != line.queueing:
         line.queueing = on
         logger.warning("mind conduit: switched %s while the mind runs", "ON: written from the next step" if on else "OFF")
@@ -414,13 +454,13 @@ def _drain(graph: Any, line: MindLine, on: bool) -> int:
             line.done()
             st["entries_unpackable"] += 1
             _say(graph, logging.ERROR, "pack", "mind conduit: a step could not be packed (%s: %s) and is not written; "
-                 "%d so far", type(exc).__name__, exc, st["entries_unpackable"])
+                 "%d so far", type(exc).__name__, exc, st["entries_unpackable"], at=getattr(sr, "timestep", None) or 0)
             continue
         frame = len(raw) + FRAME_OVERHEAD
         size = _length(graph, st, path, len(line))
         if size is None:
             break
-        if bound and not _fits(graph, st, path, bound, size, frame):
+        if bound and not _fits(graph, st, path, bound, size, frame, getattr(sr, "timestep", None) or 0):
             line.done()
             continue
         st["in_flight_step"], st["entries_in_flight"] = getattr(sr, "timestep", None), 1     # before it leaves the queue: it is always in one of the two
@@ -430,7 +470,7 @@ def _drain(graph: Any, line: MindLine, on: bool) -> int:
         except Exception as exc:  # noqa: BLE001
             st["appends_failed"] += 1
             _say(graph, logging.ERROR, "append", "mind conduit: the append of step %s to %s failed (%s: %s); it is not tried again; %d so "
-                 "far", getattr(sr, "timestep", None), path, type(exc).__name__, exc, st["appends_failed"])
+                 "far", getattr(sr, "timestep", None), path, type(exc).__name__, exc, st["appends_failed"], at=getattr(sr, "timestep", None) or 0)
             continue
         finally:
             st["entries_in_flight"] = 0
@@ -457,12 +497,12 @@ def _length(graph: Any, st: Dict[str, Any], path: str, waiting: int) -> Optional
         return None
 
 
-def _fits(graph: Any, st: Dict[str, Any], path: str, bound: int, size: int, frame: int) -> bool:
+def _fits(graph: Any, st: Dict[str, Any], path: str, bound: int, size: int, frame: int, step: int) -> bool:
     """False = this entry is not written (counted). Once at the bound, nothing is written until the file got shorter."""
     if frame > bound:
         st["entries_larger_than_the_bound"] += 1
         _say(graph, logging.ERROR, "large", "mind conduit: one step's entry (%d bytes) is larger than the bound (%d) and "
-             "is not written; %d so far", frame, bound, st["entries_larger_than_the_bound"])
+             "is not written; %d so far", frame, bound, st["entries_larger_than_the_bound"], at=step)
         return False
     if st["at_the_bound"]:
         if size >= st["at_the_bound_length"] or size + frame > bound:
@@ -520,3 +560,10 @@ def say_losses(graph: Any) -> None:
         n = st[key]
         if n > was.get(key, 0) and _say(graph, level, key, "mind conduit: %d %s", n, text):
             was[key] = n                       # not said yet = said by a later call, or by the host's look at its exit
+    held, seen = graph.__dict__.get("_mind_conduit_held") or {}, graph.__dict__.get("_mind_conduit_said") or {}
+    for kind in list(held):                    # what _say() held back, once its quiet minute is over
+        if time.monotonic() - seen.get(kind, -1e18) >= SAY_EVERY_S:
+            more = held.pop(kind, None)        # the drain and the host's clocks may both be here: one of them has it
+            if more is not None:
+                seen[kind] = time.monotonic()
+                logger.log(more[0], "mind conduit: losses of the kind \"%s\"" + MORE, kind, *more[1:])

@@ -2,6 +2,7 @@
 what happens when it cannot be.
 
 # ---- Changelog ----
+# [2026-12-30 14:07] DudeMan CC (laptop; addendum 23, outside review 5) -- the wheel's cap against the bound; no count outlives its line; the step a capture holds
 # [2026-12-30 10:18] DudeMan CC (laptop; addendum 22, outside review 4 M1) -- a loss inside the quiet minute is said by the next call after it
 # [2026-12-30 05:25] DudeMan CC (laptop; addendum 21, outside review 3 H1) -- the entry in flight; a bound of 0 at WARNING
 # [2026-12-30 02:14] DudeMan CC (laptop; addendum 20, outside review 2: W2, W3, F1) -- a node collected in the step it fired in; one append an entry;
@@ -553,10 +554,86 @@ def test_what_the_bound_means(value, bound, refused, caplog):
     assert got == bound and (problem is not None) == refused
     g, _ = _graph()
     with caplog.at_level(logging.INFO, logger=LOG):
-        _on(g, mind_conduit_max_bytes=value)
-    assert td.conduit_stats(g)["bound_bytes"] == bound
+        line = _on(g, mind_conduit_max_bytes=value)
+    assert td.conduit_stats(g)["bound_bytes"] == bound and (line is None) == (bound == 0)
     assert ("REFUSED" in caplog.text) == refused, "said when the mind is built"
-    assert ("NO BOUND" in caplog.text) == (bound == 0) == any(r.levelno == logging.WARNING for r in caplog.records)
+    assert ("NOT ARMED" in caplog.text and "0, no bound" in caplog.text) == (bound == 0), "no bound is over every cap of the wheel"
+
+
+@pytest.mark.parametrize("cap,bound,armed", [("2097152", 2 << 20, True), ("2097151", 2 << 20, False), (None, 64 << 20, True), (None, (64 << 20) + 1, False),
+                                             ("many", 64 << 20, True), ("5", 64 << 20, True), (" 3145728 ", 4 << 20, False)])
+def test_the_conduit_does_not_arm_while_the_wheel_cuts_frames_it_may_write(monkeypatch, caplog, cap, bound, armed):
+    """Review 5 H2: a last frame over the wheel's cap is cut as torn though its reader had acknowledged it."""
+    monkeypatch.delenv("NG_TRACT_DRAIN_CHUNK_BYTES", raising=False) if cap is None else monkeypatch.setenv("NG_TRACT_DRAIN_CHUNK_BYTES", cap)
+    g, _ = _graph()
+    with caplog.at_level(logging.ERROR, logger=LOG):
+        line = _on(g, mind_conduit_max_bytes=bound)
+    g.step()
+    assert (line is not None) == armed == (td.deposit_step_deltas(g) == 1)
+    said = [r for r in caplog.records if "NOT ARMED" in r.getMessage()]
+    assert len(said) == (0 if armed else 1) and all(str(bound) in r.getMessage() and str(td.wheel_frame_cap()) in r.getMessage() for r in said)
+
+
+@pytest.mark.parametrize("over", [0, 1])
+def test_the_real_wheel_cuts_a_last_frame_over_its_cap_and_no_other(over):
+    """The rule wheel_frame_cap() stands for, held to the wheel itself: a new process with that cap makes its first append."""
+    g, _ = _graph()
+    _on(g)
+    g.step()
+    td.deposit_step_deltas(g)
+    path = td.conduit_path()
+    small = os.path.getsize(path)
+    ng_tract.deposit_topology(b"x" * 500, "neurograph", [path])
+    large = os.path.getsize(path) - small
+    code = "import ng_tract, sys; ng_tract.deposit_topology(b'y', 'neurograph', [sys.argv[1]])"
+    err = subprocess.run([sys.executable, "-c", code, path], check=True, capture_output=True, text=True, timeout=60,
+                         env=dict(os.environ, NG_TRACT_DRAIN_CHUNK_BYTES=str(large - over))).stderr
+    assert small < large and ("TORN TAIL repaired" in err) == bool(over)
+
+
+def test_a_conduit_that_may_not_arm_is_not_switched_on_later_either(monkeypatch, caplog):
+    g, _ = _graph()
+    g.config["mind_conduit"] = False
+    td.arm(g, None)
+    monkeypatch.setenv("NG_TRACT_DRAIN_CHUNK_BYTES", "1000")
+    g.config["mind_conduit"] = True
+    with caplog.at_level(logging.ERROR, logger=LOG):
+        assert td.deposit_step_deltas(g) == 0
+    assert "NOT switched on" in caplog.text and g.__dict__["_mind_did"].queueing is False
+
+
+def test_the_last_of_several_failed_appends_is_said_with_its_step(monkeypatch, caplog):
+    """Review 5 M2: one line with the first count; the later ones had a count and no line."""
+    g, _ = _graph()
+    _on(g)
+    monkeypatch.setattr(ng_tract, "deposit_topology", lambda *a: 1 / 0)
+    for _ in range(4):
+        g.step()
+    with caplog.at_level(logging.ERROR, logger=LOG):
+        td.deposit_step_deltas(g)
+        assert caplog.text.count("the append of step") == 1 and "the append of step 1 " in caplog.text
+        td.deposit_step_deltas(g)
+        n = len(caplog.records)
+        assert n == 1, "the quiet minute"
+        g.__dict__["_mind_conduit_said"]["append"] -= td.SAY_EVERY_S
+        td.deposit_step_deltas(g)                              # nothing queued any more, no new loss
+        assert '"append"; 3 more of this kind since the last line, the first at step 2, the last at step 4' in caplog.text
+        td.say_losses(g)
+    assert len(caplog.records) == n + 1, "once"
+
+
+def test_a_capture_keeps_the_step_it_holds(tmp_path):
+    """The host's line at its exit names it. A step after the capture does not change it."""
+    ng = _mind(tmp_path, mind_conduit=True)
+    ng.graph.create_node(node_id="a")
+    for _ in range(3):
+        ng.graph.step()
+    held = []
+    real = ng.graph.capture_checkpoint
+    ng.graph.capture_checkpoint = lambda **k: (held.append(ng.graph._step_lock._is_owned()), real(**k))[1]
+    got = ng._capture_checkpoint_state()
+    ng.graph.step()
+    assert held == [True] and ng._step_at_capture == got["counts"]["timestep"] == 3 and ng.graph.timestep == 4
 
 
 # --------------------------------------------------------------------------- the conduit changes nothing in the mind
