@@ -21,6 +21,7 @@ THE STEP NEVER WAITS FOR THE CONDUIT (Charter I1). Two halves:
     takes no lock of the mind. The host calls it from a clock of its own (the laptop daemon's own-clock tick): it
     hangs on no Tonic cycle, no loaded body and no conversation (LAW 8). It must never be called by a thread that is
     stepping the mind.
+A node that the firing step itself removes (an orphan) is carried too: its vector is taken before its row goes (``going``).
 A reference is enough because the vector store never overwrites a row in place: insert() and load() put a NEW array
 under the id (its class contract; shown by a test here), so what was taken at the firing stays what it was.
 
@@ -39,6 +40,14 @@ Nothing is silent: every loss is a count in ``conduit_stats()`` and an ERROR or 
 a minute per kind.
 
 # ---- Changelog ----
+# [2026-12-30 02:09] DudeMan CC (laptop; brief conduit1229 addendum 20 points 3, 4, 8; outside review 2: W1, W2, W3, F1) -- smaller promises, kept
+# What: (1) MindLine.going(node_ids): the vectors of nodes the running step removes are taken before their rows go (openclaw_hook's
+#       nodes_collected handler calls it), so the entry carries them; it said nil, as though the mind had held none.
+#       (2) A failed append is counted, said and NOT tried again: the wheel does not say whether the frame is on the file, and
+#       telling the body the same step twice is worse than not telling it once. No comparing of file lengths any more.
+#       (3) say_losses(graph) is its own function: the host calls it from a second clock, so that losses are said also while
+#       an append hangs.
+# Why:  nothing is lost silently; not: nothing is lost.
 # [2026-12-30 01:21] DudeMan CC (laptop; brief conduit1229) -- sync_conduit(): the shutdown's sync lives here, not in the daemon (its origin
 #       guard forbids it the wheel: test_cc_ng_root_trial_s4)
 # [2026-12-29 22:04] DudeMan CC (laptop; brief conduit1229 addendum 15, outside review 1: H1, H2, M1, M4, M6) -- the step never waits
@@ -125,8 +134,8 @@ _STATS0 = {
     "at_the_bound_times": 0,
     "at_the_bound_length": 0,          # the file's length when that began: writing resumes only once it is shorter
     "bound_bytes": None,               # the bound in force; 0 = no bound
-    "write_errors": 0,                 # a failed append: the entry stays queued and is tried again (ERROR)
-    "sync_errors": 0,                  # the frame is on the file, its sync failed (WARN)
+    "appends_failed": 0,               # the wheel's append raised: the entry is not tried again; whether it is on the file is not known (ERROR)
+    "drains_failed": 0,                # a drain that raised: what was queued stays queued (ERROR)
     "stat_errors": 0,                  # the file could not be looked at: nothing written this time, entries stay queued (ERROR)
     "drains": 0,                       # calls that wrote at least one entry
     "write_ms_sum": 0.0,
@@ -180,12 +189,13 @@ def conduit_stats(graph: Any) -> Dict[str, Any]:
 class MindLine:
     """Where a step's result waits for the drain. Told by Graph.step(), under the step lock: it must stay cheap."""
 
-    __slots__ = ("_q", "_stats", "_vectors", "last", "queueing", "draining")
+    __slots__ = ("_q", "_stats", "_vectors", "_going", "last", "queueing", "draining")
 
     def __init__(self, stats: Dict[str, Any], vectors: Any = None, queueing: bool = True, maxlen: int = LINE_MAX):
         self._q: deque = deque()
         self._stats = stats
         self._vectors = vectors                # the mind's vector store (class SimpleVectorDB) or None
+        self._going: Dict[str, Any] = {}       # vectors of nodes removed since the last step was told: that step may have fired them
         self._stats["line_max"] = int(maxlen)
         self.last: Any = None                  # the newest step's own result (the host's metrics read it)
         self.queueing = bool(queueing)
@@ -198,9 +208,20 @@ class MindLine:
         if not self.queueing:
             return
         if len(self._q) >= st["line_max"]:
-            st["steps_lost_line_full"] += 1    # said by the drain: no log line on the step path
-            return
-        self._q.append((step_result, self._references(step_result)))
+            st["steps_lost_line_full"] += 1    # said by say_losses(): no log line on the step path
+        else:
+            self._q.append((step_result, self._references(step_result)))
+        if self._going:
+            self._going = {}
+
+    def going(self, node_ids: Any) -> None:
+        """These nodes are being removed and their vectors are about to be deleted: keep references for the step that is running.
+        Told under the step lock by whoever deletes the rows, before it does; costs nothing in a step that removes nothing."""
+        if self.queueing and self._vectors is not None:
+            for n in node_ids:
+                v = self._vectors.get_embedding(str(n))
+                if v is not None:
+                    self._going[str(n)] = v
 
     def _references(self, step_result: Any) -> Any:
         """The fired nodes' own vectors, by reference, in firing order. Never waits."""
@@ -216,8 +237,8 @@ class MindLine:
                 st["steps_captured_late"] += 1
                 return _LATE
             try:
-                rows = db.embeddings
-                return [rows.get(str(n)) for n in fired]
+                rows, going = db.embeddings, self._going
+                return [rows.get(str(n), going.get(str(n))) for n in fired] if going else [rows.get(str(n)) for n in fired]
             finally:
                 db._lock.release()
         except Exception:  # noqa: BLE001 -- counted; the drain looks the vectors up itself and says it
@@ -309,8 +330,8 @@ def deposit_step_deltas(graph: Any) -> int:
     """THE DRAIN: write every queued step to the conduit, oldest first. Returns how many entries were written.
 
     Called from the host's own clock, by a thread that is not stepping the mind and holds none of its locks. Never
-    raises. An entry leaves the queue only when it is on the file, was skipped at the bound (counted) or cannot be
-    packed (counted); after a failed write it stays queued and the next call tries again.
+    raises. An entry leaves the queue when its one append was made, was skipped at the bound (counted) or cannot be packed
+    (counted). Only when the file cannot even be looked at does the queue wait for the next call.
     """
     cfg = getattr(graph, "config", None) or {}
     line = graph.__dict__.get(LINE_ATTR)
@@ -325,7 +346,7 @@ def deposit_step_deltas(graph: Any) -> int:
     try:
         return _drain(graph, line, on)
     except Exception as exc:  # noqa: BLE001 -- the caller's clock goes on; what is queued stays queued
-        conduit_stats(graph)["write_errors"] += 1
+        conduit_stats(graph)["drains_failed"] += 1
         _say(graph, logging.ERROR, "drain", "mind conduit: the drain failed (%s: %s); %d entries stay queued",
              type(exc).__name__, exc, len(line))
         return 0
@@ -353,7 +374,7 @@ def _drain(graph: Any, line: MindLine, on: bool) -> int:
             st["steps_discarded_switched_off"] += n
             logger.warning("mind conduit: %d queued steps were not written: the switch was turned off", n)
         return 0
-    _say_step_side(graph, st)
+    say_losses(graph)
     if not len(line):
         return 0
     import ng_tract
@@ -388,20 +409,14 @@ def _drain(graph: Any, line: MindLine, on: bool) -> int:
         if bound and not _fits(graph, st, path, bound, size, frame):
             line.done()
             continue
+        line.done()
         try:
             ng_tract.deposit_topology(raw, SOURCE, [path])
         except Exception as exc:  # noqa: BLE001
-            after = _length(graph, st, path, len(line))
-            if after is None or after < size + frame:
-                st["write_errors"] += 1
-                _say(graph, logging.ERROR, "write", "mind conduit: an entry could not be written to %s (%s: %s); it stays "
-                     "queued with %d others and is tried again; %d failures so far", path, type(exc).__name__, exc,
-                     len(line) - 1, st["write_errors"])
-                break
-            st["sync_errors"] += 1                     # the whole frame is there: writing it again would tell the step twice
-            _say(graph, logging.WARNING, "sync", "mind conduit: an entry is on %s but its sync failed (%s); %d so far",
-                 path, exc, st["sync_errors"])
-        line.done()
+            st["appends_failed"] += 1
+            _say(graph, logging.ERROR, "append", "mind conduit: the append of step %s to %s failed (%s: %s); it is not tried again; %d so "
+                 "far", getattr(sr, "timestep", None), path, type(exc).__name__, exc, st["appends_failed"])
+            continue
         written += 1
         _count_written(graph, st, sr, vectors, frame)
     if written:
@@ -471,8 +486,12 @@ def _count_written(graph: Any, st: Dict[str, Any], sr: Any, vectors: Optional[li
              "on the entry; %d so far", len(vectors) - len(had), st["last_timestep"], st["embeddings_missing"])
 
 
-def _say_step_side(graph: Any, st: Dict[str, Any]) -> None:
-    """What the step path only counted (it writes no log line) is said here, each time it has grown."""
+def say_losses(graph: Any) -> None:
+    """What the step path only counted (it writes no log line) is said here, each time it has grown. The drain calls it, and
+    so does the host's other clock: a drain that hangs in an append does not keep it silent."""
+    st = graph.__dict__.get(STATS_ATTR)
+    if st is None:
+        return
     was = graph.__dict__.setdefault("_mind_conduit_step_side_said", {})
     st["observer_errors"] = graph.__dict__.get("_mind_did_errors", 0)
     for key, level, text in (

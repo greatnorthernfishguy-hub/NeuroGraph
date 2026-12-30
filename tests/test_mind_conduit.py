@@ -2,6 +2,8 @@
 what happens when it cannot be.
 
 # ---- Changelog ----
+# [2026-12-30 02:14] DudeMan CC (laptop; addendum 20, outside review 2: W2, W3, F1) -- a node collected in the step it fired in; one append an entry;
+#       losses said while a drain hangs
 # [2026-12-29 22:06] DudeMan CC (laptop; addendum 15, outside review 1: H1, H2, M1, M4, M6, M7) -- rewritten for the shipped lifecycle
 # What: the mind is built by openclaw_hook.NeuroGraphMemory where the lifecycle matters (its first step, a mind with no
 #       body, the digest); a slow append is injected and the step's time watched; a failed write stays queued; the
@@ -264,6 +266,35 @@ def test_a_vector_replaced_or_deleted_after_the_firing_does_not_change_what_was_
     assert td.conduit_stats(g)["embeddings_missing"] == 0 and td.conduit_stats(g)["steps_captured_late"] == 0
 
 
+def test_a_node_that_fires_and_is_collected_in_the_same_step_is_carried_with_its_vector(tmp_path):
+    """Review 2 W2: the entry said nil, as though the mind had held no vector for it."""
+    ng = _mind(tmp_path, mind_conduit=True)
+    g = ng.graph
+    for n in ("lives", "goes"):
+        g.create_node(node_id=n)
+        ng.vector_db.insert(n, np.random.default_rng(len(n)).standard_normal(768).astype(np.float32))
+        g.nodes[n].voltage = 5.0
+    was = ng.vector_db.get_embedding("goes").astype("<f4").tobytes()
+    real, once = g._structural_plasticity, []
+
+    def and_collects(*a, **k):                                 # the sweep's own act, inside this step
+        out = real(*a, **k)
+        if not once:
+            once.append(1)
+            if "goes" in g.nodes:
+                g.remove_node("goes")
+                g._emit("nodes_collected", count=1, timestep=g.timestep, node_ids=["goes"])
+        return out
+    g._structural_plasticity = and_collects
+    sr = g.step()
+    assert once and "goes" in sr.fired_node_ids and ng.vector_db.get_embedding("goes") is None, "it fired and its row is gone"
+    td.deposit_step_deltas(g)
+    d = _raw(_entries()[0])
+    assert dict(zip(d["fired_node_ids"], d["fired_node_embeddings"]))["goes"] == was
+    assert g.__dict__["_mind_did"]._going == {}, "kept for the one step only"
+    assert td.conduit_stats(g)["embeddings_missing"] == 0
+
+
 def test_a_busy_vector_store_never_holds_the_step_and_the_late_look_up_is_said(caplog):
     g, _ = _graph()
     db = _store(3)
@@ -378,37 +409,49 @@ def test_a_full_queue_is_counted_and_said_as_an_error(caplog):
     assert td.LINE_MAX >= 4 * 250, "four of the drain's idle batches fit"
 
 
-def test_a_failed_write_stays_queued_and_is_written_later(monkeypatch, caplog):
+@pytest.mark.parametrize("on_the_file", [False, True])
+def test_a_failed_append_is_said_and_never_tried_again(monkeypatch, caplog, on_the_file):
+    """Review 2 W3: the wheel does not say whether the frame is there; a second append could tell the body one step twice."""
     g, _ = _graph()
     _on(g)
-    g.step(), g.step()
-    real = ng_tract.deposit_topology
+    for _ in range(3):
+        g.step()
+    real, calls = ng_tract.deposit_topology, []
 
-    def broken(*_a):
-        raise OSError("disk")
-    monkeypatch.setattr(ng_tract, "deposit_topology", broken)
+    def fails_once(*a):
+        calls.append(1)
+        if on_the_file or len(calls) != 2:
+            real(*a)
+        if len(calls) == 2:
+            open(td.conduit_path(), "wb").close()              # its reader consumed and emptied the file meanwhile
+            raise OSError("fdatasync")
+    monkeypatch.setattr(ng_tract, "deposit_topology", fails_once)
     with caplog.at_level(logging.ERROR, logger=LOG):
+        assert td.deposit_step_deltas(g) == 2
         assert td.deposit_step_deltas(g) == 0
     st = td.conduit_stats(g)
-    assert st["write_errors"] == 1 and len(g.__dict__["_mind_did"]) == 2 and "stays queued" in caplog.text
-    monkeypatch.setattr(ng_tract, "deposit_topology", real)
-    assert td.deposit_step_deltas(g) == 2 and [_raw(e)["timestep"] for e in _entries()] == [1, 2]
+    assert len(calls) == 3 and st["appends_failed"] == 1 and st["entries_written"] == 2 and len(g.__dict__["_mind_did"]) == 0
+    assert "the append of step 2" in caplog.text and "not tried again" in caplog.text
+    assert [_raw(e)["timestep"] for e in _entries()] == [3]
 
 
-def test_a_frame_whose_sync_failed_is_not_written_twice(monkeypatch, caplog):
+def test_losses_are_said_while_a_drain_hangs(monkeypatch, caplog):
     g, _ = _graph()
     _on(g)
+    td.conduit_stats(g)["line_max"] = 1
+    inside, go = threading.Event(), threading.Event()
+    monkeypatch.setattr(ng_tract, "deposit_topology", lambda *a: (inside.set(), go.wait(30)))
     g.step()
-    real = ng_tract.deposit_topology
-
-    def written_then_fails(*a):
-        real(*a)
-        raise OSError("fdatasync")
-    monkeypatch.setattr(ng_tract, "deposit_topology", written_then_fails)
-    with caplog.at_level(logging.WARNING, logger=LOG):
-        assert td.deposit_step_deltas(g) == 1
-    assert td.deposit_step_deltas(g) == 0 and len(_entries()) == 1
-    assert td.conduit_stats(g)["sync_errors"] == 1 and "its sync failed" in caplog.text
+    t = threading.Thread(target=td.deposit_step_deltas, args=(g,), daemon=True)
+    t.start()
+    assert inside.wait(5)
+    for _ in range(4):
+        g.step()
+    with caplog.at_level(logging.ERROR, logger=LOG):
+        td.say_losses(g)                                       # from the host's other clock
+    go.set()
+    t.join(5)
+    assert "steps were LOST" in caplog.text
 
 
 def test_a_file_that_cannot_be_looked_at_is_a_failure_not_an_empty_file(tmp_path, monkeypatch, caplog):
