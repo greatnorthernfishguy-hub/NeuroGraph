@@ -37,6 +37,11 @@ Laws observed:
     - All thresholds are bootstrap scaffolding.
 
 # ---- Changelog ----
+# [2026-12-30 10:15] DudeMan CC (laptop; brief conduit1229 addendum 22 point 3 D; outside review 4 H3) -- a stop that was asked stays asked
+#   What: stop() sets its event also when nothing runs yet, and start() does not clear it: a start after a stop is refused, at ERROR.
+#   Why:  a host that starts this engine from a thread of its own could be told to stop first; start() then cleared the stop and ran.
+#   How:  one line moved, one replaced by a look. Nothing in this tree stops an engine and starts the SAME one again: the starters
+#         (cc-ng-daemon.py, cc_ng_host.py, openclaw_hook.py) each make a new one; the stops are at a host's end or after a failed start.
 # [2026-12-30 05:22] DudeMan CC (laptop; brief conduit1229 addendum 21 point 8; outside review 3 M5) -- stop() says whether its worker ended
 #   What: stop() returns True when the worker has ended, False when it is still in a tick after the 5 s join (ERROR); asked again, it
 #         answers for that moment. Why: it said "stopped" without looking, and the host then tore down the body this worker was using.
@@ -1357,9 +1362,11 @@ class TonicEngine:
         """Start continuous latent token generation."""
         if self._running:
             return
+        if self._shutdown_event.is_set():
+            logger.error("Tonic engine: start REFUSED: this engine was told to stop")
+            return
 
         self._running = True
-        self._shutdown_event.clear()
 
         # Packet 086(2): the laptop daemon PID 35833 runs under /usr/bin/python3.12
         # with no torch. Before this commit, the heuristic path produced activations
@@ -1454,11 +1461,11 @@ class TonicEngine:
     def stop(self) -> bool:
         """Stop latent token generation. False = its worker is still in a tick (and may be using the shared body)."""
         worker = self._engine_thread
+        self._shutdown_event.set()                       # also before a start: start() keeps it
         if not self._running:
             return worker is None or not worker.is_alive()
 
         self._running = False
-        self._shutdown_event.set()
 
         if worker and worker.is_alive():
             worker.join(timeout=5.0)

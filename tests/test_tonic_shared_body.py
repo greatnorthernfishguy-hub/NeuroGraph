@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2026-12-30 10:18] DudeMan CC (laptop; brief conduit1229 addendum 22 point 3) -- a stop that comes before the start is kept, and said
 # [2026-09-23] Claude Code (Opus 4.8, Tonic CC) — Packet 086(2) heuristic-collapse updates.
 # What: stripped every test reference to the removed `_heuristic_inference` method and
 #   the deleted `_use_heuristic` field. Replaced the two tests that asserted heuristic
@@ -164,6 +165,25 @@ def test_shared_only_engine_waits_without_heuristic_or_graph_writes(loader, monk
     assert engine.status["waiting_for_shared_body"] is True
     assert engine.status["inference_path_ready"] is False
     assert loader.calls == []
+
+
+def test_a_stop_before_the_start_is_kept_and_the_refusal_is_said(loader, caplog):
+    """Outside review 4 H3: start() cleared the stop its host had just asked for, and a worker ran on in a process that was ending."""
+    engine = _engine(require_shared_body=True)
+    assert engine.stop() is True, "nothing runs"
+    with caplog.at_level("ERROR"):
+        engine.start()
+    worker = engine._engine_thread
+    engine.stop()
+    assert worker is None and "start REFUSED" in caplog.text
+
+
+def test_a_start_with_no_stop_before_it_runs_and_its_stop_ends_it(loader, caplog):
+    engine = _engine(require_shared_body=True)
+    with caplog.at_level("ERROR"):
+        engine.start()
+    assert engine._engine_thread.is_alive() and "REFUSED" not in caplog.text
+    assert engine.stop() is True and not engine._engine_thread.is_alive()
 
 
 def test_fallback_inference_returns_empty_under_shared_required_mode(loader):
