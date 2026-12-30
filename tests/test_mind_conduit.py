@@ -414,6 +414,26 @@ def test_a_file_that_cannot_be_looked_at_is_a_failure_not_an_empty_file(tmp_path
     assert [r.levelno for r in caplog.records] == [logging.ERROR]
 
 
+def test_a_length_that_cannot_be_read_writes_nothing_and_keeps_the_steps(monkeypatch, caplog):
+    g, _ = _graph()
+    _on(g)
+    g.step()
+    td.deposit_step_deltas(g)
+    g.step()
+    real = os.stat
+
+    def refused(p, *a, **k):
+        if str(p) == td.conduit_path():
+            raise PermissionError("no")
+        return real(p, *a, **k)
+    monkeypatch.setattr(td.os, "stat", refused)
+    with caplog.at_level(logging.ERROR, logger=LOG):
+        assert td.deposit_step_deltas(g) == 0
+    monkeypatch.setattr(td.os, "stat", real)
+    assert td.conduit_stats(g)["stat_errors"] == 1 and "cannot be looked at" in caplog.text and len(_entries()) == 1, "not taken for an empty file"
+    assert td.deposit_step_deltas(g) == 1 and [_raw(e)["timestep"] for e in _entries()] == [1, 2]
+
+
 def test_the_bound_begins_and_ends_at_error_and_every_skipped_step_is_counted(monkeypatch, caplog):
     monkeypatch.setattr(td, "MIN_MAX_BYTES", 1000)
     g, _ = _graph()
