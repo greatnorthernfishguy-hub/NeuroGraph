@@ -37,6 +37,11 @@ Laws observed:
     - All thresholds are bootstrap scaffolding.
 
 # ---- Changelog ----
+# [2026-12-30 05:22] DudeMan CC (laptop; brief conduit1229 addendum 21 point 8; outside review 3 M5) -- stop() says whether its worker ended
+#   What: stop() returns True when the worker has ended, False when it is still in a tick after the 5 s join (ERROR); asked again, it
+#         answers for that moment. Why: it said "stopped" without looking, and the host then tore down the body this worker was using.
+#   How:  one look at the thread after the join that was there. The loop, the ticks and the wait are unchanged; callers that ignore the
+#         answer see no difference.
 # [2026-12-24 13:39] DudeMan CC (Claude Fable 5.2, laptop; SQ11; design 2026-12-24 "what arrived, and what the mind made" 3.1) -- the door
 #   What: the engine's unified drive says door="thread" (tonic_thread.tonic_unified_drive). Why: the cause mark records
 #         which door a stimulation came through. How: one argument passed on; nothing else changes.
@@ -1446,18 +1451,23 @@ class TonicEngine:
         self._engine_thread.start()
         logger.info("Tonic engine running — latent tokens flowing")
 
-    def stop(self) -> None:
-        """Stop latent token generation."""
+    def stop(self) -> bool:
+        """Stop latent token generation. False = its worker is still in a tick (and may be using the shared body)."""
+        worker = self._engine_thread
         if not self._running:
-            return
+            return worker is None or not worker.is_alive()
 
         self._running = False
         self._shutdown_event.set()
 
-        if self._engine_thread and self._engine_thread.is_alive():
-            self._engine_thread.join(timeout=5.0)
+        if worker and worker.is_alive():
+            worker.join(timeout=5.0)
+            if worker.is_alive():
+                logger.error("Tonic engine: its worker is still alive after 5 s, in a tick; %d tokens generated", self._tokens_generated)
+                return False
 
         logger.info("Tonic engine stopped — %d tokens generated", self._tokens_generated)
+        return True
 
     def _generation_loop(self) -> None:
         """Continuous latent token generation loop.
