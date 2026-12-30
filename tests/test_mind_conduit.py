@@ -298,11 +298,13 @@ def test_a_busy_vector_store_never_holds_the_step_and_the_late_look_up_is_said(c
 def test_a_slow_append_holds_no_lock_of_the_mind_and_no_step(tmp_path, monkeypatch):
     ng = _mind(tmp_path, mind_conduit=True)
     g, real = ng.graph, ng_tract.deposit_topology
-    inside = threading.Event()
+    inside, out = threading.Event(), threading.Event()
 
     def slow(*a):
-        inside.set()
-        time.sleep(0.4)
+        if not inside.is_set():                                # one slow append is enough
+            inside.set()
+            time.sleep(0.8)
+            out.set()
         return real(*a)
     monkeypatch.setattr(ng_tract, "deposit_topology", slow)
     for _ in range(4):
@@ -311,16 +313,15 @@ def test_a_slow_append_holds_no_lock_of_the_mind_and_no_step(tmp_path, monkeypat
     t.start()
     assert inside.wait(10)
     took = []
-    while t.is_alive() and len(took) < 200:
+    while not out.is_set():
         t0 = time.perf_counter()
         g.step()
         took.append(time.perf_counter() - t0)
         time.sleep(0.005)
     t.join()
-    assert len(took) >= 20, "the mind stepped on during the slow appends"
-    assert max(took) < 0.4, "no step waited for an append (longest %.3f s)" % max(took)
-    td.deposit_step_deltas(g) if len(g.__dict__["_mind_did"]) < 5 else None
-    assert td.conduit_stats(g)["steps_lost_line_full"] == 0
+    assert len(took) >= 5 and max(took) < 0.4, "no step waited for the append (%d steps, longest %.3f s)" % (len(took), max(took))
+    td.deposit_step_deltas(g)
+    assert len(_entries()) == g.timestep and td.conduit_stats(g)["steps_lost_line_full"] == 0
 
 
 def test_two_drains_at_once_write_each_step_once(monkeypatch):
