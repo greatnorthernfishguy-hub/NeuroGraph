@@ -42,6 +42,9 @@ Nothing is silent: every loss is a count in ``conduit_stats()`` and an ERROR or 
 a minute per kind.
 
 # ---- Changelog ----
+# [2026-12-30 10:15] DudeMan CC (laptop; brief conduit1229 addendum 22 point 4; outside review 4 M1) -- a loss is "said" only when its line was written
+# What: _say() answers whether it wrote; say_losses() moves its mark only then. Why: a loss inside the quiet minute was marked as said and, if
+#       no other followed, never appeared. How: one return value.
 # [2026-12-30 05:22] DudeMan CC (laptop; brief conduit1229 addendum 21; outside review 3: H1, L1) -- the entry in flight is named
 # What: entries_in_flight / in_flight_step: set before an entry leaves the queue for its append, cleared when the append answered. A
 #       bound of 0 is said at WARNING. The words on what the step waits for are what is true.
@@ -295,13 +298,15 @@ def arm(graph: Any, vectors: Any = None) -> Optional[MindLine]:
     return line
 
 
-def _say(graph: Any, level: int, kind: str, msg: str, *args: Any) -> None:
-    """At once the first time a kind happens, then at most one line a minute for it. Drain side only."""
+def _say(graph: Any, level: int, kind: str, msg: str, *args: Any) -> bool:
+    """At once the first time a kind happens, then at most one line a minute for it. True = the line was written. Never on the step path."""
     seen = graph.__dict__.setdefault("_mind_conduit_said", {})
     now = time.monotonic()
     if now - seen.get(kind, -1e18) >= SAY_EVERY_S:
         seen[kind] = now
         logger.log(level, msg, *args)
+        return True
+    return False
 
 
 def _bound(graph: Any) -> int:
@@ -512,6 +517,6 @@ def say_losses(graph: Any) -> None:
             ("capture_errors", logging.WARNING, "steps' vectors could not be taken at the step; looked up at the drain"),
             ("steps_captured_late", logging.WARNING, "steps' vectors were looked up at the drain (the vector store was "
                                                      "busy at the step): they may be newer than the firing, or gone")):
-        if st[key] > was.get(key, 0):
-            was[key] = st[key]
-            _say(graph, level, key, "mind conduit: %d %s", st[key], text)
+        n = st[key]
+        if n > was.get(key, 0) and _say(graph, level, key, "mind conduit: %d %s", n, text):
+            was[key] = n                       # not said yet = said by a later call, or by the host's look at its exit

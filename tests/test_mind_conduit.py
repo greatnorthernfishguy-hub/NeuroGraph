@@ -2,6 +2,7 @@
 what happens when it cannot be.
 
 # ---- Changelog ----
+# [2026-12-30 10:18] DudeMan CC (laptop; addendum 22, outside review 4 M1) -- a loss inside the quiet minute is said by the next call after it
 # [2026-12-30 05:25] DudeMan CC (laptop; addendum 21, outside review 3 H1) -- the entry in flight; a bound of 0 at WARNING
 # [2026-12-30 02:14] DudeMan CC (laptop; addendum 20, outside review 2: W2, W3, F1) -- a node collected in the step it fired in; one append an entry;
 #       losses said while a drain hangs
@@ -408,6 +409,26 @@ def test_a_full_queue_is_counted_and_said_as_an_error(caplog):
     st = td.conduit_stats(g)
     assert st["steps_told"] == 8 and st["steps_lost_line_full"] == 5 and "5 steps were LOST" in caplog.text
     assert td.LINE_MAX >= 4 * 250, "four of the drain's idle batches fit"
+
+
+def test_a_loss_inside_the_quiet_minute_stays_owed_and_is_said_after_it(caplog):
+    """Review 4 M1: it was marked as said when the line was held back; with no later loss it never appeared."""
+    g, _ = _graph()
+    _on(g)
+    st = td.conduit_stats(g)
+    with caplog.at_level(logging.ERROR, logger=LOG):
+        st["steps_lost_line_full"] = 1
+        td.say_losses(g)
+        st["steps_lost_line_full"] = 3
+        td.say_losses(g)
+        assert "1 steps were LOST" in caplog.text and "3 steps were LOST" not in caplog.text
+        g.__dict__["_mind_conduit_said"]["steps_lost_line_full"] -= td.SAY_EVERY_S
+        td.say_losses(g)
+        assert "3 steps were LOST" in caplog.text
+        n = len(caplog.records)
+        g.__dict__["_mind_conduit_said"]["steps_lost_line_full"] -= td.SAY_EVERY_S
+        td.say_losses(g)
+    assert len(caplog.records) == n, "said once"
 
 
 @pytest.mark.parametrize("on_the_file", [False, True])
