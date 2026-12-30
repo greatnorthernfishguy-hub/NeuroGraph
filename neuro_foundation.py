@@ -6,8 +6,9 @@
 # Why:  Josh 2026-12-29: a part of the mind is connected to the mind directly. The mind's own body is told what each
 #       real step did. The one place every real step passes is here, so no caller of step() (the Tonic's cycle, the
 #       autostep, the idle steps after a drain, a turn) can be forgotten.
-# How:  the observer is ng_topology_delta.MindLine (a bounded line; it only appends). Nothing is written, packed or
-#       looked up under the step lock. The step's pipeline, its result and every learning rule are untouched.
+# How:  the observer is ng_topology_delta.MindLine (a bounded line). Nothing is written or packed under the step lock; it
+#       appends the result with references to the fired nodes' vectors, and never waits for the vector store
+#       [corrected 2026-12-29 22:05: it said "looked up"]. The step's pipeline, its result and every learning rule are untouched.
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
 # What: a checkpoint's rows of the arrival line, the cause record and the currents in flight are written as the wheel
 #       gives them (plain rows, every member) and handed back AS SAVED: the wheel reads the shape of its own record
