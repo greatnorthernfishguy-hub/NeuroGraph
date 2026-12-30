@@ -34,6 +34,8 @@ Usage:
 #       not imported and nothing is installed (Syl's host). A failure to arm is an ERROR; the mind is built all the same.
 # Why:  Josh 2026-12-29: a part of the mind is connected to the mind directly. Armed later (it was: at the first
 #       after-cycle call), the steps before it were never told to the body.
+#       [2026-12-30, addendum 20 point 4] _drop_collected_vectors tells the line which nodes go, before it deletes their vectors:
+#       a node that fires and is collected in the same step is carried with its vector.
 # How:  the Tonic's after-cycle hook is the throttled no-op of 2026-06-07 again: the 2026-12-29 13:18 restore wrote the
 #       conduit from inside the Tonic's cycle, under the host's graph lock, so a slow disk could hold a step (outside
 #       review 1). The queue is written by the host's own clock (ng_topology_delta.deposit_step_deltas).
@@ -1607,6 +1609,13 @@ class NeuroGraphMemory:
         total = 0
         failed = 0
         errors = set()
+        line = self.graph.__dict__.get("_mind_did")   # [2026-12-30] the mind's conduit: these may have fired in the running step
+        if line is not None:
+            try:
+                line.going(node_ids)
+            except Exception as exc:  # noqa: BLE001 - never escape into step()
+                logger.error("The mind's conduit: vectors of %d removed node(s) could not be kept for its entry (%s: %s)",
+                             len(node_ids), type(exc).__name__, exc)
         try:
             vdb = self.vector_db
             for nid in node_ids:
