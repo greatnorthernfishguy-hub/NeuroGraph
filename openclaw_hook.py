@@ -28,15 +28,15 @@ Usage:
     print(ng.stats())
 
 # ---- Changelog ----
-# [2026-12-29 13:18] DudeMan CC (Claude Fable 5.2, laptop; brief conduit1229 PART A) -- the after-cycle hook is restored, to ONE conduit
-# What: _tonic_post_cycle (a bare `return` since the 2026-06-07 emergency throttle) again writes after each Tonic
-#       cycle: ng_topology_delta.deposit_step_deltas(graph) puts one raw entry per step the mind took on the ONE conduit
-#       to the mind's own body (<tracts>/neurograph/proto_unibrain.tract). Switch: "mind_conduit" in the mind's config,
-#       read live; absent = off = the hook does nothing (Syl's host unchanged).
-# Why:  Josh 2026-12-29: a part of the mind is connected to the mind directly. What the throttle removed, and what is
-#       NOT restored, is the addressed fan-out: N peer paths from _get_registered_peers. This is one path, one reader.
-# How:  the hook body is one guarded call; no peer list, no vector lookup, no second walk of the mind. The
-#       per-on_message post-step deposit further down stays throttled (it is gated on a conversation: LAW 8).
+# [2026-12-29 22:05] DudeMan CC (laptop; brief conduit1229 PART A, addendum 15 H1/H2) -- the mind's conduit is armed when the mind is built
+# What: after the graph and the vector store are made and restored, and before anything can step the mind, one call:
+#       ng_topology_delta.arm(graph, vector_db). Only when "mind_conduit" is in the mind's config; absent = the module is
+#       not imported and nothing is installed (Syl's host). A failure to arm is an ERROR; the mind is built all the same.
+# Why:  Josh 2026-12-29: a part of the mind is connected to the mind directly. Armed later (it was: at the first
+#       after-cycle call), the steps before it were never told to the body.
+# How:  the Tonic's after-cycle hook is the throttled no-op of 2026-06-07 again: the 2026-12-29 13:18 restore wrote the
+#       conduit from inside the Tonic's cycle, under the host's graph lock, so a slow disk could hold a step (outside
+#       review 1). The queue is written by the host's own clock (ng_topology_delta.deposit_step_deltas).
 # [2026-11-27] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11; Josh 2026-11-27 "Yes to all 3 of your proposals")
 # (PROTECTED CHANGE on branch cc-laptop-cue-ng-embed-20261127; its own commit)
 # What: _harvest_associations(query_vec_override=None). When the caller hands in the cue's vector, the harvest
@@ -998,6 +998,16 @@ class NeuroGraphMemory:
             except Exception as exc:
                 logger.warning("Failed to restore vector DB: %s", exc)
 
+        # [2026-12-29] The mind's conduit to its own body: its observer is there before the first step. On the step path it
+        # only queues; the file is written from the host's own clock, never from here or from the Tonic's cycle.
+        if "mind_conduit" in self.graph.config:
+            try:
+                import ng_topology_delta
+                ng_topology_delta.arm(self.graph, self.vector_db)
+            except Exception as exc:
+                logger.error("The mind's conduit could not be armed (%s: %s): its steps will not be written for its body",
+                             type(exc).__name__, exc)
+
         # [2026-10-04] lane vdb-lock-leak — this object owns BOTH the graph and the vector
         # store, so it is where a swept node's vector is dropped (LAW 4). The graph is
         # restored IN PLACE above (never replaced), and Graph.restore() does not touch
@@ -1126,18 +1136,26 @@ class NeuroGraphMemory:
                 # Same thread as the propagation — no concurrency risk.
                 # Lightweight: read fired nodes, build delta, append to tract files.
                 _graph_ref = self.graph
-                _vectors_ref = self.vector_db
                 _vdb_ref = self.vector_db
                 _self_ref = self
                 def _tonic_post_cycle(propagation_result):
-                    # [2026-12-29] RESTORED, to ONE conduit (was: a bare return since the 2026-06-07 emergency
-                    # throttle of the N-peer addressed fan-out; that fan-out stays gone). After each Tonic cycle the
-                    # mind writes what its steps did, raw, on the one conduit to its own body. Off unless the mind's
-                    # config has "mind_conduit" (read live in ng_topology_delta). Never raises into the cycle.
-                    # [2026-12-29 14:10] each entry carries every fired node's own vector: the lookup is this
-                    # mind's vector store (SimpleVectorDB.get_embedding), read after the cycle, outside the step lock.
-                    import ng_topology_delta
-                    ng_topology_delta.deposit_step_deltas(_graph_ref, embedding_of=_vectors_ref.get_embedding)
+                    # EMERGENCY THROTTLE 2026-06-07 — disabled.
+                    # This was a fan-out path same shape as
+                    # neurograph_rpc.py:_deposit_topology_to_river (also no-op'd
+                    # in pt3 commits 4f827f1 + 5ae32b9): constructs N peer-
+                    # addressed tract paths from _get_registered_peers and
+                    # writes the same topology delta to all of them per Tonic
+                    # ouroboros cycle. Under Josh's pool/water reframe
+                    # (2026-06-07), NG addressed-fan-out is substrate-bypass
+                    # regardless of which file the call lives in. Commons Pool
+                    # restoration (~/docs/prd/commons-pool-architecture-v0.2.md)
+                    # will replace with medium-propagation; until then no-op.
+                    # Tonic ouroboros cycle itself is UNAFFECTED — only this
+                    # post-cycle broadcast is silenced. Local SNN learning,
+                    # tonic propagation, latent tokens all continue.
+                    # DO NOT re-enable as addressed fan-out — restore via
+                    # Commons Pool.
+                    return
                 self._tonic_thread._post_cycle_hook = _tonic_post_cycle
 
                 # Latent engine (surgical model) — provides the push
