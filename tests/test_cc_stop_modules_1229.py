@@ -1,6 +1,7 @@
 """stop_cc_modules: the hosted organs' own stop, within one share of the host's time (brief conduit1229 addendum 18 B).
 
 # ---- Changelog ----
+# [2026-12-30 05:25] DudeMan CC (laptop; addendum 21 point 8) -- save only, for the organ that lends the Tonic its body
 # [2026-12-30 02:14] DudeMan CC (laptop; addendum 20 point 7) -- "ended" only when the organ says so; each stopped once; none begun without time
 # [2026-12-29 22:48] DudeMan CC (laptop) -- created
 # What: each organ's stop() is called; one that hangs, one that raises and one without a stop cost neither the others nor the deadline.
@@ -72,6 +73,20 @@ def test_each_is_stopped_once_and_without_time_none_is_begun():
     org.stop_cc_modules(0.2)
     assert org.stop_cc_modules(0.2) == {} and calls == [1]
     go.set()
+
+
+def test_save_only_reaches_the_organ_that_knows_it_and_the_others_stop_as_always():
+    got = []
+
+    class Elmer:
+        def stop(self, tear_down=True):
+            got.append(("elmer", tear_down))
+            return tear_down
+    for only in (True, False):
+        org._cc_module_instances.update(elmer=Elmer(), other=SimpleNamespace(stop=lambda: got.append(("other", None))))
+        out = org.stop_cc_modules(5.0, only)
+        assert out["other"] == "ended" and out["elmer"].startswith("NOT ended") == only
+    assert sorted(got, key=str) == sorted([("elmer", False), ("other", None), ("elmer", True), ("other", None)], key=str)
 
 
 def test_nothing_hosted_is_nothing_to_do():

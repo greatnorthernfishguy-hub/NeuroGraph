@@ -2536,6 +2536,7 @@ import copy
 import os
 import re
 import sys
+import inspect
 import threading
 import time
 import uuid
@@ -2952,7 +2953,7 @@ def bootstrap_cc_modules(workspace_dir: str) -> List[str]:
 
 
 
-def stop_cc_modules(wait_s: float) -> Dict[str, str]:
+def stop_cc_modules(wait_s: float, save_only: bool = False) -> Dict[str, str]:
     """Stop every organ bootstrap_cc_modules hosts in this process, through its own stop() (or shutdown()), within `wait_s` seconds in all.
 
     [2026-12-30 02:10] DudeMan CC (laptop; brief conduit1229 addenda 18 B, 19, 20; law reviews 36 and 37) -- a restore of the stop that was meant and never joined.
@@ -2963,6 +2964,9 @@ def stop_cc_modules(wait_s: float) -> Dict[str, str]:
     Why:  _cc_module_instances keeps the instances for "GC + status/shutdown" (2026-07-15) and nothing read it: the daemon ended by
           os._exit and what a hosted organ saves at its stop (Elmer's substrate) was never saved.
     How:  the organs' own stops, nothing of theirs is reached into. The host decides the share.
+    [2026-12-30 05:22] addendum 21 point 8: `save_only` = the host's Tonic worker is still alive. An organ whose stop() knows `tear_down` (Elmer, which lends
+          the Tonic its body) is asked with tear_down=False: it saves its substrate and leaves the body as it is. The others share nothing with that
+          worker and stop as always.
     """
     if wait_s <= 0:
         return {m: "no time" for m in _cc_module_instances}
@@ -2973,7 +2977,8 @@ def stop_cc_modules(wait_s: float) -> Dict[str, str]:
 
     def one(module_id: str, stop: Any) -> None:
         try:
-            out[module_id] = "ended" if stop() is not False else "NOT ended: a worker of its own is alive or its save was not verified"
+            keep = {"tear_down": False} if save_only and "tear_down" in inspect.signature(stop).parameters else {}
+            out[module_id] = "ended" if stop(**keep) is not False else "NOT ended: a worker is alive or its save was not verified"
         except BaseException as exc:  # noqa: BLE001 -- one organ's stop never costs another's, nor the mind's own save
             out[module_id] = "failed: %s: %s" % (type(exc).__name__, exc)
     deadline = time.monotonic() + float(wait_s)
