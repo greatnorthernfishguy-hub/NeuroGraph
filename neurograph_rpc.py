@@ -12,6 +12,22 @@ interface.  The Python code is untouched — every RPC method maps 1:1
 to an existing NeuroGraphMemory call.
 
 # ---- Changelog ----
+# [2026-12-30] DudeMan CC (Claude Fable 5.2, laptop) — outbound intent goes through the wheel's writer
+# What: deposit_outbound_intent no longer builds a tract frame by hand. It calls
+#       ng_tract.deposit_outcome (module_id "neurograph", target_id "outbound_intent",
+#       empty float32 embedding, the same msgpack dict as metadata). It returns True
+#       when the frame is on the tract and False when it is not; every failure is
+#       logged at ERROR. Its two callers log "deposited" only on True.
+# Why:  The hand-built envelope packed the magic as a number, so the bytes on disk
+#       were "TB" where the format is "BT"; Animus's reader held the same number the
+#       same way, so the pair agreed and every earlier repair passed it by. Josh
+#       2026-12-30: "There should NEVER be any reversed bytes or differing formats."
+#       It also appended with a plain open(), no lock, and returned quietly on failure.
+# How:  One writer of these bytes: the wheel. Payload layout on the outbound tract
+#       changes from "length + msgpack" to the canonical outcome entry, so the reader
+#       (Animus src/outbound.rs) changes in the same cutover; see that file.
+#       tests/test_bt_magic_rule.py holds the rule: no magic as a number, no frame
+#       check by hand, anywhere in tracked source.
 # [2026-09-21] Grok 4.6 — §7 intra-turn window chains, graph-only
 # What: After a successful conversational dual_record_outcome, long turns deposit
 #       window nodes via _deposit_memory_node(..., index_in_recall=False), delay-chain
@@ -1323,19 +1339,37 @@ def _deposit_outcome_to_river(
         logger.debug("Commons outcome deposit failed for %s: %s", target_id, exc)
 
 
-def deposit_outbound_intent(text: str, channel_id: str = "cli") -> None:
-    """Deposit raw text to Animus's outbound tract as a BTF frame.
+def deposit_outbound_intent(text: str, channel_id: str = "cli") -> bool:
+    """Deposit raw text to Animus's outbound tract as a canonical tract entry.
 
     Law 7: raw experience in. The text is deposited as-is — no classification,
-    no intent labeling beyond the structural BTF metadata required for the reader.
+    no intent labeling beyond the structural metadata required for the reader.
     Being in the outbound tract IS the signal; the Animus Outbound Initiator
     reads this tract and processes all frames as outbound turns.
 
     The outbound tract path is read from ANIMUS_OUTBOUND_TRACT env var.
     Law 5: no hardcoded paths.
 
+    Returns True when the entry is on the tract, False when it is not. Every
+    False is logged at ERROR here; nothing is skipped quietly.
+
     # ---- Changelog ----
+    # [2026-12-30] DudeMan CC (Claude Fable 5.2, laptop) — the wheel writes the frame
+    #   What: The hand-built envelope is gone. The deposit is one call to
+    #         ng_tract.deposit_outcome: an outcome entry with an empty float32
+    #         embedding and the same metadata dict as before, msgpack-packed. That is
+    #         the shape Animus's own deposit_event writes (tract_writer.rs). Return
+    #         type None -> bool. Failures (msgpack or ng_tract missing, no path, the
+    #         append raising) are logged at ERROR and return False.
+    #   Why:  The envelope here packed the magic as a little-endian number, which
+    #         put the two magic bytes on disk in the wrong order ("TB", the format is
+    #         "BT"), with its own payload layout and an unlocked append. One writer
+    #         of tract bytes exists: the wheel. Nobody builds a frame by hand.
+    #   How:  ng_tract.deposit_outcome(timestamp, module_id, target_id, success,
+    #         embedding, tract_paths, metadata). The path fallback below is unchanged
+    #         (listed as LAW 5 drift, not repaired in this work).
     # [2026-05-10] Claude (Sonnet 4.6) — deposit_outbound_intent (Animus BTF tract writer)
+    #   (entry kept as written; the body it describes was replaced 2026-12-30, above)
     #   What: Writes a native BTF frame to Animus's outbound tract file.
     #         24-byte envelope: MAGIC=0x4254, VERSION=1, entry_type=1,
     #         total_length (LE u32), timestamp (LE f64), CRC32 of payload (LE u32),
@@ -1347,25 +1381,30 @@ def deposit_outbound_intent(text: str, channel_id: str = "cli") -> None:
     #         with fallback to ~/.et_modules/shared_learning/animus_outbound.tract.
     # -------------------
     """
-    import struct
-    import time
-    import zlib
-    import os
-
     try:
         import msgpack
-    except ImportError:
-        logger.warning("deposit_outbound_intent: msgpack not installed — skipping")
-        return
+    except ImportError as exc:
+        logger.error("deposit_outbound_intent: msgpack not importable, intent NOT deposited: %s", exc)
+        return False
+    try:
+        import numpy as np
+        import ng_tract
+    except ImportError as exc:
+        logger.error(
+            "deposit_outbound_intent: the ng_tract wheel (or numpy) is not importable, "
+            "intent NOT deposited: %s", exc
+        )
+        return False
 
     outbound_tract = os.environ.get("ANIMUS_OUTBOUND_TRACT")
     if not outbound_tract:
         home = os.environ.get("HOME", "")
         if not home:
-            logger.warning(
-                "deposit_outbound_intent: HOME and ANIMUS_OUTBOUND_TRACT both unset — skipping"
+            logger.error(
+                "deposit_outbound_intent: HOME and ANIMUS_OUTBOUND_TRACT both unset, "
+                "intent NOT deposited"
             )
-            return
+            return False
         outbound_tract = os.path.join(
             home, ".et_modules", "shared_learning", "animus_outbound.tract"
         )
@@ -1375,31 +1414,23 @@ def deposit_outbound_intent(text: str, channel_id: str = "cli") -> None:
         "event_type": "outbound_intent",
         "payload": {"text": text, "channel_id": channel_id},
     }
-    msgpack_bytes = msgpack.packb(metadata, use_bin_type=True)
-    meta_len = struct.pack("<I", len(msgpack_bytes))  # 4-byte LE u32
-    payload_bytes = meta_len + msgpack_bytes
-
-    MAGIC = struct.pack("<H", 0x4254)       # 2 bytes, LE (native on Linux x86)
-    VERSION = struct.pack("B", 1)           # 1 byte
-    ENTRY_OUTCOME = struct.pack("B", 1)     # 1 byte
-    total_length = struct.pack("<I", 24 + len(payload_bytes))   # 4 bytes
-    timestamp = struct.pack("<d", time.time())                   # 8 bytes
-    crc32_val = struct.pack("<I", zlib.crc32(payload_bytes) & 0xFFFFFFFF)  # 4 bytes
-    endian_flag = struct.pack("B", 0x01)    # 1 byte (LE)
-    padding = b"\x00\x00\x00"              # 3 bytes
-
-    envelope = (
-        MAGIC + VERSION + ENTRY_OUTCOME + total_length
-        + timestamp + crc32_val + endian_flag + padding
-    )
-    assert len(envelope) == 24
-
     try:
-        with open(outbound_tract, "ab") as f:
-            f.write(envelope)
-            f.write(payload_bytes)
-    except OSError as exc:
-        logger.warning("deposit_outbound_intent: write failed: %s", exc)
+        ng_tract.deposit_outcome(
+            timestamp=time.time(),
+            module_id="neurograph",
+            target_id="outbound_intent",
+            success=True,
+            embedding=np.zeros(0, dtype=np.float32),
+            tract_paths=[outbound_tract],
+            metadata=msgpack.packb(metadata, use_bin_type=True),
+        )
+    except Exception as exc:  # noqa: BLE001 — whatever the writer raises, the intent did not land
+        logger.error(
+            "deposit_outbound_intent: deposit to %s FAILED, intent NOT deposited "
+            "(channel=%s len=%d): %s", outbound_tract, channel_id, len(text), exc
+        )
+        return False
+    return True
 
 
 def _read_outbound_log(max_entries: int = 1, max_age_secs: float = 3600.0) -> Optional[str]:
@@ -1511,14 +1542,16 @@ def _check_outbound_intent(params: Dict[str, Any]) -> None:
             continue
         channel_id = channel_raw.strip() if channel_raw.strip() else "cli"
         try:
-            deposit_outbound_intent(inner_text, channel_id)
-            logger.info(
-                "Outbound intent deposited to Animus: channel=%s len=%d",
-                channel_id,
-                len(inner_text),
-            )
+            # [2026-12-30] "deposited" is said only when it is true: the deposit
+            # reports its own failure at ERROR and returns False.
+            if deposit_outbound_intent(inner_text, channel_id):
+                logger.info(
+                    "Outbound intent deposited to Animus: channel=%s len=%d",
+                    channel_id,
+                    len(inner_text),
+                )
         except Exception as exc:
-            logger.warning("Outbound intent deposit failed (non-fatal): %s", exc)
+            logger.error("Outbound intent deposit failed (turn continues): %s", exc)
 
 
 def _deposit_surfacing_outcome(params: Dict[str, Any], user_text: Optional[str]) -> None:
@@ -1807,10 +1840,12 @@ class TonicBridge:
         concept = self._embedding_centroid(fired | implied)
 
         seed_text = self._compose_seed(seeds, concept)
-        deposit_outbound_intent(seed_text, channel_id="tonic_bridge")
-        logger.info(
-            "TonicBridge: deposited intent — concept=%s, seeds=%d", concept, len(seeds)
-        )
+        # [2026-12-30] "deposited" is said only when it is true (the deposit logs
+        # its own failure at ERROR and returns False).
+        if deposit_outbound_intent(seed_text, channel_id="tonic_bridge"):
+            logger.info(
+                "TonicBridge: deposited intent — concept=%s, seeds=%d", concept, len(seeds)
+            )
 
     def _curiosity_signal(self) -> list:
         """Return top unresolved high-confidence predictions, sorted by confidence desc."""
