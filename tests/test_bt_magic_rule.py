@@ -10,6 +10,11 @@
 #         0x42 0x54, the installed wheel's reader reads them back, an empty
 #         embedding is accepted, a failed deposit is said at ERROR and returns
 #         False. (3) AGREEMENT: the same bytes are read by Animus's reader.
+#         (4) LATE WRITER (law review 43 E(i), added the same day on the
+#         Executive's ruling): a writer that opened the tract before a drain's
+#         rename waits for the tract lock and lands in the new file. True only
+#         for a wheel that has the lock (ng-tract-rs e848af1 lineage); with a
+#         wheel of ng-tract-rs main (no lock) that test fails and the loss is open.
 #   Why:  deposit_outbound_intent packed the magic as a number and so wrote "TB";
 #         Animus read it the same wrong way, so the pair agreed and three earlier
 #         repairs passed it by. Josh 2026-12-30: "There should NEVER be any
@@ -250,6 +255,72 @@ def test_the_caller_does_not_say_deposited_when_it_was_not(tmp_path, monkeypatch
     said = [r.getMessage() for r in caplog.records]
     assert not any("Outbound intent deposited" in m for m in said), said
     assert any(r.levelno >= logging.ERROR for r in caplog.records)
+
+
+def test_a_late_writer_waits_for_the_drain_and_lands_in_the_new_file(outbound):
+    """Law review 43 E(i), the writer's half: no frame is lost to a drain in progress.
+
+    The drain (Animus) renames the tract, takes the tract lock on the renamed
+    file, reads, releases, deletes. A writer that opened the tract BEFORE the
+    rename must not append to the old file AFTER the drain has read it: that
+    frame would be deleted unread. The wheel's writer prevents it by taking the
+    same lock and re-checking that the path is still the file it opened.
+
+    THIS HOLDS ONLY FOR A WHEEL THAT HAS THE LOCK (ng-tract-rs e848af1 lineage,
+    tract_write::append_frame). A wheel built from ng-tract-rs main appends with
+    no lock: there the writer does not wait, this test fails at the marked
+    assertion, and the late-writer loss is NOT closed.
+
+    The drain's steps are played here by the test, with the same flock the
+    Animus reader takes (std File::lock is flock(LOCK_EX) on Linux).
+    """
+    import fcntl
+    import threading
+
+    import msgpack
+    import ng_tract
+    import neurograph_rpc as rpc
+
+    def texts(data):
+        return [msgpack.unpackb(e.metadata(), raw=False)["payload"]["text"]
+                for e in ng_tract.TractReader(data)]
+
+    assert rpc.deposit_outbound_intent("already there", "cli") is True
+    staging = outbound.with_name(outbound.name + ".draining")
+
+    # Someone holds the tract lock (in life: the drain, or another writer).
+    with open(outbound, "rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+
+        result = {}
+        writer = threading.Thread(
+            target=lambda: result.update(ok=rpc.deposit_outbound_intent("late writer", "cli"))
+        )
+        writer.start()  # opens the tract by its path, then waits for the lock
+        writer.join(timeout=1.0)
+        # (marked assertion) A wheel with no lock has already appended by now.
+        assert writer.is_alive(), (
+            "the wheel's writer did not wait for the tract lock: this wheel appends "
+            "with no lock, and a frame written during a drain can be lost"
+        )
+
+        # The drain: rename, read under the lock, release.
+        os.rename(outbound, staging)
+        drained = held.read()
+        fcntl.flock(held, fcntl.LOCK_UN)
+
+    writer.join(timeout=30)
+    assert not writer.is_alive(), "the writer never finished after the lock was released"
+    assert result.get("ok") is True
+
+    assert texts(drained) == ["already there"]
+    assert staging.read_bytes() == drained, (
+        "the late writer appended to the file the drain had already read: "
+        "that frame would be deleted unread"
+    )
+    os.remove(staging)  # the drain deletes what it read
+    assert outbound.exists(), "the late writer's frame went nowhere"
+    assert texts(outbound.read_bytes()) == ["late writer"], "the late frame is in the new tract file"
 
 
 # --- 3. AGREEMENT: two crates, one format ----------------------------------
