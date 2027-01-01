@@ -48,6 +48,24 @@ Canonical source: https://github.com/greatnorthernfishguy-hub/NeuroGraph
 License: AGPL-3.0
 
 # ---- Changelog ----
+# [2027-01-01] DudeMan CC (Claude Fable 5.2, laptop; order bridge0101, the Executive) — the bridge does not read once and delete
+#   What: (4) myelinate_tract takes its pending entries through the cursor drain (_drain_with_cursor), not through
+#         _drain_single_tract: the tract file stays, what the cursor leaves unread stays in it and is not preloaded.
+#         (6) _drain_single_tract still has ONE caller (the ImportError fallback of _drain_with_cursor; point 5 of
+#         the order is STOPPED, see below), so it stays; its unlink is now conditional on every byte having been
+#         read (reader.position() == len(raw), an empty file, or the JSONL-only branch); otherwise the renamed file is
+#         kept and one ERROR line names it. The false comment "BTF magic ... first byte 0x54 ('T')" is gone.
+#         (7) demyelinate_tract deposits the mmap's pending signals BEFORE it closes the mapping, removes the mmap
+#         file and drops the pair; a refused deposit leaves all three. Its docstring says what that does not repair.
+#         (9) the drain comment that named "the writer's reopen repair" says what is true now: the appender never cuts.
+#   Not built: (5) the ImportError fallback is unchanged: a live process on this laptop runs from an environment
+#         without the ng_tract wheel (order's stop condition). (8) neurograph_rpc.py is unchanged: no PUBLIC method of
+#         this class reaches the cursor drain for a given tract path (order's stop condition).
+#   Why: the tract wheel's reader now holds back bytes it cannot judge yet (the drain's own rule); a caller that
+#         renames, reads once and unlinks deletes what the reader held back (wheel outside review 5, H1). Law review 45:
+#         the restore is the existing cursor drain; no new mechanism.
+#   How: calls moved and acts reordered. No loop over frames, no decode and no copy of substrate numbers was added.
+#   Tests: tests/test_bridge_drain_0101.py. WRITTEN, NOT RUN at this commit.
 # [2026-11-24] DudeMan CC (Claude Fable 5.2, laptop; punch #1251) — COMMENTS ONLY: who tunes these values
 #   What: set_relevance_threshold's docstring names the owning module as the tuner, not Elmer. No code change.
 #   Why: Josh 2026-11-23: nothing here was ever meant to be tuned BY Elmer. Each mind / NG-Lite tunes its own values;
@@ -860,8 +878,17 @@ class NGTractBridge(NGBridge):
     ) -> List[Any]:
         """Atomically drain a single tract file.
 
-        Rename → read → delete.  New deposits go to a fresh file
-        immediately after rename.  No data loss, no read/write collision.
+        Rename → read → delete, and the delete ONLY when every byte was read
+        (order bridge0101 point 6): the renamed file is unlinked when it was empty,
+        when the JSONL-only branch read it, or when the reader's position() equals
+        the length of what was read. Otherwise (the reader holds bytes back, by the
+        drain's rule; or the read or the reader failed) the renamed file
+        `.draining.<pid>.<module>.tract` is KEPT, nothing is deleted, and one ERROR
+        line names it. Nothing reads a kept file again: it is preserved, not
+        delivered. New deposits go to a fresh file immediately after the rename.
+
+        Callers at this commit: only the ImportError fallback of
+        _drain_with_cursor (myelinate_tract goes through the cursor drain now).
 
         Handles mixed BTF/JSONL tracts during the flush cycle via TractReader,
         which dispatches on each frame's entry_type internally:
@@ -896,14 +923,16 @@ class NGTractBridge(NGBridge):
             return []
 
         entries: List[Any] = []
+        read_all = False   # True only when every byte of the renamed file was read
+        unread = "the read did not finish"
         try:
             with open(drain_path, "rb") as f:
                 raw = f.read()
             if not raw:
+                read_all = True
                 return entries
 
             # Route all data through TractReader — handles BTF and residual JSONL.
-            # NOTE: BTF magic 0x4254 in LE = first byte 0x54 ('T'), not 0x42 ('B').
             # Do NOT add a first-byte pre-filter here; TractReader already dispatches.
             try:
                 import ng_tract
@@ -926,6 +955,9 @@ class NGTractBridge(NGBridge):
                             if entry.entry_type not in entry_types:
                                 continue
                         entries.append(entry)
+                at = reader.position()
+                read_all = at == len(raw)
+                unread = "the reader stopped at byte %d of %d" % (at, len(raw))
             else:
                 # JSONL-only fallback when ng_tract is unavailable (ImportError)
                 for line in raw.decode("utf-8", errors="replace").splitlines():
@@ -939,14 +971,22 @@ class NGTractBridge(NGBridge):
                             "Skipped malformed tract entry (%s→%s)",
                             peer_id, self.module_id,
                         )
+                read_all = True
         except OSError as exc:
             logger.warning("Tract drain read failed (%s): %s", peer_id, exc)
             return entries
         finally:
-            try:
-                os.unlink(str(drain_path))
-            except OSError:
-                pass
+            if read_all:
+                try:
+                    os.unlink(str(drain_path))
+                except OSError:
+                    pass
+            else:
+                logger.error(
+                    "Tract drain %s/%s: %s; NOTHING deleted, the renamed file is kept at %s "
+                    "(%d entries were handed out of it)",
+                    peer_id, self.module_id, unread, drain_path, len(entries),
+                )
 
         return entries
 
@@ -1308,8 +1348,10 @@ class NGTractBridge(NGBridge):
                         continue
                     if at_eof:
                         # No valid frame after it (yet): a torn tail, or a write in
-                        # flight. Never skipped here; the writer's reopen repair or a
-                        # later valid frame resolves it.
+                        # flight. Never skipped here. The appender does not cut a tail
+                        # (it only appends at the end of the file), so only a later
+                        # whole valid frame resolves it: the bytes before that frame are
+                        # then a damaged region, preserved and passed.
                         stop = "tail"
                         break
                     end = j if jk == "short" else n
@@ -1439,6 +1481,16 @@ class NGTractBridge(NGBridge):
         itself stays dumb — this is a transport upgrade, not a behavior
         change.
 
+        The pending entries of the file-based tract are taken through the cursor
+        drain (_drain_with_cursor), never by rename, read once and delete (order
+        bridge0101 point 4). The tract file is NOT removed. What the cursor drain
+        leaves unread STAYS in the tract file and is NOT preloaded: an incomplete
+        or unresolved tail (held, by the drain's rule, until a later whole valid
+        frame resolves it), and anything past one pass's bounds
+        (NG_TRACT_DRAIN_MAX_ENTRIES, NG_TRACT_DRAIN_MAX_BYTES). Those bytes are read
+        by the next ordinary drain of this tract, or stay held. The cursor is the
+        tract's own sidecar, the same one the consumer's drain commits.
+
         Returns True on success, False if already myelinated or on error.
         """
         if peer_id in self._myelinated:
@@ -1450,7 +1502,7 @@ class NGTractBridge(NGBridge):
             tract_path = self._module_dir / f"{peer_id}.tract"
             pending: List[Dict[str, Any]] = []
             if tract_path.exists():
-                pending = self._drain_single_tract(tract_path, peer_id)
+                pending = self._drain_with_cursor(tract_path, peer_id)
 
             # Create mmap tract and preload pending signals
             mt = MmapTract(mmap_path, buffer_size)
@@ -1474,28 +1526,33 @@ class NGTractBridge(NGBridge):
         Called by Elmer when the substrate indicates this pathway
         has gone quiet.  Frees shared memory.
 
+        Order of acts (order bridge0101 point 7): the mmap's pending signals are
+        deposited to the file-based tract FIRST; only when every deposit has
+        returned is the mapping closed, the mmap file removed and the pair taken
+        off the myelinated list. A refused or failed deposit leaves all three as
+        they were and returns False.
+
+        What this order does NOT repair: MmapTract.drain() itself empties the
+        buffer as it reads it (pointer swap, then zeroes), so from that call on the
+        pending signals exist only in this function's list. After a refused
+        deposit the signals behind it in the list are lost, as before; the ERROR
+        line says how many were deposited of how many. Keeping them would need a
+        read of the mmap that does not empty it, which MmapTract does not have.
+
         Returns True on success, False if not myelinated or on error.
         """
         if peer_id not in self._myelinated:
             return False
 
+        deposited = 0
+        pending: List[Dict[str, Any]] = []
         try:
             mt = self._myelinated[peer_id]
 
-            # Drain remaining mmap signals and deposit to file
+            # Drain remaining mmap signals (this empties the mmap buffer)
             pending = mt.drain()
-            mt.close()
 
-            # Remove mmap file
-            mmap_path = self._module_dir / f"{peer_id}.myelinated"
-            try:
-                os.unlink(str(mmap_path))
-            except OSError:
-                pass
-
-            del self._myelinated[peer_id]
-
-            # Deposit drained signals to file-based tract so they aren't lost
+            # Deposit drained signals to file-based tract BEFORE anything is removed
             if pending:
                 import ng_tract
                 tract_path = str(self._module_dir / f"{peer_id}.tract")
@@ -1510,6 +1567,17 @@ class NGTractBridge(NGBridge):
                             embedding=np.asarray(emb, dtype=np.float32),
                             tract_paths=[tract_path],
                         )
+                    deposited += 1
+
+            # Every deposit returned: now close the mapping and remove the mmap file
+            mt.close()
+            mmap_path = self._module_dir / f"{peer_id}.myelinated"
+            try:
+                os.unlink(str(mmap_path))
+            except OSError:
+                pass
+
+            del self._myelinated[peer_id]
 
             logger.info(
                 "Demyelinated tract %s→%s (recovered=%d signals)",
@@ -1518,7 +1586,11 @@ class NGTractBridge(NGBridge):
             return True
 
         except Exception as exc:
-            logger.error("Demyelination failed (%s→%s): %s", self.module_id, peer_id, exc)
+            logger.error(
+                "Demyelination failed (%s→%s): %s; %d of %d pending signal(s) were deposited "
+                "or needed no deposit, the mmap file is NOT removed and the tract stays myelinated",
+                self.module_id, peer_id, exc, deposited, len(pending),
+            )
             return False
 
     def is_myelinated(self, peer_id: str) -> bool:
