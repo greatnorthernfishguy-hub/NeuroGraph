@@ -1,11 +1,11 @@
 # ---- Changelog ----
 # [2027-01-01] DudeMan CC (Claude Fable 5.2, laptop; order bridge0101, the Executive) — the bridge does not read once and delete
-# What: tests of ng_tract_bridge.py points 4, 6 and 7 of the order: myelinate_tract with a held tail and with
-#       the wheel review's H1 fixture deletes nothing; _drain_single_tract keeps the renamed file when its reader
-#       did not reach the end; demyelinate_tract removes nothing before every deposit has returned.
-# Why:  each test fails on 9306081 for the reason its docstring names. Points 5 and 8 of the order were stopped
-#       (see the changelog of ng_tract_bridge.py), so there is no test of the drain without the wheel and none
-#       of the two drains in neurograph_rpc.py.
+# What: tests of ng_tract_bridge.py for the order as amended after law review 46: myelinate_tract with a torn
+#       tail and with the wheel review's H1 fixture leaves the tract file whole, the cursor file unchanged and the
+#       mmap empty; the drain without the wheel reads nothing, deletes nothing, moves no cursor, says so once at
+#       ERROR and counts; demyelinate_tract removes nothing before every deposit has returned; the names
+#       _drain_single_tract and MmapTract.preload are gone.
+# Why:  each test fails on 9306081 for the reason its docstring names.
 # How:  frames come from the installed ng_tract wheel's own encoder; temp dirs only. WRITTEN, NOT RUN.
 # -------------------
 """Order bridge0101 tests. Temp dirs only; no live tract, cursor or checkpoint is read."""
@@ -83,70 +83,68 @@ class BridgeDrain0101(unittest.TestCase):
             mt.close()
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    # ---- point 4 ----
+    # ---- myelination moves no pending entries ----
 
-    def test_myelinate_with_a_held_tail_deletes_nothing(self):
-        """Two whole frames and a torn third (a write in flight). On 9306081 myelinate_tract renamed the
-        tract, read it once and unlinked it: the tract file is gone and the torn bytes with it."""
-        whole = frame(0) + frame(1)
-        data = whole + frame(2)[:50]
+    def _myelinate_leaves_everything(self, data: bytes):
         self.tract.write_bytes(data)
+        cursor_path = self.tract.with_suffix(".cursor")
+        cursor_path.write_text(json.dumps({"offset": 0, "ts": 1.0, "entries": 0}))
+        before = cursor_path.read_bytes()
         self.assertTrue(self.a.myelinate_tract("mod_b"))
         self.assertTrue(self.tract.exists(), "the tract file was deleted")
         self.assertEqual(self.tract.read_bytes(), data, "the tract no longer holds its bytes")
-        cursor = json.loads(self.tract.with_suffix(".cursor").read_text())
-        self.assertEqual(cursor["offset"], len(whole), "the cursor is not held at the start of the torn tail")
+        self.assertEqual(cursor_path.read_bytes(), before, "myelinate_tract moved the consumer's cursor")
         self.assertEqual(list(self.a._module_dir.glob(".draining.*")), [])
+        self.assertEqual(self.a._myelinated["mod_b"].drain(), [], "something was put into the mmap")
+        mm = self.a._myelinated["mod_b"]._mm
+        self.assertEqual(bytes(mm[:]), bytes(len(mm)), "the mmap is not empty")
 
-    def test_myelinate_with_the_h1_fixture_deletes_nothing(self):
-        """The wheel review's H1 case: six overlapping CRC-failed candidates, then one valid frame. The
-        wheel's reader holds at its work bound before it reaches the frame; on 9306081 myelinate_tract
-        then unlinked the file, the valid frame with it. Through the cursor drain the file stays, the
-        damaged bytes are preserved beside it and the cursor stands behind the valid frame."""
-        data = nested(65536, 6) + frame(7)
+    def test_myelinate_with_a_torn_tail_moves_nothing(self):
+        """Two whole frames and a torn third (a write in flight). On 9306081 myelinate_tract renamed the
+        tract, read it once and unlinked it: the tract file is gone and the torn bytes with it."""
+        self._myelinate_leaves_everything(frame(0) + frame(1) + frame(2)[:50])
+
+    def test_myelinate_with_the_h1_fixture_moves_nothing(self):
+        """The wheel review's H1 case: six overlapping CRC-failed candidates, then one valid frame. On
+        9306081 myelinate_tract unlinked the file, the valid frame with it (the wheel branch's reader
+        holds at its work bound before it reaches that frame)."""
+        self._myelinate_leaves_everything(nested(65536, 6) + frame(7))
+
+    # ---- the drain without the wheel ----
+
+    def test_without_the_wheel_the_drain_reads_nothing_and_says_so_once(self):
+        """With ng_tract not importable, 9306081 fell back to rename, read as JSON lines, unlink: the
+        tract file is deleted and its frames with it. Now nothing is read, nothing deleted, no cursor
+        moves; one ERROR line, and a second call is counted and not logged again."""
+        b = NGTractBridge(module_id="mod_b", tracts_dir=str(self.tracts), legacy_compat=False)
+        data = frame(0) + frame(1)
         self.tract.write_bytes(data)
-        self.assertTrue(self.a.myelinate_tract("mod_b"))
-        self.assertTrue(self.tract.exists(), "the tract file was deleted")
+        cursor_path = self.tract.with_suffix(".cursor")
+        real = sys.modules["ng_tract"]
+        start = getattr(NGTractBridge, "_no_wheel_drains", 0)
+        sys.modules["ng_tract"] = None          # `import ng_tract` now raises ImportError
+        try:
+            first = b._drain_all()
+            second = b._drain_all()
+        finally:
+            sys.modules["ng_tract"] = real
+        self.assertEqual((first, second), ([], []))
+        self.assertTrue(self.tract.exists(), "the tract file was deleted without the wheel")
         self.assertEqual(self.tract.read_bytes(), data)
-        cursor = json.loads(self.tract.with_suffix(".cursor").read_text())
-        self.assertEqual((cursor["offset"], cursor["entries"]), (len(data), 1))
-        damaged = Path(str(self.tract) + ".damaged")
-        self.assertTrue(damaged.exists() and data[:65536] in damaged.read_bytes(),
-                        "the damaged region was not preserved")
-
-    # ---- point 6 ----
-
-    def test_drain_single_tract_keeps_the_file_its_reader_did_not_finish(self):
-        """_drain_single_tract with the H1 fixture: the reader does not reach the end of the buffer
-        (with the wheel branch's reader: held at the work bound). On 9306081 the renamed file was
-        unlinked whatever the reader did. Now it is kept, whole, and one ERROR line names it.
-        With a reader that does reach the end of this buffer (an older wheel that skips the damage
-        without a bound) the file is read whole and removed: then this test does not apply, and says so."""
-        data = nested(65536, 6) + frame(7)
-        if self._reaches_the_end(data):
-            self.skipTest("this wheel's reader reaches the end of the H1 fixture: nothing is held back")
-        self.tract.write_bytes(data)
-        self.a._drain_single_tract(self.tract, "mod_b")
-        kept = list(self.a._module_dir.glob(".draining.*"))
-        self.assertEqual(len(kept), 1, "the renamed file was deleted although its reader stopped early")
-        self.assertEqual(kept[0].read_bytes(), data)
-        self.assertTrue(any("NOTHING deleted" in line and str(kept[0]) in line for line in self.errors.lines),
-                        self.errors.lines)
-
-    def test_drain_single_tract_removes_a_file_read_to_its_end(self):
-        """Holds on 9306081 too: a tract of whole frames is read to its end and the renamed file removed."""
-        self.tract.write_bytes(frame(0) + frame(1))
-        got = self.a._drain_single_tract(self.tract, "mod_b")
-        self.assertEqual([e.target_id for e in got], ["t:0", "t:1"])
+        self.assertFalse(cursor_path.exists(), "a cursor was written without the wheel")
         self.assertEqual(list(self.a._module_dir.glob(".draining.*")), [])
-        self.assertFalse(self.tract.exists())
+        self.assertEqual(NGTractBridge._no_wheel_drains - start, 2)
+        self.assertEqual(b.get_stats()["no_wheel_drains"], NGTractBridge._no_wheel_drains)
+        said = [line for line in self.errors.lines if "ng_tract wheel not importable" in line]
+        self.assertEqual(len(said), 1 if start == 0 else 0, self.errors.lines)
 
-    @staticmethod
-    def _reaches_the_end(data: bytes) -> bool:
-        reader = ng_tract.TractReader(data)
-        for _ in reader:
-            pass
-        return reader.position() == len(data)
+    # ---- removed names ----
+
+    def test_the_read_once_and_delete_drain_and_the_preload_are_gone(self):
+        """On 9306081 both names exist."""
+        import ng_tract_bridge
+        self.assertFalse(hasattr(NGTractBridge, "_drain_single_tract"))
+        self.assertFalse(hasattr(ng_tract_bridge.MmapTract, "preload"))
 
     # ---- point 7 ----
 
