@@ -3,6 +3,7 @@ CC Commons persistence (#84) — the medium survives a process restart, and stay
 off Syl's.
 
 # ---- Changelog ----
+# [2027-01-02] DudeMan CC (Claude Opus 5.6, laptop) -- a saved state that is refused is never written over; one that was loaded with something left out is copied first.
 # [2026-10-13] Claude Code (Opus 5.5, lane nglite-rustcore) — #1096: reads the medium through NGLite.list_synapses()
 #   (public read, served by either core) instead of NGLite.synapses, so this test also runs with NG_LITE_RUST_CORE=1.
 # [2026-07-28] Claude Code (DudeMan CC, Opus 5) — #84 CC Commons persist/restore
@@ -175,3 +176,96 @@ def test_persist_writes_only_ccs_medium(tmp_path):
     fresh.restore(cc_ng_organism.cc_commons_checkpoint_path(ws))
     assert _count(fresh, "experience:cc-only") == 1
     assert _count(fresh, "experience:syl-only") == 0
+
+
+# ---------------------------------------------------------------- [2027-01-02] a refused load is never saved over (made files only)
+
+@pytest.fixture(params=["python", "rust"])
+def core(request, monkeypatch):
+    monkeypatch.setenv("NG_LITE_RUST_CORE", "1" if request.param == "rust" else "0")
+    if request.param == "rust":
+        ng_tract = pytest.importorskip("ng_tract")
+        monkeypatch.setattr(ng_tract, "NGLiteCore", ng_tract._NGLiteCore, raising=False)
+    return request.param
+
+
+def _made(ws, change):
+    """A Commons of three deposits, saved by a run of its own; `change(state)` then alters the file. Returns (path, its bytes)."""
+    import msgpack
+    c = cc_ng_organism.get_cc_commons(ws)
+    for i in range(3):
+        c.deposit(_emb(i), "experience:%d" % i, metadata={"kind": "experience"})
+    assert cc_ng_organism.persist_cc_commons(ws) is True
+    cc_ng_organism._cc_commons = None
+    path = cc_ng_organism.cc_commons_checkpoint_path(ws)
+    with open(path, "rb") as f:
+        state = msgpack.unpackb(f.read(), raw=False, strict_map_key=False)
+    made = change(state)
+    with open(path, "wb") as f:
+        f.write(made if isinstance(made, bytes) else msgpack.packb(state, use_bin_type=True))
+    return path, open(path, "rb").read()
+
+
+def _errors(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+
+
+def _bad_setting(state):
+    state["config"]["success_boost"] = 7.0                  # the Python core takes it, the Rust core refuses the whole state
+
+
+@pytest.mark.parametrize("change", [lambda s: b"\xc1 not a state", _bad_setting], ids=["garbage", "only the Rust core refuses it"])
+def test_a_refused_state_is_an_error_and_its_file_is_never_written_over(tmp_path, core, change, caplog):
+    path, was = _made(str(tmp_path), change)
+    refused = not (core == "python" and change is _bad_setting)
+    c = cc_ng_organism.get_cc_commons(str(tmp_path))
+    said, state = _errors(caplog), cc_ng_organism.cc_commons_saved_state()
+    if not refused:
+        assert said == [] and state == {"refused": "", "saves_withheld": False, "left_out": {}} and _count(c, "experience:") == 3
+        return
+    assert any("was REFUSED" in m and path in m and "nothing is written over" in m for m in said) and "runs without its saved state" in said[-1]
+    assert state["saves_withheld"] is True and state["refused"] and state["refused"] in said[0]
+    assert c._ng.node_count() == 0, "nothing of it half loaded"
+    c.deposit(_emb(9), "experience:new", metadata={"kind": "experience"})
+    assert _count(c, "experience:") == 1, "it works, in memory"
+    for _ in range(3):
+        assert cc_ng_organism.persist_cc_commons(str(tmp_path)) is False
+    with pytest.raises(commons_mod.SavesWithheld):
+        c.persist(path)
+    assert open(path, "rb").read() == was and os.listdir(os.path.dirname(path)) == ["commons.msgpack"] and _errors(caplog) == said
+    c.persist(str(tmp_path / "elsewhere.msgpack"))         # another file is nobody's loss
+    assert (tmp_path / "elsewhere.msgpack").exists()
+
+
+def test_what_a_load_left_out_is_said_and_the_file_is_kept_before_the_first_save(tmp_path, core, caplog):
+    def bad_node(state):
+        n = next(iter(state["nodes"].values()))
+        n["embedding"] = [float("nan")] * 768
+    if core == "python":
+        pytest.skip("the Python core leaves nothing out and counts nothing")
+    path, was = _made(str(tmp_path), bad_node)
+    c = cc_ng_organism.get_cc_commons(str(tmp_path))
+    said = _errors(caplog)
+    assert len(said) == 1 and "nodes_left_out 1" in said[0] and "links_left_out 1" in said[0] and _count(c, "experience:") == 2
+    assert cc_ng_organism.cc_commons_saved_state()["left_out"] == {"nodes_left_out": 1, "links_left_out": 1}
+    assert open(path, "rb").read() == was
+    assert cc_ng_organism.persist_cc_commons(str(tmp_path)) is True and cc_ng_organism.persist_cc_commons(str(tmp_path)) is True
+    kept = [f for f in os.listdir(os.path.dirname(path)) if ".as-loaded-" in f]
+    assert len(kept) == 1 and open(os.path.join(os.path.dirname(path), kept[0]), "rb").read() == was != open(path, "rb").read()
+
+
+def test_a_clean_load_and_no_file_say_nothing(tmp_path, core, caplog):
+    path, _was = _made(str(tmp_path), lambda s: None)
+    for ws in (str(tmp_path), str(tmp_path / "new")):
+        cc_ng_organism._cc_commons = None
+        cc_ng_organism.get_cc_commons(ws)
+        assert cc_ng_organism.cc_commons_saved_state() == {"refused": "", "saves_withheld": False, "left_out": {}}
+        assert cc_ng_organism.persist_cc_commons(ws) is True
+    assert _errors(caplog) == [] and os.listdir(os.path.dirname(path)) == ["commons.msgpack"]
+
+
+def test_a_save_that_fails_for_another_reason_is_a_warning(tmp_path, monkeypatch, caplog):
+    c = cc_ng_organism.get_cc_commons(str(tmp_path))
+    monkeypatch.setattr(c._ng, "save", lambda _p: (_ for _ in ()).throw(OSError("disk full")))
+    assert cc_ng_organism.persist_cc_commons(str(tmp_path)) is False
+    assert any(r.levelname == "WARNING" and "disk full" in r.getMessage() for r in caplog.records)

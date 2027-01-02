@@ -2,6 +2,14 @@
 The Commons — shared substrate medium for peer-module communication.
 
 # ---- Changelog ----
+# [2027-01-02] DudeMan CC (Claude Opus 5.6, laptop; order "the bucket on the mind", the builder's own finding) -- a refused load is never saved over
+#   What: restore(): a saved state that NG-Lite refuses is one ERROR with the file and the reason; the medium is made anew (nothing half loaded) and runs empty;
+#         persist() to THAT file raises SavesWithheld for the rest of the process. It still raises to its host, as before. A state that was loaded with something
+#         left out (the Rust core counts it) is one ERROR with the counts, and the file is copied (.as-loaded-<stamp>) before the first save over it.
+#         stats()["saved_state"] tells both (no new public name: tests/test_commons.py guards the surface).
+#   Why:  a host went on with an empty medium and its next autosave wrote that over the old file. NG_LITE_RUST_CORE changes this medium's core too, and the Rust
+#         core refuses what the Python core took in silence.
+#   How:  as Elmer's load does (elmer_hook._look_at_the_load, _save_own_substrate) and the mind's save gate: the primary file is left untouched.
 # [2026-10-15] Claude Code (Opus 5.5, lane nglite-sleep) — #1114 Phase 1: Commons.sleep() / sleep_state()
 #   What: two pass-throughs to the medium's NG-Lite: sleep(now=None) (NGLite.sleep — the strength-aware downscale +
 #         clearance + orphan collection, returns its report) and sleep_state() ({"epoch", "last_sleep_at"}).
@@ -133,7 +141,9 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -167,6 +177,14 @@ _ERRORS_KEEP_PER_KIND = 200
 _WIRE_KEEP_PER_DIR = int(os.environ.get("WIRE_KEEP_PER_DIR", "200"))
 
 
+# What the Rust core says it changed or left out of a saved state it loaded (NGLiteCore.get_stats()).
+_LEFT_OUT = ("nodes_left_out", "links_left_out", "prototypes_dropped", "rim_vectors_kept", "rim_nodes_restored", "rim_nodes_from_state")
+
+
+class SavesWithheld(RuntimeError):
+    """The saved state was refused at the load, so nothing is written over its file in this process."""
+
+
 class Commons:
     """The shared substrate medium. A bare NG-Lite all members deposit into and bucket from.
 
@@ -178,7 +196,11 @@ class Commons:
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         # Bare NG-Lite — Hebbian only. Only NeuroGraph is SNN; the Commons is not.
         from ng_lite import NGLite
+        self._config = config
         self._ng = NGLite(module_id="commons", config=config)
+        self._refused: Optional[Tuple[str, str]] = None     # (file, why): restore() was refused; that file is not written over
+        self._left_out: Dict[str, int] = {}                 # what the load left out, by the core's names
+        self._copy_owed: Optional[str] = None               # the file that is copied before the first save over it
         # #366: reversible suppression map — target_id -> "hard" | "soft". The reversible counterpart
         # to Cricket's frozen Rim, honored at the extraction boundary (see changelog). "hard" = gone
         # from both buckets; "soft" = muted from proactive bucket_recent but still semantically
@@ -486,7 +508,17 @@ class Commons:
 
     # ---- Persistence hooks (#332: wired into neurograph_rpc.py auto-save + bootstrap) ----
     def persist(self, filepath: str) -> None:
-        """Write the Commons medium to disk as msgpack (full-herd-death recovery, Tier 2; #1098)."""
+        """Write the Commons medium to disk as msgpack (full-herd-death recovery, Tier 2; #1098).
+
+        Raises SavesWithheld, and writes nothing, when this file's saved state was refused at the load."""
+        this = os.path.abspath(filepath)
+        if self._refused is not None and self._refused[0] == this:
+            raise SavesWithheld("the saved Commons %s was refused at the load (%s): it is not written over" % self._refused)
+        if self._copy_owed == this:
+            copy = "%s.as-loaded-%s" % (this, time.strftime("%Y%m%d-%H%M%S"))
+            shutil.copy2(this, copy)
+            self._copy_owed = None
+            logger.error("Commons: the saved state as it was before this run is kept as %s", copy)
         self._ng.save(filepath)
 
     def restore(self, filepath: str) -> None:
@@ -499,7 +531,24 @@ class Commons:
         topology, metrics, repair, violation, error) persists normally — this is the one
         deliberate exception, not a general filter.
         """
-        self._ng.load(filepath)
+        this = os.path.abspath(filepath)
+        try:
+            loaded = self._ng.load(filepath)
+        except Exception as exc:
+            from ng_lite import NGLite
+            self._refused = (this, "%s: %s" % (type(exc).__name__, exc))
+            self._ng = NGLite(module_id="commons", config=self._config)      # nothing of a load that broke off stays
+            logger.error("Commons: its saved state %s was REFUSED (%s). The Commons runs EMPTY in this run, without its saved state, and nothing is written over "
+                         "that file", *self._refused)
+            raise
+        core = getattr(self._ng, "_core", None)
+        if loaded and core is not None:
+            stats = core.get_stats()
+            self._left_out = {k: stats[k] for k in _LEFT_OUT if stats.get(k)}
+            if self._left_out:
+                self._copy_owed = this
+                logger.error("Commons: the saved state %s was loaded, but not as it was saved: %s. A copy of the file is kept before the first save",
+                             this, ", ".join("%s %s" % kv for kv in self._left_out.items()))
         self._drop_autonomic_synapses()
 
     def _drop_autonomic_synapses(self) -> None:
@@ -517,8 +566,12 @@ class Commons:
             logger.debug("Commons autonomic drop failed (non-fatal): %s", exc)
 
     def stats(self) -> Dict[str, Any]:
-        """Medium telemetry (node/synapse counts, etc.) — read-only introspection."""
-        return self._ng.get_stats()
+        """Medium telemetry (node/synapse counts, etc.) — read-only introspection.
+
+        "saved_state": what became of the saved state at the load: why it was refused ('' = it was not; refused = the medium runs without it and is not
+        saved), and what was left out of it."""
+        return dict(self._ng.get_stats(), saved_state={"refused": "" if self._refused is None else self._refused[1], "saves_withheld": self._refused is not None,
+                                                       "left_out": dict(self._left_out)})
 
     # ---- Sleep (#1114) ---------------------------------------------------
     def sleep(self, now: Optional[float] = None) -> Dict[str, Any]:

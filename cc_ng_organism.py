@@ -3,6 +3,8 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2027-01-02 04:15] DudeMan CC (Claude Opus 5.6, laptop) -- a refused load of CC's Commons is never saved over (commons.py, of this date): cc_commons_saved_state() for the
+# host's status; the line here no longer promises a fresh start; a save that failed for another reason is a WARNING (it was debug; neurograph_rpc.py's since #738 B-5).
 # [2027-01-02 03:45] DudeMan CC (Claude Opus 5.6, laptop; outside review 8, high 3 and H4) -- a bucket over a table without directions is not handed over as if it worked.
 # What: cc_give_buckets looks whether the node table holds the directions itself (NodeStore.pdir_on); if not, nobody gets a bucket and the reason names the switch. An
 #   organ that gets none is told so, with the reason (no_bucket). Why: with CC_NG_PDIR_STORE off the hand-over said it was done and no dip could learn.
@@ -2626,8 +2628,7 @@ def get_cc_commons(workspace_dir: str, config: Optional[Dict[str, Any]] = None) 
                     else:
                         logger.info("No CC Commons checkpoint at %s -- starting fresh", _path)
                 except Exception as exc:
-                    logger.warning(
-                        "CC Commons restore failed (starting fresh, non-fatal): %s", exc)
+                    logger.error("CC Commons runs without its saved state %s: %s: %s", _path, type(exc).__name__, exc)
                 # Publish only after restore: a concurrent get_cc_commons() must never
                 # see a half-populated medium (the double-checked read is unlocked).
                 _cc_commons = _commons
@@ -2651,8 +2652,14 @@ def persist_cc_commons(workspace_dir: str) -> bool:
             _cc_commons.persist(_path)
         return True
     except Exception as exc:
-        logger.debug("CC Commons persist failed (non-fatal): %s", exc)
+        if not cc_commons_saved_state().get("saves_withheld"):       # withheld: said once, at the load
+            logger.warning("CC Commons persist failed (non-fatal): %s: %s", type(exc).__name__, exc)
         return False
+
+
+def cc_commons_saved_state() -> Dict[str, Any]:
+    """What became of CC's Commons' saved state at its load (Commons.stats()); {} when the medium was never made."""
+    return {} if _cc_commons is None else dict(_cc_commons.stats().get("saved_state") or {})
 
 
 def deposit_cc_experience(text: str, target_id: str, workspace_dir: str,
