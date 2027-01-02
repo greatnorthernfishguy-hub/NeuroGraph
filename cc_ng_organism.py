@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2027-01-02 03:45] DudeMan CC (Claude Opus 5.6, laptop; outside review 8, high 3 and H4) -- a bucket over a table without directions is not handed over as if it worked.
+# What: cc_give_buckets looks whether the node table holds the directions itself (NodeStore.pdir_on); if not, nobody gets a bucket and the reason names the switch. An
+#   organ that gets none is told so, with the reason (no_bucket). Why: with CC_NG_PDIR_STORE off the hand-over said it was done and no dip could learn.
 # [2027-01-02 03:35] DudeMan CC (Claude Opus 5.6, laptop; outside review 8, high 1) -- stop_cc_pulses(wait_s): the hosted organs' own pulses end before the host saves.
 # What: each hosted organ's own stop_pulse(), all at once, one deadline; nothing is torn down. Why: an organ could dip, and deposit, while the mind and the Commons were
 #   being saved. How: as stop_cc_modules, which stays the later step. Tests: tests/test_cc_stop_modules_1229.py.
@@ -3054,10 +3057,19 @@ def cc_give_buckets(graph: Any) -> Dict[str, str]:
                 out[module_id] = "it takes none"
                 continue
             import ng_tract
-            take(ng_tract.MindBucket(graph.nodes))
+            bucket = ng_tract.MindBucket(graph.nodes)
+            if not getattr(graph.nodes, "pdir_on", False):
+                raise RuntimeError("the mind's node table does not hold the nodes' directions (CC_NG_PDIR_STORE is not on): a dip could learn nothing")
+            take(bucket)
             out[module_id] = ""
         except Exception as exc:  # noqa: BLE001 -- an older wheel, a mind that is not on the native node store, an organ that refuses it
             out[module_id] = "%s: %s" % (type(exc).__name__, exc)
+            tell = getattr(instance, "no_bucket", None)
+            if callable(tell):
+                try:
+                    tell(out[module_id])                 # the organ says it itself, once, when it pulses
+                except Exception as exc2:  # noqa: BLE001
+                    logger.error("CC organ %s could not be told that it has no bucket: %s: %s", module_id, type(exc2).__name__, exc2)
     return out
 
 

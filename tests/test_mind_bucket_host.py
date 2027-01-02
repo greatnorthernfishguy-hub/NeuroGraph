@@ -168,6 +168,18 @@ def test_an_organ_without_a_bucket_is_named_with_its_reason(monkeypatch):
     assert org.cc_give_buckets(g)["a"].startswith("AttributeError") and a.given == []
 
 
+def test_a_table_that_holds_no_directions_gives_nobody_a_bucket_and_the_organ_is_told():
+    """CC_NG_PDIR_STORE off: the directions are in the nodes' dicts, the table has none, every dip would come back clean and empty."""
+    g = nf.Graph({"native_propagation_enabled": True}, native_node_store=True, native_hyperedge_store=True)
+    g.create_node(node_id="n00", metadata={"poincare_dir": _dir(0).tobytes()})
+    (a,), told = _host("a"), []
+    a.no_bucket = told.append
+    got = org.cc_give_buckets(g)
+    assert "CC_NG_PDIR_STORE is not on" in got["a"] and told == [got["a"]] and a.given == []
+    g.nodes.pdir_adopt()
+    assert org.cc_give_buckets(g) == {"a": ""} and len(a.given) == 1 and len(told) == 1
+
+
 def test_nothing_of_it_is_on_the_minds_step():
     """D1, D3: the mind's step gains nothing. The protected engine file is byte for byte that of the stage before."""
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
