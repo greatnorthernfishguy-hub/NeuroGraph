@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2027-01-01 21:27] DudeMan CC (Claude Opus 5.6, laptop; rework stage 5, addendum A) -- the backfill test expects the newly stamped directions in the store.
 # [2027-01-01 20:51] DudeMan CC (Claude Opus 5.6, laptop; rework stage 5) -- cc_pdir_sweep is gone: its two uses here call the store's own pdir_adopt, or go.
 # [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1216 S2) -- CREATE
 # What: pins CC_NG_PDIR_STORE on the real engine with the native stores: the enabler (off, no graph, a store without
@@ -169,7 +170,8 @@ def test_the_backfill_stamps_nothing_on_adopted_nodes(tmp_path):
     before = _file(g, tmp_path, "a")
     stamped = org.cc_stamp_missing_geometry(g)
     # only the 5 nodes that never had a direction can be stamped (from their own text); the 25 adopted ones are skipped
-    assert stamped <= 5 and g.nodes.pdir_count() == 25
+    # [2027-01-01] this line used to pin the late direction: it expected 25, the new ones waiting in their dicts for the sweep
+    assert stamped <= 5 and g.nodes.pdir_count() == 25 + stamped
     for nid in g.nodes.keys():
         if g.nodes.pdir_has(nid):
             assert g.nodes[nid].metadata["poincare_dir"] is None
