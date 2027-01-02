@@ -37,6 +37,20 @@ Laws observed:
     - All thresholds are bootstrap scaffolding.
 
 # ---- Changelog ----
+# [2026-12-30 14:05] DudeMan CC (laptop; brief conduit1229 addendum 23 point 6; outside review 5 M4) -- start() answers whether its worker is alive
+#   What: True = the worker was seen alive after its start (or ran already); False = refused, or it had already ended, each said at ERROR here.
+#   Why:  a host said "latent tokens flowing" after a start this engine had refused. How: one look at the thread. The callers that ignore the answer
+#         (openclaw_hook.py, cc_ng_host.py) see no difference: until now it was None.
+# [2026-12-30 10:15] DudeMan CC (laptop; brief conduit1229 addendum 22 point 3 D; outside review 4 H3) -- a stop that was asked stays asked
+#   What: stop() sets its event also when nothing runs yet, and start() does not clear it: a start after a stop is refused, at ERROR.
+#   Why:  a host that starts this engine from a thread of its own could be told to stop first; start() then cleared the stop and ran.
+#   How:  one line moved, one replaced by a look. Nothing in this tree stops an engine and starts the SAME one again: the starters
+#         (cc-ng-daemon.py, cc_ng_host.py, openclaw_hook.py) each make a new one; the stops are at a host's end or after a failed start.
+# [2026-12-30 05:22] DudeMan CC (laptop; brief conduit1229 addendum 21 point 8; outside review 3 M5) -- stop() says whether its worker ended
+#   What: stop() returns True when the worker has ended, False when it is still in a tick after the 5 s join (ERROR); asked again, it
+#         answers for that moment. Why: it said "stopped" without looking, and the host then tore down the body this worker was using.
+#   How:  one look at the thread after the join that was there. The loop, the ticks and the wait are unchanged; callers that ignore the
+#         answer see no difference.
 # [2026-12-24 13:39] DudeMan CC (Claude Fable 5.2, laptop; SQ11; design 2026-12-24 "what arrived, and what the mind made" 3.1) -- the door
 #   What: the engine's unified drive says door="thread" (tonic_thread.tonic_unified_drive). Why: the cause mark records
 #         which door a stimulation came through. How: one argument passed on; nothing else changes.
@@ -1348,13 +1362,15 @@ class TonicEngine:
     # Lifecycle — continuous latent token generation
     # -----------------------------------------------------------------
 
-    def start(self) -> None:
-        """Start continuous latent token generation."""
+    def start(self) -> bool:
+        """Start continuous latent token generation. True = its worker is alive."""
         if self._running:
-            return
+            return self._engine_thread is not None and self._engine_thread.is_alive()
+        if self._shutdown_event.is_set():
+            logger.error("Tonic engine: start REFUSED: this engine was told to stop")
+            return False
 
         self._running = True
-        self._shutdown_event.clear()
 
         # Packet 086(2): the laptop daemon PID 35833 runs under /usr/bin/python3.12
         # with no torch. Before this commit, the heuristic path produced activations
@@ -1444,20 +1460,29 @@ class TonicEngine:
             name="tonic-engine",
         )
         self._engine_thread.start()
+        if not self._engine_thread.is_alive():
+            logger.error("Tonic engine: its worker has already ended; no tokens flow")
+            return False
         logger.info("Tonic engine running — latent tokens flowing")
+        return True
 
-    def stop(self) -> None:
-        """Stop latent token generation."""
+    def stop(self) -> bool:
+        """Stop latent token generation. False = its worker is still in a tick (and may be using the shared body)."""
+        worker = self._engine_thread
+        self._shutdown_event.set()                       # also before a start: start() keeps it
         if not self._running:
-            return
+            return worker is None or not worker.is_alive()
 
         self._running = False
-        self._shutdown_event.set()
 
-        if self._engine_thread and self._engine_thread.is_alive():
-            self._engine_thread.join(timeout=5.0)
+        if worker and worker.is_alive():
+            worker.join(timeout=5.0)
+            if worker.is_alive():
+                logger.error("Tonic engine: its worker is still alive after 5 s, in a tick; %d tokens generated", self._tokens_generated)
+                return False
 
         logger.info("Tonic engine stopped — %d tokens generated", self._tokens_generated)
+        return True
 
     def _generation_loop(self) -> None:
         """Continuous latent token generation loop.

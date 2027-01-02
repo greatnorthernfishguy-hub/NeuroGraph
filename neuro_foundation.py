@@ -1,3 +1,7 @@
+# [2027-01-01 21:59] DudeMan CC (Claude Opus 5.6, laptop; rework0101 wiring, ruling W6) -- the sleep's observe copy does not carry the step's observer
+# What: _sleep_observe_shadow_graph drops "_mind_did" from the copy. Why: the copy is a shallow copy of the Graph object; a step on it wrote a frame
+#       read from the LIVING mind's stores into the living mind's ring (shown by test_body_hears.py with Python-held groups). The observe pass
+#       itself never steps. How: one line.
 # [2027-01-01 21:53] DudeMan CC (Claude Opus 5.6, laptop; rework0101 wiring) -- the mind's step says what it did (first written 2026-12-29, conduit1229)
 # What: at step()'s one exit, an optional observer on the graph ("_mind_did") is handed the step's own StepResult. Absent (every host that has not
 #       switched it on, Syl's included) = one dict lookup, nothing called, the step unchanged. An observer that raises is counted on the graph
@@ -7535,6 +7539,7 @@ class Graph:
         for n in dropped:
             del vars(shadow)[n]
         shadow._sleep_observe_shadow = True
+        shadow.__dict__.pop("_mind_did", None)   # [2027-01-01] the step's observer is the living mind's alone: it holds that mind's stores
         shadow._sleep_observe_dropped_overrides = dropped
         return shadow, hold
 
