@@ -1,4 +1,5 @@
 # ---- Changelog ----
+# [2027-01-01 20:51] DudeMan CC (Claude Opus 5.6, laptop; rework stage 5) -- cc_pdir_sweep is gone: its two uses here call the store's own pdir_adopt, or go.
 # [2026-11-28] DudeMan CC (Claude Fable 5.2, laptop; quest SQ11, punch #1216 S2) -- CREATE
 # What: pins CC_NG_PDIR_STORE on the real engine with the native stores: the enabler (off, no graph, a store without
 #       pdir_adopt raises, on moves the directions); with the store adopted the checkpoint file is the same bytes;
@@ -113,7 +114,7 @@ def _run(g, monkeypatch, steps=12):
 def test_enabler(monkeypatch):
     g = _graph()
     monkeypatch.setattr(org, "PDIR_STORE", False)
-    assert org.cc_enable_pdir_store(g) == 0 and g.nodes.pdir_on is False and org.cc_pdir_sweep(g) == 0
+    assert org.cc_enable_pdir_store(g) == 0 and g.nodes.pdir_on is False
     assert "poincare_dir" in g.nodes["n00"].metadata
     monkeypatch.setattr(org, "PDIR_STORE", True)
     assert org.cc_enable_pdir_store(None) == 0
@@ -176,15 +177,15 @@ def test_the_backfill_stamps_nothing_on_adopted_nodes(tmp_path):
         assert _file(g, tmp_path, "b") == before
 
 
-def test_a_restamp_through_the_dict_is_read_at_once_and_swept(tmp_path):
+def test_a_restamp_through_the_dict_is_read_at_once_and_adopted(tmp_path):
     g, h = _graph(), _graph()
     g.nodes.pdir_adopt()
     new = nf.pack_poincare_dir(np.ones(DIM, dtype=np.float32) / 4.0)
     for x in (g, h):
-        x.nodes["n01"].metadata["poincare_dir"] = new                          # what the deposit does on a repeat
+        x.nodes["n01"].metadata["poincare_dir"] = new                          # a writer that knows only the dict
     assert nf.node_poincare_dir(g.nodes["n01"]).tobytes() == new
     assert _file(g, tmp_path, "g1") == _file(h, tmp_path, "h1")
-    assert org.cc_pdir_sweep(g) == 1 and g.nodes["n01"].metadata["poincare_dir"] is None
+    assert g.nodes.pdir_adopt() == 1 and g.nodes["n01"].metadata["poincare_dir"] is None
     assert nf.node_poincare_dir(g.nodes["n01"]).tobytes() == new
     assert _file(g, tmp_path, "g2") == _file(h, tmp_path, "h1")
     # a rollback that puts back what the dict held before a repeat deposit (None) restores the store's direction

@@ -213,7 +213,7 @@ def test_after_a_run_over_every_site_there_is_nothing_left_to_move():
     g, vdb = _graph(), SimpleVectorDB()
     ids = _run_every_site(g, vdb)
     assert len(ids) == 8 and all(g.nodes.pdir_has(n) for n in ids)             # 4 phrases, 2 concepts, the list, the want
-    assert org.cc_pdir_sweep(g) == 0
+    assert g.nodes.pdir_adopt() == 0                                           # the whole-store adopt: what the sweep called
 
 
 def test_store_not_adopted_the_direction_is_in_the_dict_and_the_same():

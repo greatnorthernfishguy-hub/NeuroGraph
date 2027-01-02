@@ -3,6 +3,11 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2027-01-01 20:51] DudeMan CC (Claude Opus 5.6, laptop; rework stage 5, binding change C8) -- cc_pdir_sweep is REMOVED (and its call before each autosave, in the daemon).
+# What: the whole-store adopt at every save is gone; cc_enable_pdir_store adopts once after a load, for a checkpoint whose directions are in the dicts.
+# Why:  every stamp here now goes into the store itself; the sweep moved 0 after a run over all four (proved in the commit before this one).
+# How:  nothing replaces it. A direction written into a dict by hand while the store owns them is still read there (node_poincare_dir reads the
+#   dict first) but reaches the store only at the next load.
 # [2027-01-01 20:42] DudeMan CC (Claude Opus 5.6, laptop; rework stage 5) -- RESTORE AT THE SOURCE: a new direction goes into the node store when it is stamped.
 # What: with the native node store owning the directions (pdir_on), the four places that stamp one (the deposit, the concept's row, the two in
 #   cc_stamp_missing_geometry) call the store's own pdir_set for that one row; store not adopted: the dict, as before. The two undos that restore
@@ -4422,16 +4427,6 @@ def cc_enable_pdir_store(graph: Any) -> int:
         raise RuntimeError("CC_NG_PDIR_STORE=1 but the node store has no pdir_adopt (older ng_tract)")
     if not hasattr(_nf, "node_poincare_dir"):
         raise RuntimeError("CC_NG_PDIR_STORE=1 but the engine has no node_poincare_dir")
-    with graph._step_lock:
-        return int(nodes.pdir_adopt())
-
-
-def cc_pdir_sweep(graph: Any) -> int:
-    """Move the directions stamped through a node's dict since the last sweep into the node store. Only when the
-    store was adopted (cc_enable_pdir_store); otherwise 0 and nothing touched. Under the step lock."""
-    nodes = getattr(graph, "nodes", None) if graph is not None else None
-    if not getattr(nodes, "pdir_on", False):
-        return 0
     with graph._step_lock:
         return int(nodes.pdir_adopt())
 
