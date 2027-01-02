@@ -3,6 +3,13 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2027-01-01 20:42] DudeMan CC (Claude Opus 5.6, laptop; rework stage 5) -- RESTORE AT THE SOURCE: a new direction goes into the node store when it is stamped.
+# What: with the native node store owning the directions (pdir_on), the four places that stamp one (the deposit, the concept's row, the two in
+#   cc_stamp_missing_geometry) call the store's own pdir_set for that one row; store not adopted: the dict, as before. The two undos that restore
+#   a direction (the turn's rollback, the concept journal's new kind "dir") put the STORE's copy back (_cc_dir_held / _cc_dir_put_back): the dict
+#   holds only None, so putting the dict back alone would have kept the rolled-back direction.
+# Why:  a stamp went into the dict after the store took its copy, and reached the store only at the next autosave's whole-store sweep.
+# How:  one call per stamp, no walk. Tests: test_cc_late_direction.py.
 # [2026-12-27 15:28] DudeMan CC (Claude Opus 5.6, laptop; brief addendum 26) -- RESTORE: drain_ingest_tract has no node batch.
 # What: `batch_nodes` and its cap are gone; the receipt says turns_taken and reason (nodes_created / ended_on_size / arrivals served the
 #   callosum's pacing only, and cost two copies of every node id a pass). Why: 81807e7 (2026-09-30, D24) put the corpus callosum's pacing
@@ -4429,6 +4436,30 @@ def cc_pdir_sweep(graph: Any) -> int:
         return int(nodes.pdir_adopt())
 
 
+# [2027-01-01] stage 5: the two halves of undoing a stamp. A direction the store holds is not in the dict (the key is there with None).
+def _cc_dir_held(graph: Any, nid: str, metadata: Any, absent: Any) -> Any:
+    """What an undo must remember of a node's direction: the store's bytes, else the dict's value, else `absent`."""
+    if getattr(graph.nodes, "pdir_on", False):
+        held = graph.nodes.pdir_bytes(nid)
+        if held is not None:
+            return held
+    return metadata["poincare_dir"] if "poincare_dir" in metadata else absent
+
+
+def _cc_dir_put_back(graph: Any, nid: str, metadata: Any, value: Any, absent: Any) -> None:
+    """Put back what _cc_dir_held returned. Bytes go to the store when it owns the directions; anything else is the
+    dict's, and then the store holds nothing for this node."""
+    if getattr(graph.nodes, "pdir_on", False):
+        if type(value) is bytes and value and len(value) % 4 == 0:
+            graph.nodes.pdir_set(nid, value)
+            return
+        graph.nodes.pdir_del(nid)
+    if value is absent:
+        metadata.pop("poincare_dir", None)
+    else:
+        metadata["poincare_dir"] = value
+
+
 # [2026-11-28] #1254c: recall's sweep returns a fired window node as its turn (the fold is in ng_tract.recall_sweep).
 RECALL_FOLD_WINDOWS = os.environ.get("CC_RECALL_FOLD_WINDOWS", "0") == "1"
 
@@ -4678,7 +4709,11 @@ def _cc_deposit_memory_node(graph, vector_db, node_id, embedding, content, meta,
             # #400: compact float32 bytes, not a boxed 768-float list (~24 KB -> 3 KB
             # per node). Every reader below goes through poincare_dir_array().
             from neuro_foundation import pack_poincare_dir as _pack_pd
-            node.metadata["poincare_dir"] = _pack_pd(_cc_embed_to_poincare_dir(embedding))
+            _packed_dir = _pack_pd(_cc_embed_to_poincare_dir(embedding))
+            if getattr(graph.nodes, "pdir_on", False):
+                graph.nodes.pdir_set(node_id, _packed_dir)   # [2027-01-01] stage 5: into the store, now
+            else:
+                node.metadata["poincare_dir"] = _packed_dir
         except Exception as exc:
             logger.debug("CC poincare_dir stamp failed (non-fatal): %s", exc)
         if index_in_recall:
@@ -4833,6 +4868,7 @@ class _CCConversationalDualPassEco:
                 "vdb": ((vdb_entry["embedding"], vdb_entry["content"], vdb_entry["metadata"])
                         if vdb_entry else None),
             }
+            snap["meta_before"]["poincare_dir"] = _cc_dir_held(self._graph, node_id, node.metadata, absent)   # stage 5
             self.restores.append(snap)
             return snap
         except Exception:
@@ -4846,7 +4882,9 @@ class _CCConversationalDualPassEco:
         try:
             node, absent = snap["node"], self._ABSENT
             snap["attrs_wrote"] = {a: getattr(node, a) for a in self._STAMPED_ATTRS}
-            snap["meta_wrote"] = {k: (node.metadata[k] if k in node.metadata else absent) for k in snap["keys"]}
+            wrote = {k: (node.metadata[k] if k in node.metadata else absent) for k in snap["keys"]}
+            wrote["poincare_dir"] = _cc_dir_held(self._graph, snap["id"], node.metadata, absent)   # stage 5
+            snap["meta_wrote"] = wrote
         except Exception:
             self.unrestorable += 1
 
@@ -4943,6 +4981,10 @@ class _CCConversationalDualPassEco:
                             if same(getattr(node, a), snap["attrs_wrote"][a]):
                                 setattr(node, a, before)
                         for k in snap["keys"]:
+                            if k == "poincare_dir":   # [2027-01-01] stage 5: the store's copy is undone too
+                                if same(_cc_dir_held(graph, snap["id"], node.metadata, absent), snap["meta_wrote"][k]):
+                                    _cc_dir_put_back(graph, snap["id"], node.metadata, snap["meta_before"][k], absent)
+                                continue
                             cur = node.metadata[k] if k in node.metadata else absent
                             if same(cur, snap["meta_wrote"][k]):
                                 if snap["meta_before"][k] is absent:
@@ -7169,6 +7211,10 @@ def _cc_concept_undo(graph, vector_db, entries) -> bool:
                         node.metadata.pop(key, None)
                     else:
                         node.metadata[key] = old
+            elif kind == "dir":        # [2027-01-01] stage 5: a concept's direction, in the store
+                node = graph.nodes.get(e[1])
+                if node is not None:
+                    _cc_dir_put_back(graph, e[1], node.metadata, e[2], _CC_CONCEPT_ABSENT)
             elif kind == "damp":       # a matched tree's threshold and excitability before its damping was lifted
                 node = graph.nodes.get(e[1])
                 if node is not None:
@@ -7252,7 +7298,12 @@ def _cc_concept_write_row(graph, vector_db, cid, vec, journal):
     if old is not None:
         _cc_concept_journal_add(journal, ("proto", cid, _np.array(old["embedding"]), old["content"],
                                           copy.deepcopy(old["metadata"])))
-    _cc_concept_set_meta(node, cid, "poincare_dir", pack_poincare_dir(_cc_embed_to_poincare_dir(vec)), journal)
+    packed_dir = pack_poincare_dir(_cc_embed_to_poincare_dir(vec))
+    if getattr(graph.nodes, "pdir_on", False):   # [2027-01-01] stage 5: into the store, now; its undo is kind "dir"
+        _cc_concept_journal_add(journal, ("dir", cid, _cc_dir_held(graph, cid, node.metadata, _CC_CONCEPT_ABSENT)))
+        graph.nodes.pdir_set(cid, packed_dir)
+    else:
+        _cc_concept_set_meta(node, cid, "poincare_dir", packed_dir, journal)
     vector_db.insert(cid, _np.asarray(vec, dtype=_np.float32), node.metadata.get("_label", ""),
                      copy.deepcopy({k: v for k, v in node.metadata.items() if k != "poincare_dir"}))
     _cc_concept_index_put(vector_db, cid)
@@ -11034,7 +11085,10 @@ def cc_stamp_missing_geometry(graph, vector_db=None) -> int:
                         with _cc_mutation_lock(graph):
                             if (graph.nodes.get(node_id) is node
                                     and (node.metadata or {}).get("poincare_dir") is _existing):
-                                node.metadata["poincare_dir"] = packed_direction
+                                if getattr(graph.nodes, "pdir_on", False):
+                                    graph.nodes.pdir_set(node_id, packed_direction)   # [2027-01-01] stage 5
+                                else:
+                                    node.metadata["poincare_dir"] = packed_direction
                                 packed += 1
                     except Exception:
                         pass
@@ -11078,7 +11132,10 @@ def cc_stamp_missing_geometry(graph, vector_db=None) -> int:
                     continue
                 if node.metadata is None:
                     node.metadata = {}
-                node.metadata["poincare_dir"] = packed_direction
+                if getattr(graph.nodes, "pdir_on", False):
+                    graph.nodes.pdir_set(node_id, packed_direction)   # [2027-01-01] stage 5
+                else:
+                    node.metadata["poincare_dir"] = packed_direction
                 stamped += 1
         if stamped or packed:
             logger.info("CC GSG backfill: stamped %d node(s) from their own _forest_content, "
