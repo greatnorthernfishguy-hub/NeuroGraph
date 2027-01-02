@@ -1,3 +1,11 @@
+# [2027-01-01 21:53] DudeMan CC (Claude Opus 5.6, laptop; rework0101 wiring) -- the mind's step says what it did (first written 2026-12-29, conduit1229)
+# What: at step()'s one exit, an optional observer on the graph ("_mind_did") is handed the step's own StepResult. Absent (every host that has not
+#       switched it on, Syl's included) = one dict lookup, nothing called, the step unchanged. An observer that raises is counted on the graph
+#       ("_mind_did_errors"), never breaks the step.
+# Why:  Josh 2026-12-29: a part of the mind is connected to the mind directly. The one place every real step passes is here, so no caller of step()
+#       (the Tonic's cycle, the autostep, the idle steps after a drain, a turn) can be forgotten.
+# How:  the observer is the wheel's StepCarrier: one Rust call that writes the step as one frame into a ring in this process's memory. It reads the
+#       result's nine plain values and two lengths, no list. The step's pipeline, its result and every learning rule are untouched.
 # [2026-12-26 13:04] DudeMan CC (Claude Fable 5.2, laptop; the re-form, brief addenda 6 to 8: the new form of the arrival part)
 # What: a checkpoint's rows of the arrival line, the cause record and the currents in flight are written as the wheel
 #       gives them (plain rows, every member) and handed back AS SAVED: the wheel reads the shape of its own record
@@ -5193,6 +5201,14 @@ class Graph:
             if _bk is not None and not _tripped and not fired_ids and self.__dict__.get("_breaker_lift_active"):
                 self._breaker_homeo_lift(_bk)
 
+            # [2026-12-29] the mind's own body hears what it did: an optional observer the host installs ("_mind_did", the wheel's StepCarrier) is
+            # handed this step's own result. Absent = nothing called.
+            _did = self.__dict__.get("_mind_did")
+            if _did is not None:
+                try:
+                    _did(result)
+                except Exception:  # noqa: BLE001 -- an observer never breaks the step; counted, and the host says it
+                    self.__dict__["_mind_did_errors"] = self.__dict__.get("_mind_did_errors", 0) + 1
             return result
 
     def step_n(self, n: int) -> List[StepResult]:
