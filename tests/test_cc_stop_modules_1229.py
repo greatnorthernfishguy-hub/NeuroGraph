@@ -91,3 +91,18 @@ def test_save_only_reaches_the_organ_that_knows_it_and_the_others_stop_as_always
 
 def test_nothing_hosted_is_nothing_to_do():
     assert org.stop_cc_modules(1.0) == {}
+
+
+def test_the_pulses_end_first_and_the_organs_stay_hosted():
+    """[2027-01-02] stop_cc_pulses: what the host asks before it saves."""
+    done, go = [], threading.Event()
+    org._cc_module_instances.update(
+        a=SimpleNamespace(stop_pulse=lambda s: done.append(s) or True), slow=SimpleNamespace(stop_pulse=lambda s: False),
+        hangs=SimpleNamespace(stop_pulse=lambda s: go.wait(30)), breaks=SimpleNamespace(stop_pulse=lambda s: 1 / 0), none=SimpleNamespace())
+    t0 = time.monotonic()
+    got = org.stop_cc_pulses(0.3)
+    took = time.monotonic() - t0
+    go.set()
+    assert took < 1.5 and done == [0.3] and len(org._cc_module_instances) == 5, "nothing is let go: the stop comes later"
+    assert got == {"a": "", "slow": "its pulse did not end within 0.3 s", "hangs": "its pulse did not end within 0.3 s",
+                   "breaks": "ZeroDivisionError: division by zero", "none": "it has no stop_pulse"}

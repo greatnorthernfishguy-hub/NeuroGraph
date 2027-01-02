@@ -3,6 +3,9 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2027-01-02 03:35] DudeMan CC (Claude Opus 5.6, laptop; outside review 8, high 1) -- stop_cc_pulses(wait_s): the hosted organs' own pulses end before the host saves.
+# What: each hosted organ's own stop_pulse(), all at once, one deadline; nothing is torn down. Why: an organ could dip, and deposit, while the mind and the Commons were
+#   being saved. How: as stop_cc_modules, which stays the later step. Tests: tests/test_cc_stop_modules_1229.py.
 # [2027-01-02] DudeMan CC (Claude Opus 5.6, laptop; order "the bucket on the mind", D1 to D4) -- each hosted organ gets its own bucket on the mind; the organs are stopped.
 # What: cc_give_buckets(graph): one ng_tract.MindBucket per hosted organ that takes one, given once. cc_intake_figures(): what each organ's dips did.
 #   stop_cc_modules(wait_s, save_only): the organs' own stop at the host's shutdown, as written for conduit1229 (2026-12-29 and 30, its docstring).
@@ -3010,6 +3013,30 @@ def stop_cc_modules(wait_s: float, save_only: bool = False) -> Dict[str, str]:
         else:
             logger.error("CC organ at the shutdown: %s: %s; the shutdown goes on without it", module_id, how)
     return result
+
+
+def stop_cc_pulses(wait_s: float) -> Dict[str, str]:
+    """Ask every hosted organ's own pulse to end, and wait for it, within `wait_s` seconds in all. The organs stay hosted: their stop is stop_cc_modules'.
+
+    [2027-01-02] The host calls this before it saves the mind and the Commons. Returns {module_id: "" (its pulse has ended) | why that is not known}. Never raises."""
+    out: Dict[str, str] = {}
+
+    def one(module_id: str, stop: Any) -> None:
+        try:
+            out[module_id] = "" if stop(wait_s) is not False else "its pulse did not end within %.1f s" % wait_s
+        except BaseException as exc:  # noqa: BLE001 -- one organ's pulse never costs another's, nor the mind's save
+            out[module_id] = "%s: %s" % (type(exc).__name__, exc)
+    deadline, threads, todo = time.monotonic() + float(wait_s), [], dict(_cc_module_instances)
+    for module_id, instance in todo.items():
+        stop = getattr(instance, "stop_pulse", None)
+        if not callable(stop):
+            out[module_id] = "it has no stop_pulse"
+            continue
+        threads.append(threading.Thread(target=one, args=(module_id, stop), name="cc-pulse-stop-%s" % module_id, daemon=True))
+        threads[-1].start()
+    for t in threads:
+        t.join(max(0.0, deadline - time.monotonic()))
+    return {m: out.get(m, "its pulse did not end within %.1f s" % wait_s) for m in todo}
 
 
 def cc_give_buckets(graph: Any) -> Dict[str, str]:
