@@ -3,6 +3,11 @@
 # the callosum, wholeness ring, hyperedge binding and orphan collection (2026-07-31).
 # The wholeness ring ALREADY EXISTS here (Leg 2). Open defect: merge-journal poison-pill.
 # ---- Changelog ----
+# [2027-01-01 21:53] DudeMan CC (Claude Opus 5.6, laptop; rework0101 wiring) -- the mind's body hears the mind; the hosted organs are stopped.
+# What: cc_conduct_mind(graph): one StepCarrier over the mind's own native stores, as the step's observer; cc_body_takes_from(carrier): the hosted
+#   organ that takes from it is given it. stop_cc_modules(wait_s, save_only): the organs' own stop at the host's shutdown, as written for conduit1229
+#   (2026-12-29 and 30, its docstring). Why: Josh 2026-12-29, a part of the mind may be connected to the mind directly. How: the Rust way, no file, no
+#   queue, no Python per node; ng_topology_delta.py of the conduit branch is not brought over. Tests: test_body_hears.py, test_cc_stop_modules_1229.py.
 # [2027-01-01 20:51] DudeMan CC (Claude Opus 5.6, laptop; rework stage 5, binding change C8) -- cc_pdir_sweep is REMOVED (and its call before each autosave, in the daemon).
 # What: the whole-store adopt at every save is gone; cc_enable_pdir_store adopts once after a load, for a checkpoint whose directions are in the dicts.
 # Why:  every stamp here now goes into the store itself; the sweep moved 0 after a run over all four (proved in the commit before this one).
@@ -2540,6 +2545,7 @@ import glob
 import json
 import logging
 import copy
+import inspect
 import os
 import re
 import sys
@@ -2956,6 +2962,86 @@ def bootstrap_cc_modules(workspace_dir: str) -> List[str]:
     if _emb is None or not all(hasattr(_emb, n) for n in ("NGEmbed", "embed", "embed_batch")):
         logger.error("CC modules: sys.modules['ng_embed'] is incomplete after module loads (%r)", _emb)
     return started
+
+
+def stop_cc_modules(wait_s: float, save_only: bool = False) -> Dict[str, str]:
+    """Stop every organ bootstrap_cc_modules hosts in this process, through its own stop() (or shutdown()), within `wait_s` seconds in all.
+
+    [2026-12-30 02:10] DudeMan CC (laptop; brief conduit1229 addenda 18 B, 19, 20; law reviews 36 and 37) -- a restore of the stop that was meant and never joined.
+    What: each retained instance's own stop(), all at once, each on its own daemon thread, one deadline for all, each started once. Returns
+          {module_id: "ended" | "NOT ended: ..." | "has no stop" | "failed: ..." | "still running after N s" | "no time"}. "ended" is said only
+          of an organ whose stop() came back without answering False (Elmer answers False when a worker of its own has not ended or its last
+          save was not verified). Everything else is an ERROR and is left behind: this returns by the deadline whatever they do. Never raises.
+    Why:  _cc_module_instances keeps the instances for "GC + status/shutdown" (2026-07-15) and nothing read it: the daemon ended by
+          os._exit and what a hosted organ saves at its stop (Elmer's substrate) was never saved.
+    How:  the organs' own stops, nothing of theirs is reached into. The host decides the share.
+    [2026-12-30 05:22] addendum 21 point 8: `save_only` = the host's Tonic worker is still alive. An organ whose stop() knows `tear_down` (Elmer, which lends
+          the Tonic its body) is asked with tear_down=False: it saves its substrate and leaves the body as it is. The others share nothing with that
+          worker and stop as always.
+    """
+    if wait_s <= 0:
+        return {m: "no time" for m in _cc_module_instances}
+    todo = dict(_cc_module_instances)
+    _cc_module_instances.clear()                        # each is stopped once, also if this is called again meanwhile
+    out: Dict[str, str] = {}
+    threads = {}
+
+    def one(module_id: str, stop: Any) -> None:
+        try:
+            keep = {"tear_down": False} if save_only and "tear_down" in inspect.signature(stop).parameters else {}
+            out[module_id] = "ended" if stop(**keep) is not False else "NOT ended: a worker is alive or its save was not verified"
+        except BaseException as exc:  # noqa: BLE001 -- one organ's stop never costs another's, nor the mind's own save
+            out[module_id] = "failed: %s: %s" % (type(exc).__name__, exc)
+    deadline = time.monotonic() + float(wait_s)
+    for module_id, instance in todo.items():
+        stop = getattr(instance, "stop", None) or getattr(instance, "shutdown", None)     # Immunis and Darwin call it shutdown()
+        if not callable(stop):
+            out[module_id] = "has no stop"
+            continue
+        threads[module_id] = threading.Thread(target=one, args=(module_id, stop), name="cc-stop-%s" % module_id, daemon=True)
+        threads[module_id].start()
+    for t in threads.values():
+        t.join(max(0.0, deadline - time.monotonic()))
+    result = {}
+    for module_id in todo:
+        how = result[module_id] = out.get(module_id) or "still running after %.1f s" % float(wait_s)
+        if how in ("ended", "has no stop"):
+            logger.info("CC organ at the shutdown: %s: %s", module_id, how)
+        else:
+            logger.error("CC organ at the shutdown: %s: %s; the shutdown goes on without it", module_id, how)
+    return result
+
+
+def cc_conduct_mind(graph: Any) -> Any:
+    """Give the mind's step its conduction to the mind's own body: one ng_tract.StepCarrier over the graph's own native stores, set as the step's
+    observer (graph "_mind_did"). From then on every real step is written, at its exit, as one frame into a ring in this process's memory.
+
+    [2027-01-01] DudeMan CC (laptop; rework0101 wiring). Called once by the host after the cause mark and the directions' store are on (both are
+    handed over here) and before anything steps. Returns the carrier; the host gives it to the body (cc_body_takes_from). RAISES when it cannot be
+    made (no native node store, an older wheel, a carrier that lives already): the host says so, and the body hears nothing.
+    The DiffPC and the cause mark are those of this moment (ruling W5): a later one is not carried, and two counts of figures() say it."""
+    import ng_tract
+    if not hasattr(ng_tract, "StepCarrier"):
+        raise RuntimeError("the installed ng_tract has no StepCarrier")
+    if not getattr(graph, "_native_nodes", False):
+        raise RuntimeError("the mind's nodes are not in the native node store")
+    dpr = graph._stab_diffpc_receiver() if graph.config.get("diffpc_receiver_enabled", False) else None
+    carrier = ng_tract.StepCarrier(
+        graph.nodes, graph.synapses, graph.hyperedges if getattr(graph, "_native_he", False) else None, "neurograph",
+        predictions=graph._pb, diffpc=graph._diffpc_state(dpr[2]) if dpr is not None else None, mark=cc_cause_mark(graph))
+    graph.__dict__["_mind_did"] = carrier
+    return carrier
+
+
+def cc_body_takes_from(carrier: Any) -> List[str]:
+    """Hand the carrier to each hosted organ that takes from one (Elmer, which lends the Tonic its body). Returns their ids."""
+    out = []
+    for module_id, instance in list(_cc_module_instances.items()):
+        take = getattr(instance, "take_from", None)
+        if callable(take):
+            take(carrier)
+            out.append(module_id)
+    return out
 
 
 def bootstrap_lenia(graph: Any, vector_db: Any, workspace_dir: str) -> Dict[str, Optional[Any]]:
